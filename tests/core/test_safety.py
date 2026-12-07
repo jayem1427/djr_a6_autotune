@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 from rt_helpers import CPR, a6_config, axis_of, cmd_of, settle, sleep_hb, smooth_move, stiffen, wr32
 
-from ringdown.bus import rt
-from ringdown.contracts import LimitInput
+from djr_a6_autotune.bus import rt
+from djr_a6_autotune.contracts import LimitInput
 
 DI5 = 4  # bit of DI5 in 0x2040:05
 

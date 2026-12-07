@@ -1,4 +1,4 @@
-"""Fixtures for the service tests: a RingdownService on an instant FakeBus."""
+"""Fixtures for the service tests: a AutotuneService on an instant FakeBus."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ from typing import Any, Callable, Dict, List
 
 import pytest
 
-from ringdown import service as service_mod
-from ringdown.bus.fake import FakeBus
-from ringdown.contracts import AxisSetup, MachineSetup
-from ringdown.service import RingdownService
+from djr_a6_autotune import service as service_mod
+from djr_a6_autotune.bus.fake import FakeBus
+from djr_a6_autotune.contracts import AxisSetup, MachineSetup
+from djr_a6_autotune.service import AutotuneService
 
 
 class Harness:
@@ -18,7 +18,7 @@ class Harness:
     def __init__(self, home: str, setup: MachineSetup, **bus_kw: Any) -> None:
         self.bus = FakeBus(**bus_kw)
         self.events: List[Dict[str, Any]] = []
-        self.svc = RingdownService(
+        self.svc = AutotuneService(
             bus_factory=lambda: self.bus,
             home=home,
             engine_overrides={"settle_hold_s": 0.0},
@@ -52,7 +52,7 @@ def two_axis_setup() -> MachineSetup:
 def no_linuxcnc(monkeypatch: pytest.MonkeyPatch) -> None:
     """The machine running the tests may well have LinuxCNC on it."""
     monkeypatch.setattr(service_mod, "linuxcnc_conflicts", lambda *a, **k: [])
-    monkeypatch.delenv("RINGDOWN_HOME", raising=False)
+    monkeypatch.delenv("DJR_A6_AUTOTUNE_HOME", raising=False)
 
 
 @pytest.fixture

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from ringdown.contracts import PdoEntry, SlaveConfig  # noqa: E402
+from djr_a6_autotune.contracts import PdoEntry, SlaveConfig  # noqa: E402
 
 CPR = 131072  # counts per motor revolution (17-bit encoder)
 

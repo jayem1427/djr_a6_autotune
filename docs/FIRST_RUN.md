@@ -1,6 +1,6 @@
 # First run on real drives
 
-A staged checklist for the first time Ringdown talks to a machine. It is
+A staged checklist for the first time DJR A6 Autotune talks to a machine. It is
 written for the Lemontart mill (four StepperOnline A6-EC drives, LinuxCNC with
 the IgH master on the same PC), with notes where another machine differs.
 
@@ -13,10 +13,10 @@ against emulated drives in the test suite. **None of it has been run on
 hardware yet.** Expect to find something; write it in the last section.
 
 The commands below use the installed interpreter
-(`~/.local/lib/ringdown/venv/bin/python3`, see `INSTALL.md`). Shorten it once:
+(`~/.local/lib/djr_a6_autotune/venv/bin/python3`, see `INSTALL.md`). Shorten it once:
 
 ```sh
-rd() { ~/.local/lib/ringdown/venv/bin/python3 -m ringdown.bus.rt "$@"; }
+rd() { ~/.local/lib/djr_a6_autotune/venv/bin/python3 -m djr_a6_autotune.bus.rt "$@"; }
 ```
 
 `<if>` is the EtherCAT network port, for example `enp0s31f6`. `rd list` prints
@@ -26,10 +26,10 @@ the names.
 
 - [ ] Spindle stopped, no tool that can reach the vise or table, axes near the
       middle of travel (at least 20 mm from every end).
-- [ ] You know what the E-stop button physically cuts. Ringdown does not read
+- [ ] You know what the E-stop button physically cuts. DJR A6 Autotune does not read
       the mill's software E-stop input (slave 3 DI1) unless you add it as a
       limit input in stage 3.
-- [ ] Ringdown is installed and the sudo steps from the installer are done
+- [ ] DJR A6 Autotune is installed and the sudo steps from the installer are done
       (`packaging/install.sh --steps` prints them again): the raw-socket
       capability and the real-time limits. Details: `PERMISSIONS.md`.
 - [ ] Back up the drive parameters if you have not (LinuxCNC tuning tab, SAVE
@@ -37,7 +37,7 @@ the names.
 
 ## Stage 0: hand the bus over
 
-Ringdown is its own EtherCAT master. It never shares the port with LinuxCNC.
+DJR A6 Autotune is its own EtherCAT master. It never shares the port with LinuxCNC.
 
 1. Close LinuxCNC.
 2. Stop the IgH master. These need your password, so run them yourself:
@@ -46,7 +46,7 @@ Ringdown is its own EtherCAT master. It never shares the port with LinuxCNC.
    sudo systemctl stop ethercat
    ```
 
-3. Ask Ringdown whether the bus is free:
+3. Ask DJR A6 Autotune whether the bus is free:
 
    ```sh
    rd conflict <if>
@@ -91,7 +91,7 @@ This goes no further than PREOP. No process data, nothing is written.
 rd check <if> --seconds 30
 ```
 
-This is the first time the drives leave PREOP under Ringdown. It rewrites the
+This is the first time the drives leave PREOP under DJR A6 Autotune. It rewrites the
 PDO mapping, locks the host loop to the reference clock, starts SYNC0, goes to
 OP and watches for 30 s. Every drive is held at controlword `0x0006`; an enable
 request is refused inside the cyclic thread. Motors stay off.
@@ -140,7 +140,7 @@ rd check <if> --seconds 90
 
 On the A6-EC the word is PDO `0x2040:05` and DI *n* is bit *n − 1*. This mill:
 
-| Switch | Read on | Bit | Use in Ringdown |
+| Switch | Read on | Bit | Use in DJR A6 Autotune |
 |---|---|---|---|
 | X limit (one input, both ends) | slave 0 DI5 | 4 | X limit, side `both` |
 | Y limit | slave 0 DI1 | 0 | Y limit, side `both`, **source: slave 0** |
@@ -153,7 +153,7 @@ On the A6-EC the word is PDO `0x2040:05` and DI *n* is bit *n − 1*. This mill:
 while watching", and you have written down its resting level (that gives the
 polarity: resting 1 means active low).
 
-The Y limit is wired to the X drive. Ringdown's limit inputs take a source
+The Y limit is wired to the X drive. DJR A6 Autotune's limit inputs take a source
 drive, and the core reads that drive's inputs every cycle on behalf of Y, so
 it stops Y as fast as it stops X. Enter it that way in the setup; a limit that
 is only polled from Python is not good enough.
@@ -168,7 +168,7 @@ still trips.
 
 *The Jog screen: arm one axis, check the readout, then nudge it.*
 
-From here on use the app (`ringdown`), connected to the real port. Start with
+From here on use the app (`djr_a6_autotune`), connected to the real port. Start with
 **A** (slave 3): it is not connected to anything.
 
 1. Connect. The status strip must show real-time yes, DC locked, jitter as in

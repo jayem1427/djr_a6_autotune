@@ -1,6 +1,6 @@
-# Ringdown architecture
+# DJR A6 Autotune architecture
 
-Ringdown is a standalone servo tuning app for EtherCAT CiA402 drives. It is its
+DJR A6 Autotune is a standalone servo tuning app for EtherCAT CiA402 drives. It is its
 own EtherCAT master: no LinuxCNC, no IgH master, no HAL. It scans the bus,
 identifies the drives, lets you say which drive is which axis (scale, travel,
 direction, limit inputs), then runs the Lemontart one-click tuning engine on one
@@ -28,11 +28,11 @@ measured jitter so the user can judge.
 ```
 djr_a6_autotune/
   core/                 C11 real-time core (CMake). SOEM via FetchContent.
-    include/ringdown_rt.h   flat C ABI used by ctypes
+    include/djr_a6_autotune_rt.h   flat C ABI used by ctypes
     src/                    master, cyclic thread, cia402, playback, safety, capture
     src/sim/                simulated A6-like drives (same object dictionary keys)
     tests/                  C tests, run against sim://
-  ringdown/             Python package
+  djr_a6_autotune/             Python package
     contracts.py        shared dataclasses + Protocols (read this first)
     bus/rt.py           ctypes binding -> MotionBus (RtBus)
     bus/fake.py         pure-Python MotionBus for unit tests (engine layer)
@@ -43,8 +43,8 @@ djr_a6_autotune/
     service.py          implements contracts.Service on top of a MotionBus
     linuxcnc_import.py  reads a LinuxCNC INI (+ HAL + ethercat-conf.xml) into MachineSetup
     server/             aiohttp app: REST + one WebSocket, serves web/dist
-    cli.py              `ringdown` command (server + opens UI), `ringdown tune ...` headless
-  web/                  UI source (TypeScript, Vite). Built output -> ringdown/server/static/
+    cli.py              `djr_a6_autotune` command (server + opens UI), `djr_a6_autotune tune ...` headless
+  web/                  UI source (TypeScript, Vite). Built output -> djr_a6_autotune/server/static/
   docs/                 user docs (install, first run, safety, adding a drive)
   tests/                pytest
 ```
@@ -166,7 +166,7 @@ after another with the others enabled and holding.
 
 ## LinuxCNC
 
-Ringdown cannot share the network card with a running IgH master (one master
+DJR A6 Autotune cannot share the network card with a running IgH master (one master
 per NIC). On Linux, `connect` refuses when `/dev/EtherCAT0` exists or a
 `linuxcnc`/`rtapi_app` process is running, and the UI says how to stop it.
 `import_linuxcnc` reads axis/joint names, SCALE, limits, MAX_VELOCITY /

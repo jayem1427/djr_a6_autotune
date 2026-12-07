@@ -23,7 +23,7 @@ def _load() -> Dict[str, DriveProfile]:
     if _cache is not None:
         return _cache
     found: Dict[str, DriveProfile] = {}
-    package = importlib.import_module(__package__ or "ringdown.drives")
+    package = importlib.import_module(__package__ or "djr_a6_autotune.drives")
     for info in pkgutil.iter_modules(package.__path__):
         if info.name in _SKIP or info.name.startswith("_"):
             continue

@@ -5,9 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from ringdown.bus.fake import BusError, FakeBus
-from ringdown.contracts import LimitInput
-from ringdown.engine.trajectory import scurve_move
+from djr_a6_autotune.bus.fake import BusError, FakeBus
+from djr_a6_autotune.contracts import LimitInput
+from djr_a6_autotune.engine.trajectory import scurve_move
 
 CPU = 13107.2
 
@@ -100,7 +100,7 @@ def test_position_dependent_switch_trips_mid_move(rig):
 
 
 def test_real_time_mode_can_be_aborted_and_watches_the_heartbeat():
-    from ringdown.contracts import SlaveConfig
+    from djr_a6_autotune.contracts import SlaveConfig
 
     bus = FakeBus(time_scale=1.0)
     bus.open("sim://a6x1", [SlaveConfig(0, [], [], max_step_counts=5000)])

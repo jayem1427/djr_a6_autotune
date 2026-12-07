@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Ringdown real-time core: flat C ABI.
+ * DJR A6 Autotune real-time core: flat C ABI.
  *
  * One handle (rd_bus) owns an EtherCAT master (SOEM) or a simulated bus
  * ("sim://a6xN") and one cyclic thread. Everything a caller passes in or gets
@@ -15,8 +15,8 @@
  *     rd_last_error() returns a message for the calling thread.
  *   - All functions are safe to call from several non-real-time threads.
  */
-#ifndef RINGDOWN_RT_H
-#define RINGDOWN_RT_H
+#ifndef DJR_A6_AUTOTUNE_RT_H
+#define DJR_A6_AUTOTUNE_RT_H
 
 #include <stdint.h>
 
@@ -25,9 +25,9 @@ extern "C" {
 #endif
 
 #if defined(_WIN32)
-#  if defined(RINGDOWN_RT_BUILD)
+#  if defined(DJR_A6_AUTOTUNE_RT_BUILD)
 #    define RD_API __declspec(dllexport)
-#  elif defined(RINGDOWN_RT_STATIC)
+#  elif defined(DJR_A6_AUTOTUNE_RT_STATIC)
 #    define RD_API
 #  else
 #    define RD_API __declspec(dllimport)
@@ -247,7 +247,7 @@ typedef struct rd_play_status {
 
 /* ---- library ---------------------------------------------------------- */
 
-RD_API const char *rd_version(void);     /* "ringdown_rt x.y.z (soem v2.0.1)" */
+RD_API const char *rd_version(void);     /* "djr_a6_autotune_rt x.y.z (soem v2.0.1)" */
 RD_API int rd_abi_version(void);
 RD_API int rd_has_ethercat(void);        /* 0 = built sim-only */
 RD_API const char *rd_last_error(void);  /* message of the last failure in this thread */
@@ -358,4 +358,4 @@ RD_API int rd_sim_drop_frames(rd_bus *bus, int cycles);
 }
 #endif
 
-#endif /* RINGDOWN_RT_H */
+#endif /* DJR_A6_AUTOTUNE_RT_H */

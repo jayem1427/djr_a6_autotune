@@ -5,8 +5,8 @@ import threading
 
 from server_harness import Harness, run, ws_collect
 
-from ringdown.server import app as server_app
-from ringdown.server.app import EventHub, _Client, dumps
+from djr_a6_autotune.server import app as server_app
+from djr_a6_autotune.server.app import EventHub, _Client, dumps
 
 
 def test_ws_first_message_is_state_then_live_updates():
@@ -150,7 +150,7 @@ def test_dumps_handles_numpy_dataclasses_and_nan():
 
     import numpy as np
 
-    from ringdown.contracts import LimitInput
+    from djr_a6_autotune.contracts import LimitInput
 
     text = dumps({"a": np.arange(3), "b": np.float32(1.5), "c": float("nan"), "d": LimitInput(bit=2),
                   "e": [float("inf"), 1.0]})

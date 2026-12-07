@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 from rt_helpers import CPR, a6_config, axis_of, cmd_of, settle, sleep_hb, smooth_move, stiffen, there_and_back
 
-from ringdown.bus import rt
-from ringdown.contracts import PdoEntry, SlaveConfig
+from djr_a6_autotune.bus import rt
+from djr_a6_autotune.contracts import PdoEntry, SlaveConfig
 
 
 def test_play_capture_length_is_exact_and_gapless(bus):

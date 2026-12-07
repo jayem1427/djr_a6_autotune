@@ -1,13 +1,13 @@
-# Ringdown UI
+# DJR A6 Autotune UI
 
 What the interface looks like, why, and where things are. The code is in
-[../web/](../web/README.md) (source) and `ringdown/server/static/` (built).
+[../web/](../web/README.md) (source) and `djr_a6_autotune/server/static/` (built).
 
 ![Tune screen during a run](screenshots/10-tune-running-1920.png)
 
 ## Direction: an instrument, not a dashboard
 
-Ringdown is a measuring instrument that also moves a machine. The interface
+DJR A6 Autotune is a measuring instrument that also moves a machine. The interface
 borrows from the things that sit on a bench next to a servo drive: an
 oscilloscope, a DRO, a dial indicator, a dimensioned drawing.
 
@@ -73,7 +73,7 @@ Sizes: 16 px body, 14 px labels, 17 px section headings, 22 px page titles,
 
 ```
 +-----------------------------------------------------------------------------+
-| ~ Ringdown | Connect  Machine setup  Jog  Tune  ...     bus state |  STOP   |  panel
+| ~ DJR A6 Autotune | Connect  Machine setup  Jog  Tune  ...     bus state |  STOP   |  panel
 +-----------------------------------------------------------------------------+
 | X +12.3456 mm  err trq | Y ...            | Z ...            | A ...        |  glass
 +-----------------------------------------------------------------------------+
@@ -160,7 +160,7 @@ Screenshots of each, at 1920x1080 and 1366x768, are in
 
 ## The server side
 
-`ringdown/server/app.py` serves the built UI and implements the HTTP API and
+`djr_a6_autotune/server/app.py` serves the built UI and implements the HTTP API and
 `/ws` from [../ARCHITECTURE.md](../ARCHITECTURE.md) on top of any
 `contracts.Service`:
 
@@ -180,8 +180,8 @@ Screenshots of each, at 1920x1080 and 1366x768, are in
 - Service errors map to HTTP: `ValueError` 400, `KeyError` 404, `RuntimeError`
   and `OSError` 409, anything else 500, always as `{"error": "..."}`.
 
-`python -m ringdown.server.demo` runs it on `DemoService`
-(`ringdown/server/demo_service.py`): four synthetic A6-EC drives, live state,
+`python -m djr_a6_autotune.server.demo` runs it on `DemoService`
+(`djr_a6_autotune/server/demo_service.py`): four synthetic A6-EC drives, live state,
 jogging, limit switches, parameters with backups, and tune runs that emit the
 same events the real engine does. It also registers `POST /api/demo/input`
 (press a simulated switch), which exists only for services that offer

@@ -1,4 +1,4 @@
-"""Ringdown tuning engine: trajectory generation, the one-click tuner (port of
+"""DJR A6 Autotune tuning engine: trajectory generation, the one-click tuner (port of
 the Lemontart ``a6_auto_tune`` engine), its IO over a MotionBus, and the
 lockstep coordinator for tuning several axes at once."""
 

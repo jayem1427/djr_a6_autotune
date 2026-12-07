@@ -8,8 +8,8 @@ import textwrap
 
 import pytest
 
-from ringdown.linuxcnc_import import import_ini
-from ringdown.service import RingdownService, ServiceError, foreign_slave, validate_setup
+from djr_a6_autotune.linuxcnc_import import import_ini
+from djr_a6_autotune.service import AutotuneService, ServiceError, foreign_slave, validate_setup
 
 MILL_INI = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "fixtures", "ethercat_mill", "ethercat_mill.ini")
@@ -46,7 +46,7 @@ def test_mill_config_imports_axes_scale_and_limits():
 
 @needs_mill
 def test_service_import_keeps_the_interface_and_does_not_save(tmp_path):
-    svc = RingdownService(home=str(tmp_path))
+    svc = AutotuneService(home=str(tmp_path))
     svc.put_setup(svc.get_setup().__class__(interface="enp3s0"))
     setup = svc.import_linuxcnc(MILL_INI)
     assert setup.interface == "enp3s0" and len(setup.axes) == 4
@@ -138,7 +138,7 @@ def test_bad_files_are_clean_errors(tmp_path):
     empty.write_text("[EMC]\nMACHINE = nothing\n")
     with pytest.raises(ValueError, match="no joints"):
         import_ini(str(empty))
-    svc = RingdownService(home=str(tmp_path / "h"))
+    svc = AutotuneService(home=str(tmp_path / "h"))
     with pytest.raises(ServiceError, match="could not import"):
         svc.import_linuxcnc(str(empty))
     with pytest.raises(ServiceError, match="could not import"):

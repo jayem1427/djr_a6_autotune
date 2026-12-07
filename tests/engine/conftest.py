@@ -6,10 +6,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pytest
 
-from ringdown.bus.fake import FakeBus
-from ringdown.contracts import AxisSetup, SlaveConfig
-from ringdown.drives import a6ec
-from ringdown.engine import OneClickTuner, StandaloneTuneIO, config_for_axis
+from djr_a6_autotune.bus.fake import FakeBus
+from djr_a6_autotune.contracts import AxisSetup, SlaveConfig
+from djr_a6_autotune.drives import a6ec
+from djr_a6_autotune.engine import OneClickTuner, StandaloneTuneIO, config_for_axis
 
 FAST = {"settle_hold_s": 0.0}  # no real-time waiting in unit tests
 

@@ -34,17 +34,17 @@
   const fallback = $derived(live.status?.fallback ? live.status.fallback_reason || 'The real-time core is not loaded.' : '');
   let fallbackSeen = $state('');
 
-  $effect(() => { document.title = `${current.label} | Ringdown`; });
+  $effect(() => { document.title = `${current.label} | DJR A6 Autotune`; });
 </script>
 
 <div class="shell">
   <header class="bar">
-    <a class="mark" href="#/connect" aria-label="Ringdown">
+    <a class="mark" href="#/connect" aria-label="DJR A6 Autotune">
       <svg viewBox="0 0 54 24" width="54" height="24" aria-hidden="true">
         <path d="M1 12 C4 -9 7 -9 10 12 S15.500 29 18 12 S22.500 0 25 12 S29 20 31 12 S34.500 7.500 36.500 12 S39.500 14.800 41 12 S43.500 10.800 45 12 H53"
           fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
       </svg>
-      <span>Ringdown</span>
+      <span>DJR A6 Autotune</span>
     </a>
     <nav aria-label="Screens">
       {#each ROUTES as r}
@@ -82,7 +82,7 @@
 
   {#if !live.wsUp && live.everUp}
     <div class="banner warn" role="status">
-      <strong>Lost contact with the Ringdown server.</strong>
+      <strong>Lost contact with the DJR A6 Autotune server.</strong>
       <span>Values on screen are stale. Trying again every few seconds. If an axis is moving, use the machine's E-stop.</span>
     </div>
   {/if}

@@ -1,4 +1,4 @@
-"""RingdownService: the application layer between the HTTP server and a bus.
+"""AutotuneService: the application layer between the HTTP server and a bus.
 
 Implements ``contracts.Service``. Everything here speaks axis units (mm or
 deg) and % rated torque; counts stay below (bus, engine.io).
@@ -108,25 +108,25 @@ class Paths:
 
 
 def default_paths(home: Optional[str] = None, sim: bool = False) -> Paths:
-    """Where Ringdown keeps its files.
+    """Where DJR A6 Autotune keeps its files.
 
-    ``RINGDOWN_HOME`` (or ``home``) puts everything under one folder (tests,
-    portable installs). Otherwise Linux uses ``~/.config/ringdown`` and
-    ``~/.local/share/ringdown`` (XDG variables respected), Windows
-    ``%APPDATA%\\ringdown``.
+    ``DJR_A6_AUTOTUNE_HOME`` (or ``home``) puts everything under one folder (tests,
+    portable installs). Otherwise Linux uses ``~/.config/djr_a6_autotune`` and
+    ``~/.local/share/djr_a6_autotune`` (XDG variables respected), Windows
+    ``%APPDATA%\\djr_a6_autotune``.
     """
-    root = home or os.environ.get("RINGDOWN_HOME")
+    root = home or os.environ.get("DJR_A6_AUTOTUNE_HOME")
     if root:
         paths = Paths(os.path.join(root, "config"), os.path.join(root, "data"))
     elif sys.platform.startswith("win"):
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
-        root = os.path.join(base, "ringdown")
+        root = os.path.join(base, "djr_a6_autotune")
         paths = Paths(root, root)
     else:
         user = os.path.expanduser("~")
         config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(user, ".config")
         data = os.environ.get("XDG_DATA_HOME") or os.path.join(user, ".local", "share")
-        paths = Paths(os.path.join(config, "ringdown"), os.path.join(data, "ringdown"))
+        paths = Paths(os.path.join(config, "djr_a6_autotune"), os.path.join(data, "djr_a6_autotune"))
     if sim:
         # Simulator sessions keep their own setup, runs and backups so trying
         # the app never overwrites a real machine's files.
@@ -308,7 +308,7 @@ def linuxcnc_conflicts(dev_path: str = IGH_DEVICE, proc_root: str = "/proc") -> 
 
 def coexistence_error(conflicts: Sequence[str]) -> str:
     return (
-        "Ringdown cannot share the network card with LinuxCNC's EtherCAT master "
+        "DJR A6 Autotune cannot share the network card with LinuxCNC's EtherCAT master "
         "(one master per card). Found: "
         + "; ".join(conflicts)
         + ". Close LinuxCNC, then stop the master in a terminal: "
@@ -378,7 +378,7 @@ class _TuneState:
 # ---------------------------------------------------------------------------
 
 
-class RingdownService:
+class AutotuneService:
     def __init__(
         self,
         bus_factory: Optional[BusFactory] = None,
@@ -613,9 +613,9 @@ class RingdownService:
                 return
             self._threads_started = True
         for name, target in (
-            ("ringdown-heartbeat", self._heartbeat_loop),
-            ("ringdown-state", self._state_loop),
-            ("ringdown-scope", self._scope_loop),
+            ("a6tune-heartbeat", self._heartbeat_loop),
+            ("a6tune-state", self._state_loop),
+            ("a6tune-scope", self._scope_loop),
         ):
             threading.Thread(target=target, name=name, daemon=True).start()
 
@@ -1082,7 +1082,7 @@ class RingdownService:
                 if rt.job is handle:
                     rt.job = None
 
-        threading.Thread(target=watch, name="ringdown-jog", daemon=True).start()
+        threading.Thread(target=watch, name="a6tune-jog", daemon=True).start()
 
     def wait_idle(self, timeout: float = 30.0) -> bool:
         """Block until no axis is moving (tests, CLI). True when idle."""
@@ -1356,7 +1356,7 @@ class RingdownService:
                 run_id = f"{base}_{n}"
             state = _TuneState(run_id=run_id, running=True, phase="starting")
             state.thread = threading.Thread(
-                target=self._tune_worker, args=(state, req), name="ringdown-tune", daemon=True
+                target=self._tune_worker, args=(state, req), name="a6tune-tune", daemon=True
             )
             self._tune = state
         estimate = 0.0
@@ -1536,7 +1536,7 @@ class RingdownService:
         """Write ``apply_gains.sh`` (IgH ``ethercat download`` lines) + summary.md."""
         script = [
             "#!/bin/sh",
-            f"# Ringdown run {record['run_id']} ({record['status']})",
+            f"# DJR A6 Autotune run {record['run_id']} ({record['status']})",
             "# Re-applies the tuned gains with the IgH EtherCAT master's command line tool,",
             "# for a machine that normally runs LinuxCNC. The drives already hold these",
             "# values after the run; use this to copy the tune to a spare drive or to put",
@@ -1546,7 +1546,7 @@ class RingdownService:
             "set -e",
         ]
         md = [
-            f"# Ringdown run {record['run_id']}",
+            f"# DJR A6 Autotune run {record['run_id']}",
             "",
             f"- status: **{record['status']}**",
             f"- machine: {record['machine']} on `{record['interface']}`",

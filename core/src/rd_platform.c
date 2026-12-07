@@ -300,10 +300,10 @@ static void cat(char *msg, size_t len, const char *text)
     if (n + 1 < len) snprintf(msg + n, len - n, "%s", text);
 }
 
-/* RINGDOWN_SYSROOT lets the tests point this at a fake /sys and /dev. */
+/* DJR_A6_AUTOTUNE_SYSROOT lets the tests point this at a fake /sys and /dev. */
 int rd_find_master_conflict(const char *ifname, char *msg, size_t len)
 {
-    const char *root = getenv("RINGDOWN_SYSROOT");
+    const char *root = getenv("DJR_A6_AUTOTUNE_SYSROOT");
     char path[512], link[512], found[400], native[64];
     struct stat st;
     DIR *d;
@@ -365,7 +365,7 @@ int rd_find_master_conflict(const char *ifname, char *msg, size_t len)
     }
     snprintf(msg, len,
              "Another EtherCAT master (IgH, the one LinuxCNC uses) has the bus: %s. Only one master can drive a "
-             "network card, so Ringdown will not touch it. Close LinuxCNC, then run: sudo systemctl stop ethercat",
+             "network card, so DJR A6 Autotune will not touch it. Close LinuxCNC, then run: sudo systemctl stop ethercat",
              found);
     if (native[0] && strcmp(native, "ec_generic") != 0) {
         cat(msg, len, " (that unloads ");
@@ -377,7 +377,7 @@ int rd_find_master_conflict(const char *ifname, char *msg, size_t len)
         cat(msg, len, native + 3);
         cat(msg, len, ")");
     }
-    cat(msg, len, ". To go back to LinuxCNC, close Ringdown and run: sudo systemctl start ethercat");
+    cat(msg, len, ". To go back to LinuxCNC, close DJR A6 Autotune and run: sudo systemctl start ethercat");
     return 1;
 }
 #  else

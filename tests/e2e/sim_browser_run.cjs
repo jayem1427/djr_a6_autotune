@@ -1,4 +1,4 @@
-// Manual end-to-end check: start `RINGDOWN_HOME=/tmp/rdhome ringdown serve --sim --no-window`, then `node sim_browser_run.cjs`.
+// Manual end-to-end check: start `DJR_A6_AUTOTUNE_HOME=/tmp/rdhome djr_a6_autotune serve --sim --no-window`, then `node sim_browser_run.cjs`.
 // Connects, arms X and Y, jogs, runs a simultaneous tune on the C simulator and screenshots each screen.
 const { chromium } = require('playwright');
 (async () => {

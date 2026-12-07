@@ -4,8 +4,8 @@ import asyncio
 
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
-from ringdown.server.app import create_app  # noqa: E402
-from ringdown.server.demo_service import DemoService  # noqa: E402
+from djr_a6_autotune.server.app import create_app  # noqa: E402
+from djr_a6_autotune.server.demo_service import DemoService  # noqa: E402
 
 
 class Harness:

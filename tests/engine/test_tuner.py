@@ -7,11 +7,11 @@ import os
 
 import pytest
 
-from ringdown.bus.fake import FakePlant
-from ringdown.contracts import AxisSetup
-from ringdown.drives.generic_cia402 import PROFILE as GENERIC
-from ringdown.engine import OneClickTuner, config_for_axis, estimate_campaign_seconds
-from ringdown.engine.config import PROFILES
+from djr_a6_autotune.bus.fake import FakePlant
+from djr_a6_autotune.contracts import AxisSetup
+from djr_a6_autotune.drives.generic_cia402 import PROFILE as GENERIC
+from djr_a6_autotune.engine import OneClickTuner, config_for_axis, estimate_campaign_seconds
+from djr_a6_autotune.engine.config import PROFILES
 
 FE_COUNTS = 6554  # 0.5 mm: the fake drive's production 0x6065
 

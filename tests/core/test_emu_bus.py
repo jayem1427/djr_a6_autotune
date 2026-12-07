@@ -28,8 +28,8 @@ from emu_helpers import (
 )
 from rt_helpers import a6_config, axis_of, cmd_of, sleep_hb, smooth_move
 
-from ringdown.bus import rt
-from ringdown.contracts import LimitInput
+from djr_a6_autotune.bus import rt
+from djr_a6_autotune.contracts import LimitInput
 
 pytestmark = pytest.mark.skipif(
     not EMU_LIB.exists(), reason=f"{EMU_LIB.name} is not built (Linux build with SOEM: core/build.sh)"

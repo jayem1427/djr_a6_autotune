@@ -1,12 +1,12 @@
-"""The ``ringdown`` command.
+"""The ``djr_a6_autotune`` command.
 
-    ringdown                      start the app (local web UI in its own window)
-    ringdown serve [--host H] [--port P] [--no-window] [--sim]
-    ringdown interfaces           list network interfaces the core can open
-    ringdown scan IFACE           list the drives on an interface
-    ringdown tune --axis X [--axis Y] [--simultaneous] [--profile P]
+    djr_a6_autotune                      start the app (local web UI in its own window)
+    djr_a6_autotune serve [--host H] [--port P] [--no-window] [--sim]
+    djr_a6_autotune interfaces           list network interfaces the core can open
+    djr_a6_autotune scan IFACE           list the drives on an interface
+    djr_a6_autotune tune --axis X [--axis Y] [--simultaneous] [--profile P]
                   [--dry-run] [--sim] [--yes]
-    ringdown import-linuxcnc PATH [--save]
+    djr_a6_autotune import-linuxcnc PATH [--save]
 
 ``tune`` runs headless on the saved setup (or the built-in simulated machine
 with ``--sim``): connect, arm the axes where they stand, tune, disarm.
@@ -21,12 +21,12 @@ import threading
 from typing import Any, Dict, List, Optional
 
 from .contracts import TuneRequest
-from .service import RingdownService, ServiceError, default_sim_setup, setup_to_dict
+from .service import AutotuneService, ServiceError, default_sim_setup, setup_to_dict
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="ringdown", description="Standalone EtherCAT servo tuning for CiA402 drives."
+        prog="djr_a6_autotune", description="Standalone EtherCAT servo tuning for CiA402 drives."
     )
     sub = parser.add_subparsers(dest="command")
 
@@ -60,11 +60,11 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
-    service = RingdownService(force_sim=getattr(args, "sim", False))
+    service = AutotuneService(force_sim=getattr(args, "sim", False))
     try:
         from .server.app import run  # noqa: PLC0415 - optional until the UI is used
     except ImportError as exc:
-        print(f"ringdown: the web server is not available ({exc})", file=sys.stderr)
+        print(f"djr_a6_autotune: the web server is not available ({exc})", file=sys.stderr)
         return 2
     try:
         run(
@@ -79,7 +79,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
 
 def _cmd_interfaces(_args: argparse.Namespace) -> int:
-    service = RingdownService()
+    service = AutotuneService()
     rows = service.interfaces()
     if service.fallback_reason:
         print(f"note: {service.fallback_reason}", file=sys.stderr)
@@ -90,7 +90,7 @@ def _cmd_interfaces(_args: argparse.Namespace) -> int:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
-    service = RingdownService()
+    service = AutotuneService()
     rows = service.scan(args.interface)
     if not rows:
         print("no drives found")
@@ -151,7 +151,7 @@ class _Printer:
 
 
 def _cmd_tune(args: argparse.Namespace) -> int:
-    service = RingdownService(force_sim=args.sim)
+    service = AutotuneService(force_sim=args.sim)
     printer = _Printer()
     service.subscribe(printer)
     setup = service.get_setup()
@@ -161,7 +161,7 @@ def _cmd_tune(args: argparse.Namespace) -> int:
     missing = [a for a in args.axis if a not in names]
     if missing:
         print(
-            f"ringdown: unknown axis {', '.join(missing)} (setup has: "
+            f"djr_a6_autotune: unknown axis {', '.join(missing)} (setup has: "
             f"{', '.join(sorted(names)) or 'no axes'})",
             file=sys.stderr,
         )
@@ -217,7 +217,7 @@ def _cmd_tune(args: argparse.Namespace) -> int:
             print(f"journal and export: {service.get_run(run_id)['files']['dir']}")
         code = 0 if finished.get("status") in ("improved", "margin_limited", "no_change", "dry_run") else 1
     except ServiceError as exc:
-        print(f"ringdown: {exc}", file=sys.stderr)
+        print(f"djr_a6_autotune: {exc}", file=sys.stderr)
         code = 2
     finally:
         for name in armed:
@@ -235,13 +235,13 @@ def _cmd_import(args: argparse.Namespace) -> int:
     try:
         result = import_ini(args.path)
     except (OSError, ValueError) as exc:
-        print(f"ringdown: {exc}", file=sys.stderr)
+        print(f"djr_a6_autotune: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(setup_to_dict(result.setup), indent=2))
     for warning in result.warnings:
         print(f"note: {warning}", file=sys.stderr)
     if args.save:
-        service = RingdownService()
+        service = AutotuneService()
         result.setup.interface = result.setup.interface or service.get_setup().interface
         for warning in service.put_setup(result.setup):
             print(f"note: {warning}", file=sys.stderr)
@@ -263,7 +263,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.command == "import-linuxcnc":
             return _cmd_import(args)
     except ServiceError as exc:
-        print(f"ringdown: {exc}", file=sys.stderr)
+        print(f"djr_a6_autotune: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130

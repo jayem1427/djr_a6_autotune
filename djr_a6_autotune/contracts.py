@@ -1,4 +1,4 @@
-"""Shared interfaces between the Ringdown layers.
+"""Shared interfaces between the DJR A6 Autotune layers.
 
 Three seams, each owned by a different part of the code base:
 

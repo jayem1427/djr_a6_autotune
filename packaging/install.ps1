@@ -1,7 +1,7 @@
 <#
-Ringdown installer for Windows (best effort: Windows is not a real-time system).
+DJR A6 Autotune installer for Windows (best effort: Windows is not a real-time system).
 
-    powershell -ExecutionPolicy Bypass -File ringdown\packaging\install.ps1
+    powershell -ExecutionPolicy Bypass -File djr_a6_autotune\packaging\install.ps1
     ... install.ps1 -SimOnly     simulator only: no SOEM, no GPL code, no Npcap needed
     ... install.ps1 -Window      also install pywebview (app window instead of a browser tab)
 
@@ -9,14 +9,14 @@ Needs: Python 3.10+, CMake 3.28+, Git, and the Visual Studio C++ build tools.
 Real drives also need Npcap (https://npcap.com) installed with
 "WinPcap API-compatible mode" ticked. Nothing here needs an elevated prompt.
 
-Installs into %LOCALAPPDATA%\Ringdown (override with $env:RINGDOWN_PREFIX).
+Installs into %LOCALAPPDATA%\djr_a6_autotune (override with $env:DJR_A6_AUTOTUNE_PREFIX).
 #>
 param([switch]$SimOnly, [switch]$Window)
 $ErrorActionPreference = 'Stop'
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $src = (Resolve-Path (Join-Path $here '..')).Path
-$prefix = if ($env:RINGDOWN_PREFIX) { $env:RINGDOWN_PREFIX } else { Join-Path $env:LOCALAPPDATA 'Ringdown' }
+$prefix = if ($env:DJR_A6_AUTOTUNE_PREFIX) { $env:DJR_A6_AUTOTUNE_PREFIX } else { Join-Path $env:LOCALAPPDATA 'djr_a6_autotune' }
 $venv = Join-Path $prefix 'venv'
 $py = Join-Path $venv 'Scripts\python.exe'
 
@@ -56,7 +56,7 @@ Say 'Building the core'
 $build = Join-Path $prefix 'build'
 $soem = if ($SimOnly) { 'OFF' } else { 'ON' }
 if ($SimOnly) { Note 'simulator only (no SOEM)' } else { Note 'with SOEM (downloaded from GitHub on the first build)' }
-Run cmake -S (Join-Path $src 'core') -B $build "-DRINGDOWN_WITH_SOEM=$soem"
+Run cmake -S (Join-Path $src 'core') -B $build "-DDJR_A6_AUTOTUNE_WITH_SOEM=$soem"
 Run cmake --build $build --config Release --parallel
 Note 'built'
 if ($SimOnly -or (Test-Path "$env:WINDIR\System32\wpcap.dll") -or (Test-Path "$env:WINDIR\System32\Npcap\wpcap.dll")) {
@@ -71,18 +71,18 @@ $target = if ($Window) { "$src[window]" } else { $src }
 $hadBuild = Test-Path (Join-Path $src 'build')
 Run $py -m pip --disable-pip-version-check -q install $target
 if (-not $hadBuild) { Remove-Item -Recurse -Force (Join-Path $src 'build') -ErrorAction SilentlyContinue }
-Remove-Item -Recurse -Force (Join-Path $src 'ringdown.egg-info') -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force (Join-Path $src 'djr_a6_autotune.egg-info') -ErrorAction SilentlyContinue
 
-$exe = Join-Path $venv 'Scripts\ringdown.exe'
+$exe = Join-Path $venv 'Scripts\djr_a6_autotune.exe'
 $startMenu = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
 if (Test-Path $startMenu) {
     $shell = New-Object -ComObject WScript.Shell
-    $link = $shell.CreateShortcut((Join-Path $startMenu 'Ringdown.lnk'))
+    $link = $shell.CreateShortcut((Join-Path $startMenu 'DJR A6 Autotune.lnk'))
     $link.TargetPath = $exe
     $link.WorkingDirectory = $prefix
     $link.Description = 'EtherCAT servo tuning for CiA402 drives'
     $link.Save()
-    Note 'Start menu entry: Ringdown'
+    Note 'Start menu entry: DJR A6 Autotune'
 }
 
 Say 'Installed'

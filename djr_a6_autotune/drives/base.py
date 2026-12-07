@@ -376,7 +376,7 @@ def standard_cia402_params() -> List[ParamDef]:
             decimals=3,
             requires_disable=True,
             help="Drive faults when the position error stays above this for "
-            "the 6066 time. Ringdown widens it for a tuning run and restores it.",
+            "the 6066 time. DJR A6 Autotune widens it for a tuning run and restores it.",
         ),
         ParamDef(
             key="following_error_time_ms",

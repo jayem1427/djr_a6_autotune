@@ -1,11 +1,11 @@
-"""ctypes binding to the real-time core (``libringdown_rt``): ``RtBus``.
+"""ctypes binding to the real-time core (``libdjr_a6_autotune_rt``): ``RtBus``.
 
 ``RtBus`` implements ``contracts.MotionBus``. All the per-cycle work happens in
 the C library's cyclic thread; this file only converts between the contract
-dataclasses / numpy arrays and the C structs in ``core/include/ringdown_rt.h``.
+dataclasses / numpy arrays and the C structs in ``core/include/djr_a6_autotune_rt.h``.
 No Python code runs per sample.
 
-Library lookup: ``$RINGDOWN_RT_LIB`` (a file path), else ``ringdown/lib/``.
+Library lookup: ``$DJR_A6_AUTOTUNE_RT_LIB`` (a file path), else ``djr_a6_autotune/lib/``.
 Build it with ``core/build.sh``.
 
 Beyond the contract, ``RtBus`` has a few extras the service may use:
@@ -20,7 +20,7 @@ For a first run on hardware (docs/FIRST_RUN.md) there is also:
   how to release it. ``scan`` and ``open`` refuse on their own when it is.
 * ``bus_check(...)``: open the bus with enabling locked out in the core, read
   the PDO mapping back, watch DC lock, working counter and jitter for a few
-  seconds, close. Nothing can move. Also ``python3 -m ringdown.bus.rt check``.
+  seconds, close. Nothing can move. Also ``python3 -m djr_a6_autotune.bus.rt check``.
 * ``LimitInput.source_slave`` (when contracts.py has it): a limit switch
   wired to another drive's input, checked every cycle in the core.
 
@@ -104,7 +104,7 @@ _ERROR_CLASS = {
 }
 
 # --------------------------------------------------------------------------
-# C structs (must match core/include/ringdown_rt.h; checked with rd_sizeof)
+# C structs (must match core/include/djr_a6_autotune_rt.h; checked with rd_sizeof)
 # --------------------------------------------------------------------------
 
 RD_ABI_VERSION = 2
@@ -308,16 +308,16 @@ RD_PLAY_DONE = 2
 # Library loading
 # --------------------------------------------------------------------------
 
-_LIB_NAMES = ("libringdown_rt.so", "ringdown_rt.dll", "libringdown_rt.dll", "libringdown_rt.dylib")
+_LIB_NAMES = ("libdjr_a6_autotune_rt.so", "djr_a6_autotune_rt.dll", "libdjr_a6_autotune_rt.dll", "libdjr_a6_autotune_rt.dylib")
 
 
 def find_library() -> Path:
     """Path of the compiled core, or raise with instructions."""
-    env = os.environ.get("RINGDOWN_RT_LIB")
+    env = os.environ.get("DJR_A6_AUTOTUNE_RT_LIB")
     if env:
         path = Path(env).expanduser()
         if not path.is_file():
-            raise RtBusError(f"RINGDOWN_RT_LIB points to {path}, which is not a file", RD_ERR_IO)
+            raise RtBusError(f"DJR_A6_AUTOTUNE_RT_LIB points to {path}, which is not a file", RD_ERR_IO)
         return path
     lib_dir = Path(__file__).resolve().parent.parent / "lib"
     for name in _LIB_NAMES:
@@ -325,9 +325,9 @@ def find_library() -> Path:
         if candidate.is_file():
             return candidate
     raise RtBusError(
-        f"The real-time core is not built: no libringdown_rt in {lib_dir}. "
+        f"The real-time core is not built: no libdjr_a6_autotune_rt in {lib_dir}. "
         "Build it with core/build.sh (needs cmake and a C compiler), "
-        "or set RINGDOWN_RT_LIB to the library file.",
+        "or set DJR_A6_AUTOTUNE_RT_LIB to the library file.",
         RD_ERR_IO,
     )
 
@@ -409,7 +409,7 @@ def load_library(path: Optional[os.PathLike] = None) -> C.CDLL:
         try:
             _declare(lib)
         except AttributeError as exc:
-            raise RtBusError(f"{lib_path} is not a matching libringdown_rt (rebuild it): {exc}", RD_ERR_IO) from exc
+            raise RtBusError(f"{lib_path} is not a matching libdjr_a6_autotune_rt (rebuild it): {exc}", RD_ERR_IO) from exc
         abi = lib.rd_abi_version()
         if abi != RD_ABI_VERSION:
             raise RtBusError(
@@ -1333,7 +1333,7 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(
-        prog="python3 -m ringdown.bus.rt",
+        prog="python3 -m djr_a6_autotune.bus.rt",
         description="Low-level checks of the real-time core. None of them can enable a drive.",
     )
     sub = parser.add_subparsers(dest="cmd")

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Internal structures of the Ringdown real-time core.
+ * Internal structures of the DJR A6 Autotune real-time core.
  *
  * Thread model
  *   - One cyclic ("RT") thread per bus. It owns every rd_slave, the active
@@ -23,7 +23,7 @@
 #define RD_INTERNAL_H
 
 #include "rd_platform.h"
-#include "ringdown_rt.h"
+#include "djr_a6_autotune_rt.h"
 
 #include <stddef.h>
 #include <stdint.h>

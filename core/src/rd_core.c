@@ -12,10 +12,10 @@ const char *rd_version(void)
 {
 #if defined(RD_WITH_SOEM)
     static char v[96];
-    snprintf(v, sizeof v, "ringdown_rt %s (%s)", RD_VERSION_STRING, rd_soem_version());
+    snprintf(v, sizeof v, "djr_a6_autotune_rt %s (%s)", RD_VERSION_STRING, rd_soem_version());
     return v;
 #else
-    return "ringdown_rt " RD_VERSION_STRING " (simulator only)";
+    return "djr_a6_autotune_rt " RD_VERSION_STRING " (simulator only)";
 #endif
 }
 

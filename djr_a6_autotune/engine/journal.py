@@ -23,7 +23,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 LOG = logging.getLogger(__name__)
 
-ENGINE_VERSION = "3.0"  # Ringdown port of a6_auto_tune v2.1
+ENGINE_VERSION = "3.0"  # DJR A6 Autotune port of a6_auto_tune v2.1
 
 EventHook = Callable[[Dict[str, Any]], None]
 
@@ -71,9 +71,9 @@ class TuneJournal:
             self._md_path = os.path.join(directory, "journal.md")
             self._json_path = os.path.join(directory, "journal.json")
             with open(self._md_path, "w", encoding="utf-8") as handle:
-                handle.write(f"# Ringdown tune: axis {axis}\n\n")
+                handle.write(f"# DJR A6 Autotune tune: axis {axis}\n\n")
                 handle.write(f"- started: {datetime.now().isoformat(timespec='seconds')}\n")
-                handle.write(f"- engine: ringdown v{ENGINE_VERSION}\n")
+                handle.write(f"- engine: djr_a6_autotune v{ENGINE_VERSION}\n")
                 for key, value in (header or {}).items():
                     handle.write(f"- {key}: {value}\n")
                 handle.write("\n")

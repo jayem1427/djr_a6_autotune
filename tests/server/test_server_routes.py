@@ -311,7 +311,7 @@ def test_errors_are_json_and_routes_are_guarded():
 
 def test_static_files_and_caching(tmp_path):
     (tmp_path / "assets").mkdir()
-    (tmp_path / "index.html").write_text("<!doctype html><title>Ringdown</title>")
+    (tmp_path / "index.html").write_text("<!doctype html><title>DJR A6 Autotune</title>")
     (tmp_path / "assets" / "app-abc123.js").write_text("console.log(1)")
     (tmp_path.parent / "secret.txt").write_text("no")
 
@@ -319,7 +319,7 @@ def test_static_files_and_caching(tmp_path):
         async with Harness(static_dir=tmp_path) as h:
             c = h.client
             r = await c.get("/")
-            assert r.status == 200 and "Ringdown" in await r.text()
+            assert r.status == 200 and "DJR A6 Autotune" in await r.text()
             assert r.headers["Cache-Control"] == "no-cache"
             r = await c.get("/assets/app-abc123.js")
             assert r.status == 200 and "immutable" in r.headers["Cache-Control"]

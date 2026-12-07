@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from rt_helpers import a6_config  # noqa: E402
 
-from ringdown.bus import rt  # noqa: E402
+from djr_a6_autotune.bus import rt  # noqa: E402
 
 try:
     rt.find_library()

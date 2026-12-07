@@ -1,7 +1,7 @@
 """aiohttp application: the REST routes and the /ws event stream from
 ARCHITECTURE.md, on top of any ``contracts.Service``.
 
-    from ringdown.server.app import run
+    from djr_a6_autotune.server.app import run
     run(service)                       # blocks; opens a window or a browser tab
 
 The Service methods block (bus scans, SDO traffic, whole test moves), so every
@@ -27,7 +27,7 @@ from aiohttp import WSMsgType, web
 
 from ..contracts import AxisSetup, LimitInput, MachineSetup, TuneRequest
 
-log = logging.getLogger("ringdown.server")
+log = logging.getLogger("djr_a6_autotune.server")
 
 STATIC_DIR = Path(__file__).parent / "static"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
@@ -573,10 +573,10 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
 # Static files
 # ---------------------------------------------------------------------------
 
-_NO_UI = """<!doctype html><meta charset="utf-8"><title>Ringdown</title>
+_NO_UI = """<!doctype html><meta charset="utf-8"><title>DJR A6 Autotune</title>
 <body style="font:16px/1.5 system-ui;max-width:40rem;margin:4rem auto;padding:0 1rem">
-<h1>Ringdown: the UI has not been built</h1>
-<p>The server is running, but <code>ringdown/server/static/index.html</code> is missing.</p>
+<h1>DJR A6 Autotune: the UI has not been built</h1>
+<p>The server is running, but <code>djr_a6_autotune/server/static/index.html</code> is missing.</p>
 <pre>cd web
 npm install
 npm run build</pre>
@@ -614,8 +614,8 @@ def create_app(service: Any, host: str = "127.0.0.1", static_dir: Optional[Path]
     hub = EventHub(service)
     app[_SERVICE] = service
     app[_HUB] = hub
-    app[_POOL] = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ringdown-svc")
-    app[_URGENT] = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ringdown-stop")
+    app[_POOL] = ThreadPoolExecutor(max_workers=8, thread_name_prefix="a6tune-svc")
+    app[_URGENT] = ThreadPoolExecutor(max_workers=2, thread_name_prefix="a6tune-stop")
 
     async def on_startup(app: web.Application) -> None:
         hub.start(asyncio.get_running_loop())
@@ -692,7 +692,7 @@ def run(service: Any, host: str = "127.0.0.1", port: int = 8765, open_window: bo
 
     if webview is None:
         async def announce(app: web.Application) -> None:
-            print(f"Ringdown is at {url}  (Ctrl+C to quit)", flush=True)
+            print(f"DJR A6 Autotune is at {url}  (Ctrl+C to quit)", flush=True)
             if open_window:
                 asyncio.get_running_loop().call_later(0.3, _open_ui, url)
 
@@ -724,13 +724,13 @@ def run(service: Any, host: str = "127.0.0.1", port: int = 8765, open_window: bo
             loop.run_until_complete(runner.cleanup())
             loop.close()
 
-    thread = threading.Thread(target=serve, name="ringdown-http", daemon=True)
+    thread = threading.Thread(target=serve, name="a6tune-http", daemon=True)
     thread.start()
     ready.wait()
     if failure:
         raise failure[0]
     try:
-        webview.create_window("Ringdown", url, width=1440, height=900, min_size=(1280, 720))
+        webview.create_window("DJR A6 Autotune", url, width=1440, height=900, min_size=(1280, 720))
         webview.start()
     finally:
         loop = state.get("loop")

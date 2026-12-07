@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ringdown installer for Linux.
+# DJR A6 Autotune installer for Linux.
 #
 #   packaging/install.sh              build and install for this user
 #   packaging/install.sh --sim-only   simulator only: no SOEM, no GPL code, no network
@@ -11,14 +11,14 @@
 # steps that need root are printed at the end for you to run yourself.
 #
 # Environment:
-#   RINGDOWN_PREFIX   install folder (default ~/.local/lib/ringdown)
+#   DJR_A6_AUTOTUNE_PREFIX   install folder (default ~/.local/lib/djr_a6_autotune)
 #   PYTHON            interpreter to build the venv from (default python3)
-#   RINGDOWN_ALLOW_ROOT=1   allow running as root (containers, CI)
+#   DJR_A6_AUTOTUNE_ALLOW_ROOT=1   allow running as root (containers, CI)
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 src=$(cd "$here/.." && pwd)
-prefix=${RINGDOWN_PREFIX:-$HOME/.local/lib/ringdown}
+prefix=${DJR_A6_AUTOTUNE_PREFIX:-$HOME/.local/lib/djr_a6_autotune}
 venv=$prefix/venv
 bindir=$HOME/.local/bin
 appdir=${XDG_DATA_HOME:-$HOME/.local/share}/applications
@@ -66,7 +66,7 @@ print_steps() {
   if [[ "$caps" == *cap_net_raw* ]]; then
     note "[done] raw-socket capability is on $py"
   else
-    note "$n. Let Ringdown's own Python open the EtherCAT port (raw socket):"
+    note "$n. Let DJR A6 Autotune's own Python open the EtherCAT port (raw socket):"
     echo
     echo "       sudo setcap cap_net_raw+ep $py"
     echo
@@ -75,12 +75,12 @@ print_steps() {
     n=$((n + 1))
   fi
 
-  if [[ " $groups_now " == *" realtime "* ]] && [ -e /etc/security/limits.d/99-ringdown.conf ]; then
+  if [[ " $groups_now " == *" realtime "* ]] && [ -e /etc/security/limits.d/99-djr_a6_autotune.conf ]; then
     note "[done] real-time limits file installed and you are in the realtime group"
   else
     note "$n. Real-time priority and locked memory for the 1 ms loop:"
     echo
-    echo "       sudo install -m 644 $here/99-ringdown.conf /etc/security/limits.d/"
+    echo "       sudo install -m 644 $here/99-djr_a6_autotune.conf /etc/security/limits.d/"
     echo "       sudo groupadd -f realtime"
     echo "       sudo usermod -aG realtime ${USER:-$(id -un)}"
     echo
@@ -114,20 +114,20 @@ print_steps() {
 
 # ---------------------------------------------------------------- uninstall
 if [ "$action" = uninstall ]; then
-  say "Removing Ringdown"
-  if [ -L "$bindir/ringdown" ] && [[ "$(readlink "$bindir/ringdown")" == "$venv/"* ]]; then
-    rm -f "$bindir/ringdown"; note "removed $bindir/ringdown"
+  say "Removing DJR A6 Autotune"
+  if [ -L "$bindir/djr_a6_autotune" ] && [[ "$(readlink "$bindir/djr_a6_autotune")" == "$venv/"* ]]; then
+    rm -f "$bindir/djr_a6_autotune"; note "removed $bindir/djr_a6_autotune"
   fi
-  rm -f "$appdir/ringdown.desktop" "$icondir/ringdown.svg"
-  if [ -d "$prefix" ] && [ -e "$prefix/.ringdown-install" ]; then
+  rm -f "$appdir/djr_a6_autotune.desktop" "$icondir/djr_a6_autotune.svg"
+  if [ -d "$prefix" ] && [ -e "$prefix/.djr_a6_autotune-install" ]; then
     rm -rf "$prefix"; note "removed $prefix"
   elif [ -d "$prefix" ]; then
     note "left $prefix alone: it was not created by this script"
   fi
-  note "Your setup, backups and run history are kept in ~/.config/ringdown and"
+  note "Your setup, backups and run history are kept in ~/.config/djr_a6_autotune and"
   # shellcheck disable=SC2088
-  note "~/.local/share/ringdown. Delete them by hand if you want them gone."
-  note "Root-owned leftovers, if you installed them: /etc/security/limits.d/99-ringdown.conf"
+  note "~/.local/share/djr_a6_autotune. Delete them by hand if you want them gone."
+  note "Root-owned leftovers, if you installed them: /etc/security/limits.d/99-djr_a6_autotune.conf"
   exit 0
 fi
 
@@ -135,7 +135,7 @@ if [ "$action" = steps ]; then print_steps; exit 0; fi
 
 # ---------------------------------------------------------------- checks
 [ "$(uname -s)" = Linux ] || die "this script is for Linux. Windows: see docs/INSTALL.md."
-[ "$(id -u)" -ne 0 ] || [ "${RINGDOWN_ALLOW_ROOT:-0}" = 1 ] || die "run this as your normal user, not root or sudo. (In a container: RINGDOWN_ALLOW_ROOT=1.)"
+[ "$(id -u)" -ne 0 ] || [ "${DJR_A6_AUTOTUNE_ALLOW_ROOT:-0}" = 1 ] || die "run this as your normal user, not root or sudo. (In a container: DJR_A6_AUTOTUNE_ALLOW_ROOT=1.)"
 
 say "Checking what is needed"
 missing_deb=(); missing_rpm=(); missing_arch=()
@@ -166,7 +166,7 @@ fi
 # ---------------------------------------------------------------- venv
 say "Python environment: $venv"
 mkdir -p "$prefix"
-: > "$prefix/.ringdown-install"
+: > "$prefix/.djr_a6_autotune-install"
 if [ -x "$venv/bin/python3" ] && "$venv/bin/python3" -c 'import sys' >/dev/null 2>&1; then
   note "keeping the existing one (so a capability already set on it survives)"
 else
@@ -194,9 +194,9 @@ fi
 say "Building the real-time core"
 cmake_args=(-S "$src/core" -B "$prefix/build" -DCMAKE_BUILD_TYPE=RelWithDebInfo)
 if [ "$sim_only" -eq 1 ]; then
-  cmake_args+=(-DRINGDOWN_WITH_SOEM=OFF); note "simulator only (no SOEM)"
+  cmake_args+=(-DDJR_A6_AUTOTUNE_WITH_SOEM=OFF); note "simulator only (no SOEM)"
 else
-  cmake_args+=(-DRINGDOWN_WITH_SOEM=ON); note "with SOEM (downloaded from GitHub on the first build)"
+  cmake_args+=(-DDJR_A6_AUTOTUNE_WITH_SOEM=ON); note "with SOEM (downloaded from GitHub on the first build)"
 fi
 log=$prefix/build.log
 if ! { "$cmake_bin" "${cmake_args[@]}" && "$cmake_bin" --build "$prefix/build" -j "$(nproc 2>/dev/null || echo 2)"; } >"$log" 2>&1; then
@@ -217,44 +217,44 @@ extra=""; [ "$window" -eq 1 ] && extra="[window]"
 had_build=0; [ -e "$src/build" ] && had_build=1
 pip install "$src$extra"
 [ "$had_build" -eq 1 ] || rm -rf "$src/build"      # setuptools scratch, keep the checkout clean
-rm -rf "$src/ringdown.egg-info"
+rm -rf "$src/djr_a6_autotune.egg-info"
 "$venv/bin/python3" - <<'PY'
-from ringdown.bus import rt
+from djr_a6_autotune.bus import rt
 bus = rt.RtBus()
 print("  core %s, EtherCAT transport: %s" % (bus.version(), "yes" if bus.has_ethercat() else "no (simulator only)"))
 PY
 
 mkdir -p "$bindir"
-ln -sfn "$venv/bin/ringdown" "$bindir/ringdown"
-note "command: $bindir/ringdown"
+ln -sfn "$venv/bin/djr_a6_autotune" "$bindir/djr_a6_autotune"
+note "command: $bindir/djr_a6_autotune"
 
 mkdir -p "$appdir" "$icondir"
-install -m 644 "$here/ringdown.svg" "$icondir/ringdown.svg"
+install -m 644 "$here/djr_a6_autotune.svg" "$icondir/djr_a6_autotune.svg"
 # Without pywebview the UI opens in the browser and the server needs a visible
 # home, so the menu entry runs in a terminal (Ctrl+C or close it to quit).
 terminal=true; [ "$window" -eq 1 ] && terminal=false
-cat > "$appdir/ringdown.desktop" <<DESKTOP
+cat > "$appdir/djr_a6_autotune.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Ringdown
+Name=DJR A6 Autotune
 GenericName=Servo tuning
 Comment=EtherCAT servo tuning for CiA402 drives
-Exec=$venv/bin/ringdown
-Icon=ringdown
+Exec=$venv/bin/djr_a6_autotune
+Icon=djr_a6_autotune
 Terminal=$terminal
 Categories=Development;Engineering;Electronics;
 Keywords=servo;ethercat;cia402;tuning;cnc;
 DESKTOP
 if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$appdir" >/dev/null 2>&1 || true; fi
-note "menu entry: Ringdown"
+note "menu entry: DJR A6 Autotune"
 
 # ---------------------------------------------------------------- done
 say "Installed"
-note "Try it now, nothing moves:      ringdown serve --sim"
-note "Real drives:                    ringdown"
+note "Try it now, nothing moves:      djr_a6_autotune serve --sim"
+note "Real drives:                    djr_a6_autotune"
 case ":$PATH:" in
   *":$bindir:"*) ;;
-  *) note "($bindir is not on your PATH yet: open a new terminal, or run $bindir/ringdown)" ;;
+  *) note "($bindir is not on your PATH yet: open a new terminal, or run $bindir/djr_a6_autotune)" ;;
 esac
 [ "$sim_only" -eq 1 ] && note "This is a simulator-only build. Re-run without --sim-only for real drives."
 [ "$sim_only" -eq 1 ] || print_steps

@@ -1,4 +1,4 @@
-"""Read a LinuxCNC configuration into a Ringdown MachineSetup.
+"""Read a LinuxCNC configuration into a DJR A6 Autotune MachineSetup.
 
 Input: the machine's INI file. The HAL files it lists and the
 ``ethercat-conf.xml`` next to it are read when present. Nothing is written
@@ -24,7 +24,7 @@ What is taken from where:
 * cycle time, drive identity, 0x6065 window: ``ethercat-conf.xml``
 
 What is deliberately NOT taken: ``MIN_LIMIT`` / ``MAX_LIMIT`` as travel.
-They are machine coordinates and only mean something after homing; Ringdown
+They are machine coordinates and only mean something after homing; DJR A6 Autotune
 does not home, its travel window is relative to where the axis is armed. The
 window is set small and the INI limits are reported so the user can widen it.
 
@@ -339,7 +339,7 @@ def import_ini(ini_path: str) -> ImportResult:
     if conf.get("ref_clock_sync_cycles") not in (None, "-1"):
         warnings.append(
             "ethercat-conf.xml drives the slave clocks from the host "
-            f"(refClockSyncCycles={conf['ref_clock_sync_cycles']}); Ringdown always "
+            f"(refClockSyncCycles={conf['ref_clock_sync_cycles']}); DJR A6 Autotune always "
             "follows the reference clock"
         )
 
@@ -433,7 +433,7 @@ def import_ini(ini_path: str) -> ImportResult:
         if lo is not None and hi is not None:
             warnings.append(
                 f"{name}: INI soft limits {lo:g}..{hi:g} are machine coordinates (after "
-                f"homing). Ringdown does not home: travel is set to +/-{travel:g} {unit} "
+                f"homing). DJR A6 Autotune does not home: travel is set to +/-{travel:g} {unit} "
                 "around the position where the axis is armed. Widen it if you have room."
             )
 

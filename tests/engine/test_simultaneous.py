@@ -5,9 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from ringdown.bus.fake import FakeCoupling, FakePlant
-from ringdown.engine.io import POST_S, PRE_S
-from ringdown.engine.simultaneous import Member, SimultaneousCoordinator
+from djr_a6_autotune.bus.fake import FakeCoupling, FakePlant
+from djr_a6_autotune.engine.io import POST_S, PRE_S
+from djr_a6_autotune.engine.simultaneous import Member, SimultaneousCoordinator
 
 
 def members(r, names, **per_axis_options):

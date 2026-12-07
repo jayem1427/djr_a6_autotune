@@ -1,11 +1,11 @@
 """Motion bus implementations.
 
-``ringdown.bus.rt.RtBus`` is the real one: a ctypes binding to the C
+``djr_a6_autotune.bus.rt.RtBus`` is the real one: a ctypes binding to the C
 real-time core (``core/``), which talks EtherCAT through SOEM or runs
-the built-in simulator (``sim://a6x4``). ``ringdown.bus.fake.FakeBus`` is the
+the built-in simulator (``sim://a6x4``). ``djr_a6_autotune.bus.fake.FakeBus`` is the
 pure-Python stand-in for unit tests.
 
-Nothing is imported here until it is asked for, so ``import ringdown.bus``
+Nothing is imported here until it is asked for, so ``import djr_a6_autotune.bus``
 never needs the compiled library.
 """
 

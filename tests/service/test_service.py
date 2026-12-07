@@ -1,4 +1,4 @@
-"""RingdownService on the FakeBus: connection, arming, jogging, limits,
+"""AutotuneService on the FakeBus: connection, arming, jogging, limits,
 parameters and backups, tuning runs, exports and persistence."""
 
 from __future__ import annotations
@@ -9,13 +9,13 @@ import time
 
 import pytest
 
-from ringdown import service as service_mod
-from ringdown.bus.fake import FakeBus
-from ringdown.contracts import AxisSetup, LimitInput, MachineSetup, TuneRequest
-from ringdown.service import (
+from djr_a6_autotune import service as service_mod
+from djr_a6_autotune.bus.fake import FakeBus
+from djr_a6_autotune.contracts import AxisSetup, LimitInput, MachineSetup, TuneRequest
+from djr_a6_autotune.service import (
     BadRequest,
     NotFound,
-    RingdownService,
+    AutotuneService,
     ServiceError,
     default_paths,
     linuxcnc_conflicts,
@@ -118,17 +118,17 @@ def test_linuxcnc_conflicts_reads_proc(tmp_path):
 
 def test_fake_fallback_only_opens_the_simulator(tmp_path, monkeypatch):
     def broken():
-        raise OSError("libringdown_core.so not found")
+        raise OSError("libdjr_a6_autotune_core.so not found")
 
     monkeypatch.setattr(service_mod, "default_bus_factory", broken)
     monkeypatch.setattr(service_mod, "linuxcnc_conflicts", lambda *a, **k: [])
-    svc = RingdownService(home=str(tmp_path), fake_time_scale=0.0)
+    svc = AutotuneService(home=str(tmp_path), fake_time_scale=0.0)
     try:
         with pytest.raises(ServiceError, match="real-time core not available"):
             svc.connect(MachineSetup(interface="enp3s0", axes=[AxisSetup("X", 0)]))
         svc.connect(two_axis_setup())
         st = svc.status()
-        assert st["backend"] == "fake" and st["fallback"] and "libringdown_core" in st["fallback_reason"]
+        assert st["backend"] == "fake" and st["fallback"] and "libdjr_a6_autotune_core" in st["fallback_reason"]
     finally:
         svc.close()
 
@@ -440,22 +440,22 @@ def test_setup_round_trip_and_persistence(tmp_path):
     assert setup_from_dict(data) == setup
 
     home = str(tmp_path / "h")
-    a = RingdownService(bus_factory=lambda: FakeBus(), home=home)
+    a = AutotuneService(bus_factory=lambda: FakeBus(), home=home)
     assert a.get_setup().axes == []
     warnings = a.put_setup(setup)
     assert any("no limit inputs" in w for w in warnings)
-    b = RingdownService(bus_factory=lambda: FakeBus(), home=home)
+    b = AutotuneService(bus_factory=lambda: FakeBus(), home=home)
     assert b.get_setup() == setup
     assert os.path.isfile(os.path.join(home, "config", "setup.json"))
 
 
-def test_ringdown_home_env_and_sim_subfolder(tmp_path, monkeypatch):
-    monkeypatch.setenv("RINGDOWN_HOME", str(tmp_path / "env"))
+def test_djr_a6_autotune_home_env_and_sim_subfolder(tmp_path, monkeypatch):
+    monkeypatch.setenv("DJR_A6_AUTOTUNE_HOME", str(tmp_path / "env"))
     paths = default_paths()
     assert paths.setup_file.startswith(str(tmp_path / "env"))
     sim = default_paths(sim=True)
     assert sim.setup_file != paths.setup_file and os.sep + "sim" in sim.setup_file
-    svc = RingdownService(bus_factory=lambda: FakeBus(), force_sim=True)
+    svc = AutotuneService(bus_factory=lambda: FakeBus(), force_sim=True)
     assert [a.name for a in svc.get_setup().axes] == ["X", "Y", "Z", "A"]
     assert svc.get_setup().axes[2].vertical
 

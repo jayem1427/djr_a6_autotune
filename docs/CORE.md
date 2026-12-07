@@ -1,13 +1,13 @@
-# The real-time core (`libringdown_rt`)
+# The real-time core (`libdjr_a6_autotune_rt`)
 
 ![Bus health in the Limits screen](screenshots/05-limits-1920.png)
 
 *The core reports cycle jitter, working counter and every stop reason; the UI shows them here.*
 
-The core is a small C11 library that owns the EtherCAT bus while Ringdown is
+The core is a small C11 library that owns the EtherCAT bus while DJR A6 Autotune is
 connected. It runs the cyclic exchange, the CiA402 state machines, trajectory
 playback, the safety checks and the capture. Python talks to it through a flat C
-ABI (`core/include/ringdown_rt.h`) with ctypes (`ringdown/bus/rt.py`, class
+ABI (`core/include/djr_a6_autotune_rt.h`) with ctypes (`djr_a6_autotune/bus/rt.py`, class
 `RtBus`, which implements `contracts.MotionBus`).
 
 The same library contains a simulator (`sim://a6x4`). Only the transport is
@@ -22,27 +22,27 @@ cmake -S core -B core/build && cmake --build core/build
 core/build.sh
 ```
 
-The build copies `libringdown_rt.so` (`ringdown_rt.dll` on Windows) to
-`ringdown/lib/`, which is where `RtBus` looks. That folder is
-gitignored. Set `RINGDOWN_RT_LIB` to use a library somewhere else.
+The build copies `libdjr_a6_autotune_rt.so` (`djr_a6_autotune_rt.dll` on Windows) to
+`djr_a6_autotune/lib/`, which is where `RtBus` looks. That folder is
+gitignored. Set `DJR_A6_AUTOTUNE_RT_LIB` to use a library somewhere else.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `RINGDOWN_WITH_SOEM` | ON | Fetch and link SOEM. OFF builds a simulator-only library (`build.sh --sim-only`), no network access needed |
-| `RINGDOWN_SOEM_TAG` | `v2.0.1` | SOEM tag fetched with CMake FetchContent |
-| `RINGDOWN_BUILD_TESTS` | ON | Build `test_core` (ctest name `core_sim`) and, on Linux with SOEM, the emulator library `libringdown_rt_emu.so` (see "Drive emulator") |
-| `RINGDOWN_SANITIZE` | OFF | AddressSanitizer + UBSan (`build.sh --asan`, builds in `build-asan/`, not copied) |
-| `RINGDOWN_COPY_LIB` | ON | Copy the library into the Python package |
+| `DJR_A6_AUTOTUNE_WITH_SOEM` | ON | Fetch and link SOEM. OFF builds a simulator-only library (`build.sh --sim-only`), no network access needed |
+| `DJR_A6_AUTOTUNE_SOEM_TAG` | `v2.0.1` | SOEM tag fetched with CMake FetchContent |
+| `DJR_A6_AUTOTUNE_BUILD_TESTS` | ON | Build `test_core` (ctest name `core_sim`) and, on Linux with SOEM, the emulator library `libdjr_a6_autotune_rt_emu.so` (see "Drive emulator") |
+| `DJR_A6_AUTOTUNE_SANITIZE` | OFF | AddressSanitizer + UBSan (`build.sh --asan`, builds in `build-asan/`, not copied) |
+| `DJR_A6_AUTOTUNE_COPY_LIB` | ON | Copy the library into the Python package |
 
 Tests:
 
 ```sh
 ctest --test-dir core/build --output-on-failure
-cd ringdown && python3 -m pytest tests/core -q
+cd djr_a6_autotune && python3 -m pytest tests/core -q
 # under AddressSanitizer:
 core/build.sh --asan
-cd ringdown && ASAN_OPTIONS=detect_leaks=0 \
-  RINGDOWN_RT_LIB=$PWD/core/build-asan/libringdown_rt.so \
+cd djr_a6_autotune && ASAN_OPTIONS=detect_leaks=0 \
+  DJR_A6_AUTOTUNE_RT_LIB=$PWD/core/build-asan/libdjr_a6_autotune_rt.so \
   LD_PRELOAD=$(gcc -print-file-name=libasan.so) python3 -m pytest tests/core -q
 ```
 
@@ -51,11 +51,11 @@ cd ringdown && ASAN_OPTIONS=detect_leaks=0 \
 SOEM **v2.0.1 is GPLv3 or commercial** (RT-Labs). The v1.x releases were GPLv2
 with a linking exception; v2 dropped the exception. So:
 
-- A `libringdown_rt` built with SOEM is a GPLv3 work, and an application that
+- A `libdjr_a6_autotune_rt` built with SOEM is a GPLv3 work, and an application that
   loads it has to be distributed under a GPL-3.0-compatible licence. The core
   sources carry `SPDX-License-Identifier: GPL-3.0-or-later`.
 - For any other licence there are two ways out: buy the RT-Labs commercial
-  licence, or build with `-DRINGDOWN_WITH_SOEM=OFF` (simulator only, no SOEM
+  licence, or build with `-DDJR_A6_AUTOTUNE_WITH_SOEM=OFF` (simulator only, no SOEM
   code in the binary) and add a different transport behind the same
   `rd_transport` interface (`core/src/rd_internal.h`).
 - SOEM v1.4.0 still has the linking exception. The core no longer uses v2's
@@ -68,7 +68,7 @@ Nothing from SOEM is copied into this repository; it is downloaded at build time
 
 | File | What it holds |
 |---|---|
-| `include/ringdown_rt.h` | The public C ABI (structs carry sizes; `rd_sizeof()` lets the binding check them) |
+| `include/djr_a6_autotune_rt.h` | The public C ABI (structs carry sizes; `rd_sizeof()` lets the binding check them) |
 | `src/rd_core.c` | Public API, open/close, command channel, trajectory validation, capture buffers |
 | `src/rd_rt.c` | The cyclic thread: everything that runs every cycle |
 | `src/rd_pdo.c` | PDO layout, drive configuration over SDO in PREOP, error text helpers |
@@ -172,14 +172,14 @@ still flowing, stop the thread, switch SYNC0 off, INIT, close the socket.
 ### Another master on the port
 
 `rd_master_conflict(ifname, msg, len)` returns 1 and a sentence with the fix
-when the IgH EtherCAT master would fight Ringdown for the wire. On Linux it
+when the IgH EtherCAT master would fight DJR A6 Autotune for the wire. On Linux it
 looks for the `ec_master` module, any `ec_*` network driver module, the
 `/dev/EtherCAT*` device, and whether the interface's driver is an `ec_*` one.
 With a native driver such as `ec_e1000e` the port is not a network interface
 at all while the master runs; the message says so and names
 `sudo systemctl stop ethercat` and, if the port is still missing,
 `sudo modprobe e1000e`. The core only reports. It never unloads anything.
-`RINGDOWN_SYSROOT` points the test at a fake `/sys` and `/dev` tree (tests).
+`DJR_A6_AUTOTUNE_SYSROOT` points the test at a fake `/sys` and `/dev` tree (tests).
 
 On Windows the same place checks that Npcap is installed and says so if not.
 
@@ -189,7 +189,7 @@ On Windows the same place checks that Npcap is installed and says so if not.
 the RT thread refuses `rd_enable()` ("this bus was opened as a bus check") and
 holds every controlword at `0x0006`. Everything else is the real bring-up, so
 it is the safe first contact with new hardware. `RtBus.bus_check()` and
-`python3 -m ringdown.bus.rt check <if>` use it: they read `0x1C12`, `0x1C13`,
+`python3 -m djr_a6_autotune.bus.rt check <if>` use it: they read `0x1C12`, `0x1C13`,
 `0x1600` and `0x1A00` back and compare them with the config entry by entry,
 reset the statistics, watch for N seconds and report working counter, DC
 phase error, jitter, overruns, inputs and any drift in position. The steps on
@@ -320,7 +320,7 @@ emulator counts zero mailbox frames from the cyclic thread.
 ## Drive emulator (tests only)
 
 The simulator replaces the transport, so it cannot test `rd_soem.c`. The
-emulator fills that gap without hardware: `libringdown_rt_emu.so` is the core
+emulator fills that gap without hardware: `libdjr_a6_autotune_rt_emu.so` is the core
 plus SOEM with the socket calls wrapped at link time (`-Wl,--wrap=socket,...`)
 and answered by an emulated segment of N CiA402 drives (`tests/emu/`): ESC
 registers, SII EEPROM, FMMUs and sync managers, CoE SDO with aborts, DC, the

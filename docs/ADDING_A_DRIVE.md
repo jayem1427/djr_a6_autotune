@@ -4,8 +4,8 @@
 
 *A drive profile is what fills this screen: the parameter list, units, limits and groups.*
 
-Ringdown talks to every drive through a **drive profile**: one Python file in
-`ringdown/drives/`. The registry picks up any module there that
+DJR A6 Autotune talks to every drive through a **drive profile**: one Python file in
+`djr_a6_autotune/drives/`. The registry picks up any module there that
 defines `PROFILE` (or a list `PROFILES`), so adding a drive is one new file
 and no other code changes.
 
@@ -18,7 +18,7 @@ Use `a6ec.py` (StepperOnline A6-EC) as the worked example.
 
 ## What you need from the drive's manual
 
-1. **Identity**: vendor ID and product code (`ringdown scan IFACE` prints them).
+1. **Identity**: vendor ID and product code (`djr_a6_autotune scan IFACE` prints them).
 2. **PDO mapping**: which objects can be mapped, and their bit lengths.
 3. **The gain objects**: index, subindex, size, unit and scaling of
    - speed (velocity) loop gain
@@ -35,7 +35,7 @@ Use `a6ec.py` (StepperOnline A6-EC) as the worked example.
 ## The file
 
 ```python
-# ringdown/drives/acme_s7.py
+# djr_a6_autotune/drives/acme_s7.py
 from ..contracts import PdoEntry
 from .base import DiInput, DriveProfile, ParamDef, TuningMap, standard_cia402_params
 
@@ -107,7 +107,7 @@ PROFILE = AcmeS7()
 | `min`, `max` | display units. Writes are refused outside this range by the service and clamped by the profile |
 | `default` | factory default, used by the Python simulator only. Never written to a drive |
 | `writable` | `False` for read-only objects (they are shown, never written) |
-| `requires_disable` | `True` if the drive only accepts the write while disabled. Ringdown then disables the axis, writes, re-enables, and waits for it to settle before moving |
+| `requires_disable` | `True` if the drive only accepts the write while disabled. DJR A6 Autotune then disables the axis, writes, re-enables, and waits for it to settle before moving |
 
 ### `TuningMap`
 
@@ -156,10 +156,10 @@ more than vendor + product (return 0 for "not mine", a higher score wins).
 
 1. Add a round-trip test like `tests/engine/test_drives.py` does for the
    A6-EC (display -> raw -> display for every parameter).
-2. `ringdown scan IFACE` must show your profile id next to the drive.
+2. `djr_a6_autotune scan IFACE` must show your profile id next to the drive.
 3. In the app: open Parameters, compare every value with the drive's own
    display. Change one harmless value by one step, read it back, restore the
    backup.
-4. Run a **dry run** first (`ringdown tune --axis X --dry-run`): it measures
+4. Run a **dry run** first (`djr_a6_autotune tune --axis X --dry-run`): it measures
    the baseline and writes nothing.
 5. Then tune with the `conservative` profile and a short stroke.

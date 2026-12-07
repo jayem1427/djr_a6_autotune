@@ -1,4 +1,4 @@
-"""The ``ringdown`` command, on an instant FakeBus."""
+"""The ``djr_a6_autotune`` command, on an instant FakeBus."""
 
 from __future__ import annotations
 
@@ -7,10 +7,10 @@ import os
 
 import pytest
 
-from ringdown import cli
-from ringdown import service as service_mod
-from ringdown.bus.fake import FakeBus
-from ringdown.service import RingdownService
+from djr_a6_autotune import cli
+from djr_a6_autotune import service as service_mod
+from djr_a6_autotune.bus.fake import FakeBus
+from djr_a6_autotune.service import AutotuneService
 
 MILL_INI = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "fixtures", "ethercat_mill", "ethercat_mill.ini")
@@ -20,10 +20,10 @@ MILL_INI = os.path.abspath(
 @pytest.fixture
 def fast_cli(tmp_path, monkeypatch):
     """Make the CLI's services use an instant FakeBus and a temp home."""
-    monkeypatch.setenv("RINGDOWN_HOME", str(tmp_path))
+    monkeypatch.setenv("DJR_A6_AUTOTUNE_HOME", str(tmp_path))
     buses = []
 
-    class Fast(RingdownService):
+    class Fast(AutotuneService):
         def __init__(self, **kw):
             bus = FakeBus()
             buses.append(bus)
@@ -34,7 +34,7 @@ def fast_cli(tmp_path, monkeypatch):
                 **kw,
             )
 
-    monkeypatch.setattr(cli, "RingdownService", Fast)
+    monkeypatch.setattr(cli, "AutotuneService", Fast)
     return buses
 
 
@@ -79,8 +79,8 @@ def test_real_drives_need_a_typed_yes(fast_cli, capsys, monkeypatch):
 
     bus = NotSim()
     monkeypatch.setattr(
-        cli, "RingdownService",
-        lambda **kw: RingdownService(bus_factory=lambda: bus, disable_settle_s=0.0, **kw),
+        cli, "AutotuneService",
+        lambda **kw: AutotuneService(bus_factory=lambda: bus, disable_settle_s=0.0, **kw),
     )
     monkeypatch.setattr(cli.sys, "stdin", __import__("io").StringIO("no\n"))
     assert cli.main(["tune", "--sim", "--axis", "X"]) == 1

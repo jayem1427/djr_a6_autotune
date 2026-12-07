@@ -9,8 +9,8 @@ import sys
 import pytest
 from rt_helpers import a6_config, axis_of, cmd_of, smooth_move
 
-from ringdown.bus import rt
-from ringdown.contracts import PdoEntry
+from djr_a6_autotune.bus import rt
+from djr_a6_autotune.contracts import PdoEntry
 
 
 # ---------------------------------------------------------------------------
@@ -19,7 +19,7 @@ from ringdown.contracts import PdoEntry
 
 
 def _fake_root(tmp_path, modules=(), dev=False, nic_driver=None, nic="enp0s31f6"):
-    """A pretend /sys and /dev (the core looks under $RINGDOWN_SYSROOT)."""
+    """A pretend /sys and /dev (the core looks under $DJR_A6_AUTOTUNE_SYSROOT)."""
     (tmp_path / "sys" / "module").mkdir(parents=True)
     (tmp_path / "dev").mkdir()
     for name in modules:
@@ -40,7 +40,7 @@ linux_only = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="th
 
 
 def test_no_conflict_on_a_clean_machine(tmp_path, monkeypatch):
-    monkeypatch.setenv("RINGDOWN_SYSROOT", _fake_root(tmp_path, modules=("e1000e", "snd")))
+    monkeypatch.setenv("DJR_A6_AUTOTUNE_SYSROOT", _fake_root(tmp_path, modules=("e1000e", "snd")))
     bus = rt.RtBus()
     assert bus.master_conflict("enp0s31f6") == ""
     assert bus.master_conflict("") == ""
@@ -49,7 +49,7 @@ def test_no_conflict_on_a_clean_machine(tmp_path, monkeypatch):
 @linux_only
 def test_native_igh_driver_is_named_with_the_fix(tmp_path, monkeypatch):
     """The Lemontart mill: ec_master + ec_e1000e loaded, /dev/EtherCAT0 present."""
-    monkeypatch.setenv("RINGDOWN_SYSROOT", _fake_root(tmp_path, modules=("ec_master", "ec_e1000e"), dev=True))
+    monkeypatch.setenv("DJR_A6_AUTOTUNE_SYSROOT", _fake_root(tmp_path, modules=("ec_master", "ec_e1000e"), dev=True))
     bus = rt.RtBus()
     msg = bus.master_conflict("enp0s31f6")
     assert "ec_master is loaded" in msg and "ec_e1000e holds the network card" in msg
@@ -62,7 +62,7 @@ def test_native_igh_driver_is_named_with_the_fix(tmp_path, monkeypatch):
 
 @linux_only
 def test_generic_igh_driver_and_stale_device_node(tmp_path, monkeypatch):
-    monkeypatch.setenv("RINGDOWN_SYSROOT", _fake_root(tmp_path, modules=("ec_master", "ec_generic")))
+    monkeypatch.setenv("DJR_A6_AUTOTUNE_SYSROOT", _fake_root(tmp_path, modules=("ec_master", "ec_generic")))
     msg = rt.RtBus().master_conflict("eth0")
     assert "ec_generic is loaded" in msg and "modprobe" not in msg
     assert "sudo systemctl stop ethercat" in msg
@@ -70,7 +70,7 @@ def test_generic_igh_driver_and_stale_device_node(tmp_path, monkeypatch):
 
 @linux_only
 def test_interface_bound_to_an_ec_driver(tmp_path, monkeypatch):
-    monkeypatch.setenv("RINGDOWN_SYSROOT", _fake_root(tmp_path, nic_driver="ec_igb", nic="enp3s0"))
+    monkeypatch.setenv("DJR_A6_AUTOTUNE_SYSROOT", _fake_root(tmp_path, nic_driver="ec_igb", nic="enp3s0"))
     bus = rt.RtBus()
     assert "ec_igb holds the network card" in bus.master_conflict("enp3s0")
     assert bus.master_conflict("enp4s0") == ""
@@ -78,7 +78,7 @@ def test_interface_bound_to_an_ec_driver(tmp_path, monkeypatch):
 
 @linux_only
 def test_scan_and_open_refuse_before_touching_the_card(tmp_path, monkeypatch):
-    monkeypatch.setenv("RINGDOWN_SYSROOT", _fake_root(tmp_path, modules=("ec_master", "ec_e1000e"), dev=True))
+    monkeypatch.setenv("DJR_A6_AUTOTUNE_SYSROOT", _fake_root(tmp_path, modules=("ec_master", "ec_e1000e"), dev=True))
     bus = rt.RtBus(rt_priority=0, lock_memory=False)
     with pytest.raises(rt.MotionRefused, match="sudo systemctl stop ethercat"):
         bus.scan("enp0s31f6")
@@ -94,7 +94,7 @@ def test_scan_and_open_refuse_before_touching_the_card(tmp_path, monkeypatch):
 
 
 def test_the_simulator_ignores_another_master(tmp_path, monkeypatch, make_bus):
-    monkeypatch.setenv("RINGDOWN_SYSROOT", _fake_root(tmp_path, modules=("ec_master", "ec_e1000e"), dev=True))
+    monkeypatch.setenv("DJR_A6_AUTOTUNE_SYSROOT", _fake_root(tmp_path, modules=("ec_master", "ec_e1000e"), dev=True))
     bus = make_bus(1)
     assert bus.snapshot().in_op and bus.master_conflict("sim://a6x1") == ""
 

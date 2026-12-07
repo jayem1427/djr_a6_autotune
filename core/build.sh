@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build libringdown_rt and copy it into the Python package.
+# Build libdjr_a6_autotune_rt and copy it into the Python package.
 #
 #   core/build.sh            release build + C tests
 #   core/build.sh --asan     AddressSanitizer build in build-asan/ (not copied)
@@ -10,8 +10,8 @@ build="$here/build"
 args=""
 for a in "$@"; do
   case "$a" in
-    --asan) build="$here/build-asan"; args="$args -DRINGDOWN_SANITIZE=ON -DRINGDOWN_COPY_LIB=OFF -DCMAKE_BUILD_TYPE=Debug" ;;
-    --sim-only) args="$args -DRINGDOWN_WITH_SOEM=OFF" ;;
+    --asan) build="$here/build-asan"; args="$args -DDJR_A6_AUTOTUNE_SANITIZE=ON -DDJR_A6_AUTOTUNE_COPY_LIB=OFF -DCMAKE_BUILD_TYPE=Debug" ;;
+    --sim-only) args="$args -DDJR_A6_AUTOTUNE_WITH_SOEM=OFF" ;;
     *) echo "unknown option $a" >&2; exit 2 ;;
   esac
 done

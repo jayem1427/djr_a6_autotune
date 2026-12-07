@@ -1,4 +1,4 @@
-// Shapes from ARCHITECTURE.md and ringdown/contracts.py.
+// Shapes from ARCHITECTURE.md and djr_a6_autotune/contracts.py.
 // Fields the contract does not promise are optional here and the UI copes
 // without them.
 

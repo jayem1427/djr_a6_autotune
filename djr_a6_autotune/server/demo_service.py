@@ -3,7 +3,7 @@
 Nothing here touches hardware or the C core. It exists so the UI and the HTTP
 server can be built, tested and tried without a bus:
 
-    python -m ringdown.server.demo
+    python -m djr_a6_autotune.server.demo
 
 What it pretends to be: a four-drive A6-EC bus (X, Y, Z, A) on ``sim://a6x4``,
 or the same four drives plus one unknown CiA402 drive on ``enp3s0``. It serves
@@ -356,7 +356,7 @@ class _Axis:
 
 
 class DemoService:
-    """Implements ringdown.contracts.Service with synthetic data."""
+    """Implements djr_a6_autotune.contracts.Service with synthetic data."""
 
     is_demo = True
 

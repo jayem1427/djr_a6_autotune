@@ -4,7 +4,7 @@
 //   node scripts/screenshots.cjs --out .shots       -> scratch folder
 //   node scripts/screenshots.cjs --only tune        -> just the names containing "tune"
 //
-// Needs Playwright with Chromium, and Python with the ringdown package deps.
+// Needs Playwright with Chromium, and Python with the djr_a6_autotune package deps.
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -20,7 +20,7 @@ const VIEWPORTS = [{ w: 1920, h: 1080 }, { w: 1366, h: 768 }].filter((v) => !opt
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function withServer(port, fn) {
-  const py = spawn('python3', ['-m', 'ringdown.server.demo', '--no-window', '--port', String(port), '--step', '0.3'], { cwd: ROOT, stdio: 'pipe' });
+  const py = spawn('python3', ['-m', 'djr_a6_autotune.server.demo', '--no-window', '--port', String(port), '--step', '0.3'], { cwd: ROOT, stdio: 'pipe' });
   let err = '';
   py.stderr.on('data', (d) => (err += d));
   try {

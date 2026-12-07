@@ -77,7 +77,7 @@
 <div class="page">
   <div class="page-head">
     <h1>Connect</h1>
-    <p>Ringdown is its own EtherCAT master. One master per network card: stop LinuxCNC or any other master on this card first.</p>
+    <p>DJR A6 Autotune is its own EtherCAT master. One master per network card: stop LinuxCNC or any other master on this card first.</p>
   </div>
 
   {#if loadError}<p class="note error">{loadError}</p>{/if}

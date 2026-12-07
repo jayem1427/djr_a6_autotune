@@ -1,6 +1,6 @@
 """Helpers for the tests that run the real SOEM path against the emulated
 EtherCAT segment (``core/tests/emu/rd_esc_emu.c``, built as
-``core/build/libringdown_rt_emu.so``)."""
+``core/build/libdjr_a6_autotune_rt_emu.so``)."""
 
 from __future__ import annotations
 
@@ -10,13 +10,13 @@ from pathlib import Path
 from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[2]
-_NAME = "libringdown_rt_emu.so"
-# $RINGDOWN_RT_EMU_LIB, the developer build (core/build.sh), or the build
+_NAME = "libdjr_a6_autotune_rt_emu.so"
+# $DJR_A6_AUTOTUNE_RT_EMU_LIB, the developer build (core/build.sh), or the build
 # directory the installer (packaging/install.sh) leaves behind.
 _CANDIDATES = [
-    Path(os.environ["RINGDOWN_RT_EMU_LIB"]) if os.environ.get("RINGDOWN_RT_EMU_LIB") else None,
+    Path(os.environ["DJR_A6_AUTOTUNE_RT_EMU_LIB"]) if os.environ.get("DJR_A6_AUTOTUNE_RT_EMU_LIB") else None,
     ROOT / "core" / "build" / _NAME,
-    Path(os.environ.get("RINGDOWN_PREFIX", str(Path.home() / ".local" / "lib" / "ringdown"))) / "build" / _NAME,
+    Path(os.environ.get("DJR_A6_AUTOTUNE_PREFIX", str(Path.home() / ".local" / "lib" / "djr_a6_autotune"))) / "build" / _NAME,
 ]
 EMU_LIB = next((p for p in _CANDIDATES if p is not None and p.exists()), ROOT / "core" / "build" / _NAME)
 EMU_IF = "emu0"

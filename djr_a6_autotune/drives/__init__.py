@@ -1,4 +1,4 @@
-"""Drive profiles: everything Ringdown knows about one drive family.
+"""Drive profiles: everything DJR A6 Autotune knows about one drive family.
 
 Adding a drive is one file in this package; see ``docs/ADDING_A_DRIVE.md``.
 """

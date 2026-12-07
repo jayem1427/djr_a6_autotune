@@ -8,7 +8,7 @@ Things worth knowing about this drive:
 
 * Every SDO write is stored to EEPROM by the drive itself (C13.10 = 1, the
   factory default). There is no "apply without saving": undo = restore a
-  backup. That is why Ringdown backs up the full set before any write.
+  backup. That is why DJR A6 Autotune backs up the full set before any write.
 * C00/C01 gain objects are written with the drive disabled by default
   (``requires_disable``); the engine's ``live_writes`` option skips that.
 * Raw digital inputs come from PDO 0x2040:05, bit N-1 = DI N (DI1..DI5).
@@ -93,7 +93,7 @@ class A6EC(DriveProfile):
     product_codes = (PRODUCT_CODE,)
 
     # Same objects the mill's ethercat-conf.xml maps (minus the homing
-    # objects, which Ringdown does not use).
+    # objects, which DJR A6 Autotune does not use).
     rx_pdos = (
         PdoEntry(0x6040, 0, 16, "controlword"),
         PdoEntry(0x607A, 0, 32, "target_position"),

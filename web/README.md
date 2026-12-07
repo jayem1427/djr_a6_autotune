@@ -1,6 +1,6 @@
-# Ringdown UI
+# DJR A6 Autotune UI
 
-The browser front end of Ringdown. Svelte 5 + TypeScript, built with Vite. The
+The browser front end of DJR A6 Autotune. Svelte 5 + TypeScript, built with Vite. The
 plots are plain canvas (no chart library). The design direction is in
 [../docs/UI.md](../docs/UI.md).
 
@@ -9,13 +9,13 @@ it works on a shop PC with no internet.
 
 ## Run it
 
-You need Node 20 or newer, and Python with the `ringdown` package's
+You need Node 20 or newer, and Python with the `djr_a6_autotune` package's
 dependencies (`numpy`, `aiohttp`).
 
 ```bash
 # 1. a server to talk to: synthetic data, nothing moves
-cd ringdown
-python3 -m ringdown.server.demo --no-window        # http://127.0.0.1:8765
+cd djr_a6_autotune
+python3 -m djr_a6_autotune.server.demo --no-window        # http://127.0.0.1:8765
 
 # 2. the UI with hot reload
 cd web
@@ -24,17 +24,17 @@ npm run dev                                        # http://localhost:5173
 ```
 
 `npm run dev` proxies `/api` and `/ws` to `http://127.0.0.1:8765`. Point it
-somewhere else with `RINGDOWN_SERVER=http://127.0.0.1:9000 npm run dev`.
+somewhere else with `DJR_A6_AUTOTUNE_SERVER=http://127.0.0.1:9000 npm run dev`.
 
 ## Build
 
 ```bash
-npm run build      # writes ../ringdown/server/static/ (index.html + hashed assets)
+npm run build      # writes ../djr_a6_autotune/server/static/ (index.html + hashed assets)
 npm run check      # svelte-check: types and Svelte diagnostics
 ```
 
 The built files are committed, so someone who installs the Python package does
-not need Node. Rebuild and commit `ringdown/server/static/` whenever `src/`
+not need Node. Rebuild and commit `djr_a6_autotune/server/static/` whenever `src/`
 changes.
 
 ## Screenshots

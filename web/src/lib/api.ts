@@ -14,7 +14,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
-    throw new ApiError('The Ringdown server is not answering. Is it still running?', 0);
+    throw new ApiError('The DJR A6 Autotune server is not answering. Is it still running?', 0);
   }
   let data: any = null;
   try { data = await resp.json(); } catch { /* empty or not JSON */ }

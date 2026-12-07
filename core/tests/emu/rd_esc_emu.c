@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Test-only emulated EtherCAT segment.
  *
- * libringdown_rt_emu.so is the real core (rd_core.c, rd_rt.c, rd_soem.c and
+ * libdjr_a6_autotune_rt_emu.so is the real core (rd_core.c, rd_rt.c, rd_soem.c and
  * SOEM itself, unchanged) linked with this file and
  *   -Wl,--wrap=socket,--wrap=setsockopt,--wrap=ioctl,--wrap=bind,
  *        --wrap=send,--wrap=recv,--wrap=close
@@ -214,7 +214,7 @@ static void od_init(emu_slave *s, int index)
     od_add(s, 0x1018, 4, 4, 1, 0x51A60000u + (uint32_t)index);
     od_add(s, 0x1C00, 0, 1, 1, 4);
     for (i = 1; i <= 4; i++) od_add(s, 0x1C00, (uint8_t)i, 1, 1, (uint32_t)i);
-    /* power-on mapping: deliberately not the one Ringdown asks for */
+    /* power-on mapping: deliberately not the one DJR A6 Autotune asks for */
     od_add(s, 0x1600, 0, 1, 0, 2);
     od_add(s, 0x1600, 1, 4, 0, 0x60400010);
     od_add(s, 0x1600, 2, 4, 0, 0x607A0020);

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * C tests of the core against the built-in simulator (no hardware).
  * Run with ctest; also the binary that is run under AddressSanitizer. */
-#include "ringdown_rt.h"
+#include "djr_a6_autotune_rt.h"
 
 #include <math.h>
 #include <stdio.h>

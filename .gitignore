@@ -3,8 +3,8 @@ core/build*/
 __pycache__/
 .pytest_cache/
 *.egg-info/
-ringdown/lib/*.so
-ringdown/lib/*.dll
-ringdown/lib/*.dylib
+djr_a6_autotune/lib/*.so
+djr_a6_autotune/lib/*.dll
+djr_a6_autotune/lib/*.dylib
 build/
 dist/

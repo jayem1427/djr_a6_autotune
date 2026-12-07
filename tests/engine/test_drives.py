@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from ringdown.contracts import PDO_ROLES_RX, PDO_ROLES_TX, SlaveInfo
-from ringdown.drives import all_profiles, get_profile, match, match_slave
-from ringdown.drives.a6ec import PRODUCT_CODE, PROFILE as A6, VENDOR_ID
-from ringdown.drives.base import AXIS_UNIT
-from ringdown.drives.generic_cia402 import PROFILE as GENERIC
+from djr_a6_autotune.contracts import PDO_ROLES_RX, PDO_ROLES_TX, SlaveInfo
+from djr_a6_autotune.drives import all_profiles, get_profile, match, match_slave
+from djr_a6_autotune.drives.a6ec import PRODUCT_CODE, PROFILE as A6, VENDOR_ID
+from djr_a6_autotune.drives.base import AXIS_UNIT
+from djr_a6_autotune.drives.generic_cia402 import PROFILE as GENERIC
 
 CPU = 13107.2
 

@@ -10,9 +10,9 @@ import numpy as np
 import pytest
 from rt_helpers import a6_config, axis_of, cmd_of, rd16, settle, smooth_move, stiffen, wr16, wr32
 
-from ringdown import contracts
-from ringdown.bus import rt
-from ringdown.contracts import PdoEntry, SlaveConfig
+from djr_a6_autotune import contracts
+from djr_a6_autotune.bus import rt
+from djr_a6_autotune.contracts import PdoEntry, SlaveConfig
 
 
 def test_implements_the_motion_bus_contract():
@@ -31,7 +31,7 @@ def test_implements_the_motion_bus_contract():
 
 def test_library_reports_version_and_ethercat_support():
     bus = rt.RtBus()
-    assert bus.version().startswith("ringdown_rt ")
+    assert bus.version().startswith("djr_a6_autotune_rt ")
     assert isinstance(bus.has_ethercat(), bool)
 
 

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Test-only emulated EtherCAT segment: N CiA402 drives behind one fake
- * network socket. See rd_esc_emu.c. Not part of libringdown_rt. */
+ * network socket. See rd_esc_emu.c. Not part of libdjr_a6_autotune_rt. */
 #ifndef RD_ESC_EMU_H
 #define RD_ESC_EMU_H
 

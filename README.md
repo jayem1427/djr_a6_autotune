@@ -1,8 +1,8 @@
-# Ringdown
+# DJR A6 Autotune
 
 Servo tuning for EtherCAT CiA402 drives, without a CNC controller in the loop.
 
-Ringdown is its own EtherCAT master. Plug the PC into the drives, say which
+DJR A6 Autotune is its own EtherCAT master. Plug the PC into the drives, say which
 drive is which axis, and it measures each axis, raises the loop gains step by
 step, finds the resonance, sets a notch, and stops when the axis starts to
 ring. It tunes one axis at a time or several at once, and shows every move it
@@ -25,10 +25,10 @@ Linux, with Python 3.10+, a C compiler and git:
 ```sh
 git clone https://github.com/jayem1427/djr_a6_autotune
 djr_a6_autotune/packaging/install.sh
-ringdown serve --sim
+djr_a6_autotune serve --sim
 ```
 
-That builds the app into `~/.local/lib/ringdown`, adds a `ringdown` command and
+That builds the app into `~/.local/lib/djr_a6_autotune`, adds a `djr_a6_autotune` command and
 a menu entry, and opens the UI on four simulated drives. The installer never
 runs `sudo`; it prints the two or three root steps real drives need and leaves
 them to you. Windows and the details: [docs/INSTALL.md](docs/INSTALL.md).
@@ -48,9 +48,9 @@ them to you. Windows and the details: [docs/INSTALL.md](docs/INSTALL.md).
 The same engine runs without the UI:
 
 ```sh
-ringdown scan enp3s0
-ringdown tune --axis X --axis Y --simultaneous --profile balanced
-ringdown tune --axis Z --dry-run          # measure only, write nothing
+djr_a6_autotune scan enp3s0
+djr_a6_autotune tune --axis X --axis Y --simultaneous --profile balanced
+djr_a6_autotune tune --axis Z --dry-run          # measure only, write nothing
 ```
 
 ## How it keeps the machine safe
@@ -78,7 +78,7 @@ The full list is in [ARCHITECTURE.md](ARCHITECTURE.md#safety-model-non-negotiabl
 | Privileges | No root. One file capability for the raw socket | Normal account |
 | Build tools | Python 3.10+, C compiler, git (CMake is fetched if yours is older than 3.28) | Python 3.10+, CMake 3.28+, git, Visual Studio C++ build tools |
 
-Ringdown cannot share the port with another EtherCAT master. If the PC also
+DJR A6 Autotune cannot share the port with another EtherCAT master. If the PC also
 runs LinuxCNC with the IgH master, stop that first;
 [docs/PERMISSIONS.md](docs/PERMISSIONS.md) has the exact commands, and the
 installer prints them for your machine.
@@ -95,13 +95,13 @@ installer prints them for your machine.
 ## Development
 
 ```sh
-cd ringdown
+cd djr_a6_autotune
 core/build.sh                          # C core + its tests (simulator)
 python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 .venv/bin/pytest                       # everything runs on simulated drives
 ```
 
-CI (`.github/workflows/ringdown-ci.yml`) runs the installer and the tests on
+CI (`.github/workflows/ci.yml`) runs the installer and the tests on
 Linux and Windows, the core under AddressSanitizer, and the UI type check.
 
 ## Licence
@@ -113,7 +113,7 @@ bundled: Windows users install it themselves under its own licence.
 
 ## First run on real drives
 
-Follow [docs/FIRST_RUN.md](docs/FIRST_RUN.md) stage by stage, with someone at the E-stop. Nothing in Ringdown has run on real hardware yet.
+Follow [docs/FIRST_RUN.md](docs/FIRST_RUN.md) stage by stage, with someone at the E-stop. Nothing in DJR A6 Autotune has run on real hardware yet.
 
 ## More pictures
 

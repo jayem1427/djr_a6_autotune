@@ -5,9 +5,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from ringdown.contracts import AxisSetup
-from ringdown.engine.config import default_stimulus
-from ringdown.engine.trajectory import (
+from djr_a6_autotune.contracts import AxisSetup
+from djr_a6_autotune.engine.config import default_stimulus
+from djr_a6_autotune.engine.trajectory import (
     build_stimulus,
     derivative_peaks,
     move_duration,
