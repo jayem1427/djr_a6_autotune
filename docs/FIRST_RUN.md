@@ -70,7 +70,7 @@ text, so a forgotten LinuxCNC cannot end in two masters on one wire.
 
 ![The bus after a scan](screenshots/01-connect-scan-1920.png)
 
-*The Connect screen after a scan (simulated drives shown here).*
+*The Connect screen after Find drives (simulated drives shown here).*
 
 ```sh
 rd scan <if>

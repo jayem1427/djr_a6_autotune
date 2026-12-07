@@ -2,7 +2,7 @@
   import { api, msg } from '../lib/api';
   import { live } from '../lib/live.svelte';
   import { tuneCfg as cfg } from '../lib/draft.svelte';
-  import { PHASES, PHASE_TEXT, STATUS_TEXT, clock, duration, num, trim, unitLabel } from '../lib/fmt';
+  import { PHASES, PHASE_TEXT, STATUS_TEXT, clock, duration, errUnit, num, splitSide, trim, unitLabel } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
   import RunCharts from '../components/RunCharts.svelte';
   import SummaryTable from '../components/SummaryTable.svelte';
@@ -10,9 +10,9 @@
   const _props: { arg?: string } = $props();
 
   const PROFILES = [
-    { id: 'conservative', name: 'Conservative', speed: 120, pos: 250, step: 1.15, margin: 0.5, db: '6 dB' },
-    { id: 'balanced', name: 'Balanced', speed: 200, pos: 400, step: 1.25, margin: 0.55, db: '5 dB' },
-    { id: 'aggressive', name: 'Aggressive', speed: 400, pos: 800, step: 1.4, margin: 0.65, db: '3.7 dB' },
+    { id: 'conservative', name: 'Conservative', say: 'Leaves the most margin. A good first run on a machine you do not know yet.', speed: 120, pos: 250, step: 1.15, margin: 0.5, db: '6 dB' },
+    { id: 'balanced', name: 'Balanced', say: 'Tight following with a healthy margin. Right for most machines.', speed: 200, pos: 400, step: 1.25, margin: 0.55, db: '5 dB' },
+    { id: 'aggressive', name: 'Aggressive', say: 'Pushes closest to the edge. For stiff machines, and worth a listen afterwards.', speed: 400, pos: 800, step: 1.4, margin: 0.65, db: '3.7 dB' },
   ] as const;
 
   const STEPS: [string, string][] = [
@@ -47,10 +47,67 @@
   const runAxes = $derived(run?.request?.axes ?? [...new Set([...Object.keys(run?.progress ?? {}), ...(run?.measurements ?? []).map((m) => m.axis)])]);
 
   // keep the selection valid as axes arm and disarm
+  const wanted = new Set<string>(); // armed from this screen, waiting for the drive to report it
   $effect(() => {
-    const ok = cfg.axes.filter((n) => live.axis(n)?.armed && live.axis(n)?.tunable !== false);
-    if (ok.length !== cfg.axes.length) cfg.axes = ok;
+    live.status; // re-check on every state, even with nothing selected yet
+    const good = (n: string) => !!live.axis(n)?.armed && live.axis(n)?.tunable !== false;
+    const ok = cfg.axes.filter(good);
+    let add = false;
+    for (const n of [...wanted]) if (good(n)) { wanted.delete(n); if (!ok.includes(n)) { ok.push(n); add = true; } }
+    if (add || ok.length !== cfg.axes.length) cfg.axes = live.axes.map((a) => a.name).filter((n) => ok.includes(n));
   });
+  // Arming here saves a trip to the Jog screen. An axis you arm is one you mean to tune.
+  let armBusy = $state<Record<string, boolean>>({});
+  let armError = $state<Record<string, string>>({});
+  async function arm(name: string) {
+    armBusy = { ...armBusy, [name]: true };
+    try {
+      await api.arm(name);
+      armError = { ...armError, [name]: '' };
+      wanted.add(name);
+    } catch (e) { armError = { ...armError, [name]: msg(e) }; } finally { armBusy = { ...armBusy, [name]: false }; }
+  }
+  async function disarm(name: string) {
+    armBusy = { ...armBusy, [name]: true };
+    try { await api.disarm(name); armError = { ...armError, [name]: '' }; }
+    catch (e) { armError = { ...armError, [name]: msg(e) }; } finally { armBusy = { ...armBusy, [name]: false }; }
+  }
+
+  // The finished run in plain words, one headline per axis.
+  function headline(axis: string, sm: any, dry: boolean): { big: string; line: string; cls: string } {
+    const b = splitSide(sm.before).metrics.ferr_rms, a = splitSide(sm.after).metrics.ferr_rms;
+    const eu = errUnit(live.unitOf(axis));
+    const ratio = b && a ? b / a : NaN;
+    const span = b !== undefined && a !== undefined ? `Following error ${trim(b * 1000, 1)} to ${trim(a * 1000, 1)} ${eu} RMS` : '';
+    const times = Number.isFinite(ratio) && ratio >= 1.05 ? `${trim(ratio, ratio >= 10 ? 0 : 1)}× closer` : '';
+    switch (sm.status) {
+      case 'improved': return { big: times || 'Improved', line: dry ? `${span}, if these gains were written` : span, cls: 'ok' };
+      case 'margin_limited': return { big: 'Set to a safe margin', line: 'It was already near its limit, so the gains were moved back to the margin. ' + span, cls: 'warn' };
+      case 'no_change': return { big: 'Already well tuned', line: 'No step was clearly better, so the gains were left as they were.', cls: 'info' };
+      case 'failed': return { big: 'Put back as it was', line: 'The final check was not clean, so the original gains were restored.', cls: 'bad' };
+      case 'cancelled': return { big: 'Cancelled', line: 'The original gains were restored.', cls: 'warn' };
+      default: return { big: STATUS_TEXT[sm.status ?? ''] ?? (times || 'Finished'), line: span, cls: 'info' };
+    }
+  }
+  const undoable = $derived.by(() => {
+    const f = live.tune?.finished;
+    if (!f || live.tune?.request?.dry_run) return [] as [string, string][];
+    return Object.entries<any>(f.summary)
+      .filter(([, v]) => v?.backup_before && (v.status === 'improved' || v.status === 'margin_limited'))
+      .map(([k, v]) => [k, v.backup_before] as [string, string]);
+  });
+  let undoOpen = $state(false);
+  let undoing = $state(false);
+  let undoError = $state('');
+  let undone = $state('');
+  async function undo() {
+    undoing = true; undoError = '';
+    try {
+      for (const [axis, id] of undoable) await api.restore(axis, id);
+      undone = live.tune?.runId ?? '';
+      undoOpen = false;
+    } catch (e) { undoError = msg(e); } finally { undoing = false; }
+  }
 
   function toggle(name: string) {
     cfg.axes = cfg.axes.includes(name) ? cfg.axes.filter((n) => n !== name) : live.axes.map((a) => a.name).filter((n) => n === name || cfg.axes.includes(n));
@@ -61,7 +118,7 @@
     !live.connected ? 'Connect to a bus first.'
       : live.stopLatched ? 'A stop is latched. Clear it first.'
       : !live.axes.some((a) => a.tunable !== false) ? 'None of these drives has a gain map, so there is nothing to tune. They can still be jogged and monitored.'
-      : !live.axes.some((a) => a.armed && a.tunable !== false) ? 'No axis is armed. Arm the axes you want to tune on the Jog screen.'
+      : !live.axes.some((a) => a.armed && a.tunable !== false) ? 'Arm the axes you want to tune.'
       : !cfg.axes.length ? 'Choose at least one axis.'
       : '',
   );
@@ -129,9 +186,10 @@
         {:else}
           <h1>Run finished <span class="tag big {statusClass(run.finished?.status)}">{STATUS_TEXT[run.finished?.status ?? ''] ?? run.finished?.status}</span></h1>
           <p class="now">
-            {#if run.finished?.status === 'dry_run'}Nothing was written to the drives.
+            {#if undone === run.runId}The gains from before the run are back on the drives.
+            {:else if run.finished?.status === 'dry_run'}Nothing was written to the drives.
             {:else if run.finished?.status === 'cancelled' || run.finished?.status === 'failed'}The gains from before the run are back on the drives.
-            {:else}The new gains are on the drives and stored by them. To undo, restore the backup from before this run on the Drive parameters screen.{/if}
+            {:else}The new gains are on the drives and the drives remember them. A backup from before the run is kept.{/if}
             {#if run.finished?.error}<br />{run.finished.error}{/if}
           </p>
         {/if}
@@ -148,8 +206,11 @@
         </button>
       {:else}
         <div class="done-acts">
-          <button class="btn primary" onclick={() => live.dismissTune()}>Set up another run</button>
+          {#if undoable.length && undone !== run.runId}
+            <button class="btn" onclick={() => { undoError = ''; undoOpen = true; }}>Undo</button>
+          {/if}
           <a class="btn" href="#/runs/{encodeURIComponent(run.runId)}">Open the run record</a>
+          <button class="btn primary" onclick={() => live.dismissTune()}>Done</button>
         </div>
       {/if}
     </div>
@@ -177,10 +238,22 @@
     </div>
 
     {#if run.finished && Object.keys(run.finished.summary).length}
-      <section class="section summary">
-        <h2>Before and after</h2>
+      <div class="heroes">
+        {#each runAxes.filter((a) => run.finished?.summary[a]) as ax}
+          {@const h = headline(ax, run.finished.summary[ax], !!run.request?.dry_run)}
+          <article class="hero {h.cls}">
+            <span class="ax">{ax}</span>
+            <div>
+              <div class="big">{h.big}</div>
+              <p>{h.line}</p>
+            </div>
+          </article>
+        {/each}
+      </div>
+      <details class="section summary">
+        <summary><h2>Every gain and measurement, before and after</h2></summary>
         <SummaryTable summary={run.finished.summary} unitOf={(a) => live.unitOf(a)} order={runAxes} />
-      </section>
+      </details>
     {/if}
 
     <RunCharts measurements={run.measurements} axes={runAxes} unitOf={(a) => live.unitOf(a)} bind:picked asideTitle="Event log">
@@ -199,74 +272,87 @@
   <div class="page">
     <div class="page-head">
       <h1>Tune</h1>
-      <p>Moves each axis back and forth, raises the gains until it starts to ring, then settles at a margin below that.</p>
+      <p>Each axis moves back and forth while the app finds the tightest gains that stay stable.</p>
     </div>
-
+    {#if !live.connected}
+      <div class="empty"><p>Connect to the drives first.</p><a class="btn primary" href="#/connect">Go to Connect</a></div>
+    {:else}
     <div class="cfg">
       <div class="stack">
         <section class="section">
-          <h2>Axes</h2>
-          {#if !live.connected}
-            <div class="empty"><p>No bus connected.</p><a class="btn primary" href="#/connect">Go to Connect</a></div>
-          {:else}
-            <table class="data axes">
-              <thead><tr><th>Tune</th><th>Axis</th>{#if showDrive}<th>Drive</th>{/if}<th>State</th><th class="r">Stroke</th><th class="r">Feed</th><th class="r">Cycles</th><th class="r">Travel window</th></tr></thead>
-              <tbody>
-                {#each live.axes as a (a.name)}
-                  {@const s = setupOf(a.name)}
-                  {@const u = unitLabel(s?.unit)}
-                  {@const fixed = a.tunable === false}
-                  <tr class:off={!a.armed || fixed}>
-                    <td><input type="checkbox" class="ck" checked={cfg.axes.includes(a.name)} disabled={!a.armed || fixed} onchange={() => toggle(a.name)} aria-label="Tune {a.name}" /></td>
-                    <td class="nm">{a.name}</td>
-                    {#if showDrive}<td class="drv">{a.profile_name ?? ''}</td>{/if}
-                    <td>{#if fixed}<span class="tag" title="This drive's profile has no gain map, so there is nothing for a run to adjust.">jog and monitor only</span>{:else if a.armed}<span class="tag ok">armed</span>{:else}<a href="#/jog">Arm it on Jog</a>{/if}</td>
-                    <td class="r num">{s?.stimulus?.stroke ? trim(s.stimulus.stroke, 3) : 'auto'}<span class="unit">{u}</span></td>
-                    <td class="r num">{s?.stimulus?.feed ? trim(s.stimulus.feed, 0) : 'auto'}<span class="unit">{u}/min</span></td>
-                    <td class="r num">{s?.stimulus?.cycles ?? 'auto'}</td>
-                    <td class="r num">{num(a.travel[0], 1)} to {num(a.travel[1], 1, true)}<span class="unit">{u}</span></td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-            <p class="small muted">Stroke, feed and travel come from Machine setup. The stroke starts toward positive from where the axis is armed.</p>
+          <h2>Which axes</h2>
+          <div class="axl">
+            {#each live.axes as a (a.name)}
+              {@const s = setupOf(a.name)}
+              {@const u = unitLabel(s?.unit)}
+              {@const fixed = a.tunable === false}
+              {@const on = cfg.axes.includes(a.name)}
+              <div class="axrow" class:on class:off={fixed}>
+                <input type="checkbox" class="ck" checked={on} disabled={!a.armed || fixed} onchange={() => toggle(a.name)} aria-label="Tune {a.name}" />
+                <span class="nm">{a.name}</span>
+                <div class="what">
+                  {#if fixed}
+                    <span>This drive has no gain map, so there is nothing to tune. It can still be jogged and watched.</span>
+                  {:else}
+                    <span class="num">{s?.stimulus?.stroke ? `${trim(s.stimulus.stroke, 3)} ${u} test move` : 'automatic test move'}, stays within {num(a.travel[0], 1)} to {num(a.travel[1], 1, true)} {u}</span>
+                    {#if showDrive && a.profile_name}<span class="drv">{a.profile_name}</span>{/if}
+                  {/if}
+                  {#if armError[a.name]}<span class="err">{armError[a.name]}</span>{/if}
+                </div>
+                {#if fixed}
+                  <span class="tag">jog only</span>
+                {:else if a.armed}
+                  <span class="tag ok">armed</span>
+                  <button class="btn sm quiet" onclick={() => disarm(a.name)} disabled={armBusy[a.name] || a.busy}>Disarm</button>
+                {:else}
+                  <button class="btn" onclick={() => arm(a.name)} disabled={armBusy[a.name] || live.stopLatched}>{armBusy[a.name] ? 'Arming…' : `Arm ${a.name}`}</button>
+                {/if}
+              </div>
+            {/each}
+          </div>
+          <p class="small muted">Arming switches the motor on and calls the spot it is in zero. Leave room on both sides first: <a href="#/jog">jog it</a> if it sits near an end.</p>
+          {#if cfg.axes.length > 1}
+            <div class="how">
+              <div class="seg" role="group" aria-label="Several axes">
+                <button aria-pressed={cfg.mode === 'sequential'} onclick={() => (cfg.mode = 'sequential')}>One at a time</button>
+                <button aria-pressed={cfg.mode === 'simultaneous'} onclick={() => (cfg.mode = 'simultaneous')}>All together</button>
+              </div>
+              <p class="small muted">
+                {#if cfg.mode === 'sequential'}Each axis is tuned in turn while the others hold still.
+                {:else}They all move in the same step, so a change on one that upsets another shows up.{/if}
+              </p>
+            </div>
           {/if}
         </section>
 
         <section class="section">
-          <h2>How</h2>
-          <div class="how">
-            <div class="field"><span>Several axes</span>
-              <div class="seg">
-                <button aria-pressed={cfg.mode === 'sequential'} onclick={() => (cfg.mode = 'sequential')}>One at a time</button>
-                <button aria-pressed={cfg.mode === 'simultaneous'} onclick={() => (cfg.mode = 'simultaneous')}>All together</button>
-              </div>
-            </div>
-            <p class="small muted">
-              {#if cfg.mode === 'sequential'}Each axis is tuned in turn while the others hold position.
-              {:else}All chosen axes move in the same step, so a gain change on one that upsets another shows up.{/if}
-            </p>
+          <h2>How far to push</h2>
+          <div class="profs" role="radiogroup" aria-label="Profile">
+            {#each PROFILES as p}
+              <label class="prof" class:on={cfg.profile === p.id}>
+                <input type="radio" name="profile" value={p.id} bind:group={cfg.profile} />
+                <strong>{p.name}{#if p.id === 'balanced'}<span class="rec">recommended</span>{/if}</strong>
+                <span>{p.say}</span>
+              </label>
+            {/each}
           </div>
-
-          <table class="data prof" aria-label="Profile">
-            <thead><tr><th>Profile</th><th class="r">Speed gain cap</th><th class="r">Position gain cap</th><th class="r">Step</th><th class="r">Settles at</th></tr></thead>
-            <tbody>
-              {#each PROFILES as p}
-                <tr class="pick" aria-selected={cfg.profile === p.id} onclick={() => (cfg.profile = p.id)}>
-                  <td><label class="check"><input type="radio" name="profile" value={p.id} bind:group={cfg.profile} /> {p.name}</label></td>
-                  <td class="r num">{p.speed}<span class="unit">Hz</span></td>
-                  <td class="r num">{p.pos}<span class="unit">rad/s</span></td>
-                  <td class="r num">&times;{p.step}</td>
-                  <td class="r"><span class="num">{p.margin}</span> &times; the ringing gain <span class="muted">({p.db})</span></td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-
-          <label class="check"><input type="checkbox" bind:checked={cfg.dryRun} /> Dry run: move and measure, write nothing to the drives</label>
-
+          <label class="check"><input type="checkbox" bind:checked={cfg.dryRun} /> Dry run: move and measure, but change nothing on the drives</label>
           <details class="adv">
-            <summary>Advanced options</summary>
+            <summary>Advanced</summary>
+            <table class="data prof-nums" aria-label="What each profile means">
+              <thead><tr><th>Profile</th><th class="r">Speed gain cap</th><th class="r">Position gain cap</th><th class="r">Step</th><th class="r">Settles at</th></tr></thead>
+              <tbody>
+                {#each PROFILES as p}
+                  <tr aria-selected={cfg.profile === p.id}>
+                    <td>{p.name}</td>
+                    <td class="r num">{p.speed}<span class="unit">Hz</span></td>
+                    <td class="r num">{p.pos}<span class="unit">rad/s</span></td>
+                    <td class="r num">&times;{p.step}</td>
+                    <td class="r"><span class="num">{p.margin}</span> &times; the ringing gain <span class="muted">({p.db})</span></td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
             <div class="advgrid">
               <label class="field"><span>Margin override</span><input class="input num" type="number" step="0.05" min="0.2" max="0.9" bind:value={cfg.margin} placeholder="profile" /></label>
               <label class="field"><span>Baseline repeats</span><input class="input num" type="number" min="1" max="10" bind:value={cfg.repeats} placeholder="3" /></label>
@@ -278,20 +364,39 @@
         </section>
       </div>
 
-      <section class="section what">
-        <h2>What a run does</h2>
-        <ol class="steps">
-          {#each STEPS as [name, text]}<li><strong>{name}.</strong> {text}</li>{/each}
-        </ol>
-        <p class="small muted">Cancel, an error or a failed final check puts the original gains back. Every step is recorded under Runs.</p>
-        <div class="go">
-          <button class="btn primary big" onclick={openConfirm} disabled={!!blocker}>Review and start</button>
-          {#if blocker}<p class="note">{blocker}</p>{/if}
-        </div>
+      <section class="ready">
+        <h2>{blocker ? 'Not ready yet' : cfg.axes.length === 1 ? `Ready to tune ${cfg.axes[0]}` : `Ready to tune ${cfg.axes.join(', ')}`}</h2>
+        {#if blocker}
+          <p>{blocker}</p>
+        {:else}
+          <ul>
+            <li>{PROFILES.find((p) => p.id === cfg.profile)?.name}{cfg.axes.length > 1 ? (cfg.mode === 'sequential' ? ', one axis at a time' : ', all together') : ''}</li>
+            <li>{cfg.dryRun ? 'Dry run: nothing is written to the drives' : 'The current gains are backed up first'}</li>
+            <li>Stop or Esc halts everything at any moment</li>
+          </ul>
+        {/if}
+        <button class="btn primary big" onclick={openConfirm} disabled={!!blocker}>Review and start</button>
+        <details class="steps-d">
+          <summary>What happens during a run</summary>
+          <ol class="steps">
+            {#each STEPS as [name, text]}<li><strong>{name}.</strong> {text}</li>{/each}
+          </ol>
+          <p class="small muted">Cancel, an error or a failed final check puts the original gains back. Every step is recorded under History.</p>
+        </details>
       </section>
     </div>
+    {/if}
   </div>
 {/if}
+
+<Dialog bind:open={undoOpen} title="Put the old gains back?">
+  <p>The gains saved just before this run are written back to {undoable.map(([a]) => a).join(', ')}. The tuned gains stay in the run record, and in a backup on the Drive parameters screen, if you want them again.</p>
+  {#if undoError}<p class="note error">{undoError}</p>{/if}
+  {#snippet footer()}
+    <button class="btn" onclick={() => (undoOpen = false)} disabled={undoing}>Back</button>
+    <button class="btn primary" onclick={undo} disabled={undoing}>{undoing ? 'Restoring…' : 'Put the old gains back'}</button>
+  {/snippet}
+</Dialog>
 
 <Dialog bind:open={confirmOpen} title={cfg.axes.length === 1 ? `${cfg.axes[0]} is about to move` : `${cfg.axes.join(', ')} are about to move`}>
   <table class="data">
@@ -326,22 +431,66 @@
 </Dialog>
 
 <style>
-  .cfg { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); gap: 28px; align-items: start; }
-  .axes .nm, :global(.dlg) .nm { font-size: 22px; font-weight: 600; line-height: 1; }
-  .axes tr.off td { color: var(--ink-3); }
-  .axes .drv { font-size: 14px; color: var(--ink-2); max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cfg { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 28px; align-items: start; }
+  :global(.dlg) .nm { font-size: 22px; font-weight: 600; line-height: 1; }
+  .axl { display: grid; gap: 6px; margin-bottom: 8px; }
+  .axrow {
+    display: grid; grid-template-columns: 22px 34px minmax(0, 1fr) auto auto; align-items: center; gap: 10px;
+    padding: 9px 12px; min-height: 58px; border: 1px solid var(--rule); border-radius: var(--r); background: var(--panel-raised);
+  }
+  .axrow.on { border-color: var(--ink); background: var(--well); box-shadow: inset 4px 0 0 var(--blue); }
+  .axrow.off { color: var(--ink-3); }
+  .axrow .nm { font-size: 28px; font-weight: 600; line-height: 1; }
+  .axrow .what { display: grid; gap: 1px; min-width: 0; font-size: 15px; color: var(--ink-2); }
+  .axrow .what .num { font-size: 13px; }
+  .axrow .drv { font-size: 13.5px; color: var(--ink-3); }
+  .axrow .err { color: var(--stop-deep); font-weight: 500; }
   .ck { width: 20px; height: 20px; accent-color: var(--blue); display: block; }
-  .how { display: flex; gap: 16px; align-items: flex-end; margin-bottom: 10px; }
-  .how p { padding-bottom: 6px; }
-  .prof { margin-bottom: 10px; }
-  .prof .check { min-height: 26px; font-weight: 600; }
-  .adv { margin-top: 6px; border-top: 1px solid var(--rule); padding-top: 8px; }
-  .adv summary { cursor: pointer; font-weight: 500; width: max-content; padding: 2px 4px; }
-  .advgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; margin-top: 8px; align-items: end; }
-  .steps { margin: 0; padding-left: 22px; display: grid; gap: 5px; font-size: 15.5px; }
+  .how { display: flex; gap: 14px; align-items: center; margin-top: 12px; }
+  .profs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .prof {
+    display: grid; gap: 4px; align-content: start; padding: 11px 12px 12px; cursor: pointer; position: relative;
+    border: 1px solid var(--rule); border-radius: var(--r); background: var(--panel-raised);
+  }
+  .prof:hover { border-color: var(--ink-3); }
+  .prof.on { border-color: var(--ink); background: var(--well); box-shadow: inset 0 4px 0 var(--blue); }
+  .prof input { position: absolute; opacity: 0; pointer-events: none; }
+  .prof:has(input:focus-visible) { box-shadow: var(--focus); }
+  .prof strong { font-size: 18px; font-weight: 600; display: flex; align-items: baseline; gap: 8px; }
+  .prof .rec { font-size: 12.5px; font-weight: 600; color: var(--green); text-transform: uppercase; letter-spacing: 0.04em; }
+  .prof span { font-size: 15px; color: var(--ink-2); line-height: 1.3; }
+  .adv { margin-top: 8px; border-top: 1px solid var(--rule); padding-top: 8px; }
+  .adv summary { cursor: pointer; font-weight: 500; width: max-content; padding: 2px 4px; color: var(--ink-2); }
+  .prof-nums { margin-top: 6px; }
+  .prof-nums tr[aria-selected='true'] td { font-weight: 600; background: var(--well); }
+  .advgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; margin-top: 10px; align-items: end; }
+  .ready {
+    position: sticky; top: 12px; display: grid; gap: 12px; padding: 18px 20px 16px;
+    background: var(--well); border: 1px solid var(--ink-2); border-top: 6px solid var(--ink); border-radius: var(--r);
+  }
+  .ready h2 { font-size: 24px; line-height: 1.1; }
+  .ready ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--ink-2); }
+  .ready .btn.big { height: 52px; font-size: 20px; }
+  .steps-d summary { cursor: pointer; color: var(--blue); width: max-content; }
+  .steps { margin: 8px 0; padding-left: 22px; display: grid; gap: 5px; font-size: 15px; }
   .steps li::marker { font-family: var(--num); font-size: 13px; color: var(--ink-3); }
-  .what { display: grid; gap: 10px; }
-  .go { display: grid; gap: 8px; justify-items: start; margin-top: 4px; }
+  .heroes { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; }
+  .hero {
+    display: grid; grid-template-columns: auto 1fr; gap: 16px; align-items: center; padding: 14px 18px;
+    background: var(--well); border: 1px solid var(--ink-2); border-left: 8px solid var(--ink-3); border-radius: var(--r);
+  }
+  .hero.ok { border-left-color: var(--green); }
+  .hero.warn { border-left-color: var(--amber-fill); }
+  .hero.bad { border-left-color: var(--stop); }
+  .hero .ax { font-size: 54px; font-weight: 700; line-height: 0.9; }
+  .hero .big { font-size: 30px; font-weight: 700; line-height: 1.05; }
+  .hero.ok .big { color: var(--green); }
+  .hero p { color: var(--ink-2); font-size: 15.5px; margin-top: 2px; }
+  details.summary > summary { cursor: pointer; display: flex; align-items: center; gap: 8px; list-style: none; }
+  details.summary > summary::before { content: ''; border-left: 7px solid var(--blue); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+  details.summary[open] > summary::before { transform: rotate(90deg); }
+  details.summary > summary h2 { margin: 0; font-size: 17px; color: var(--blue); font-weight: 500; }
+  details.summary[open] > summary { margin-bottom: 10px; }
   .facts { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
   .agree { font-weight: 600; padding: 8px 10px; background: var(--amber-wash); border-left: 4px solid var(--amber-fill); }
 
@@ -397,9 +546,8 @@
   .run { --plot-h: clamp(170px, calc((100vh - 424px) / 2), 340px); }
 
   @media (max-width: 1500px) {
-    .cfg { grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 20px; }
+    .cfg { grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); gap: 20px; }
     .cancel { width: 210px; height: 58px; }
     .tl li { font-size: 13px; }
-    .steps { font-size: 15px; gap: 3px; }
   }
 </style>

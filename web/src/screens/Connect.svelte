@@ -31,7 +31,7 @@
   });
 
   async function scan() {
-    scanning = true; scanError = ''; connectError = '';
+    scanning = true; scanError = ''; connectError = ''; tried = []; looking = selected;
     try {
       const found = await api.scan(selected);
       scanCache.iface = selected;
@@ -39,8 +39,51 @@
     } catch (e) {
       scanError = msg(e);
       scanCache.slaves = null;
-    } finally { scanning = false; }
+    } finally { scanning = false; looking = ''; }
   }
+
+  // "Find drives": look on every real network card in turn and stop at the
+  // first one with a servo drive on it, so nobody has to know which card it is.
+  let looking = $state('');
+  let tried = $state<{ name: string; description: string; result: string; error: boolean }[]>([]);
+  let chooserOpen = $state(false);
+  let showIds = $state(false);
+  const real = $derived(interfaces.filter((i) => !i.is_sim));
+  const sim = $derived(interfaces.find((i) => i.is_sim));
+
+  async function find() {
+    scanning = true; scanError = ''; connectError = ''; tried = [];
+    scanCache.slaves = null;
+    const log: typeof tried = [];
+    try {
+      for (const i of real.length ? real : interfaces) {
+        looking = i.name;
+        try {
+          const found = await api.scan(i.name);
+          const n = found.filter((s) => s.profile_id).length;
+          if (n) {
+            selected = i.name;
+            scanCache.iface = i.name;
+            scanCache.slaves = found;
+            return;
+          }
+          log.push({ name: i.name, description: i.description, error: false,
+            result: found.length ? `${found.length} EtherCAT ${found.length === 1 ? 'device' : 'devices'}, none of them a servo drive` : 'nothing answered' });
+        } catch (e) {
+          log.push({ name: i.name, description: i.description, error: true, result: msg(e) });
+        }
+      }
+      tried = log;
+    } finally { scanning = false; looking = ''; }
+  }
+
+  async function useSim() {
+    if (!sim) return;
+    selected = sim.name;
+    await scan();
+  }
+
+  function startOver() { scanCache.slaves = null; tried = []; scanError = ''; connectError = ''; }
 
   const axisFor = (pos: number) =>
     (live.connected ? live.axes.find((a) => a.slave === pos)?.name : live.setup?.axes.find((a) => a.slave === pos)?.name) ?? '';
@@ -75,117 +118,174 @@
 </script>
 
 <div class="page">
-  <div class="page-head">
-    <h1>Connect</h1>
-    <p>DJR A6 Autotune is its own EtherCAT master. One master per network card: stop LinuxCNC or any other master on this card first.</p>
-  </div>
-
   {#if loadError}<p class="note error">{loadError}</p>{/if}
 
-  <div class="cols">
-    <section class="section">
-      <h2>Network interface</h2>
-      <div class="ifs" role="radiogroup" aria-label="Network interface">
-        {#each interfaces as i (i.name)}
-          <label class="if" class:on={selected === i.name} class:locked={live.connected}>
-            <input type="radio" name="iface" value={i.name} bind:group={selected} disabled={live.connected} />
-            <span class="nm num">{i.name}</span>
-            <span class="ds">{i.description}</span>
-            <span class="mac num">{i.is_sim ? 'no hardware, nothing moves' : i.mac}</span>
-          </label>
-        {/each}
-      </div>
-      <div class="row acts">
-        <button class="btn" class:primary={!slaves && !live.connected} onclick={scan} disabled={!selected || scanning || live.connected}>
-          {scanning ? 'Scanning…' : slaves ? 'Scan again' : 'Scan bus'}
+  {#if !modules.length}
+    <!-- Nothing found yet: one thing to do. -->
+    <div class="hero">
+      <svg class="art" viewBox="0 0 220 64" aria-hidden="true">
+        <rect x="1" y="18" width="46" height="30" rx="2" /><path d="M47 33 H74" /><rect x="74" y="8" width="26" height="48" rx="2" />
+        <path d="M100 33 H116" /><rect x="116" y="8" width="26" height="48" rx="2" /><path d="M142 33 H158" /><rect x="158" y="8" width="26" height="48" rx="2" />
+        <path d="M184 33 H200" stroke-dasharray="3 4" /><text x="24" y="38" text-anchor="middle">PC</text>
+      </svg>
+      <h1>Find your drives</h1>
+      <p class="lede">Run the EtherCAT cable from this PC to the first drive and switch the drives on. If LinuxCNC is running on this PC, close it first.</p>
+      <div class="row center">
+        <button class="btn primary big" onclick={find} disabled={scanning || !interfaces.length}>
+          {scanning ? `Looking on ${looking}…` : tried.length || scanError ? 'Look again' : 'Find drives'}
         </button>
-        {#if live.connected}
-          <button class="btn" onclick={disconnect} disabled={working || live.tuning}>Disconnect</button>
-        {:else}
-          <button class="btn primary" onclick={connect} disabled={working || !selected || (slaves !== null && !drives.length)}>
-            {working ? 'Connecting…' : 'Connect'}
-          </button>
-        {/if}
       </div>
-      {#if live.connected}<p class="small muted">Disconnect to pick another interface. Disconnecting disables every drive.</p>{/if}
-      {#if scanError}<p class="note error">{scanError}</p>{/if}
-      {#if connectError}<p class="note error">{connectError}</p>{/if}
-    </section>
+      {#if sim && real.length}
+        <button class="link" onclick={useSim} disabled={scanning}>No hardware here? Try it on the simulator</button>
+      {/if}
 
-    <section class="section">
-      <div class="section-head">
-        <h2>Bus</h2>
-        {#if slaves}<span class="muted">{slaves.length} {slaves.length === 1 ? 'slave' : 'slaves'} on {selected}, in bus order</span>{/if}
-      </div>
-
-      {#if slaves && !slaves.length}
-        <p class="note warn">No slaves answered on {selected}. Check that the drives have power, the cable goes to the first drive's IN port, and that this is the right network card.</p>
-      {:else if !modules.length}
-        <p class="empty">Nothing scanned yet. Pick an interface and scan to see which drives are on the bus, in the order the cable visits them.</p>
-      {:else}
-        <div class="rail">
-          <div class="master">
-            <span class="k">This PC</span>
-            <span class="num v">{selected}</span>
+      {#if slaves && !slaves.length && !tried.length}
+        <p class="note warn left">No EtherCAT device answered on {selected}. Check that the drives have power, that the cable goes to the first drive's IN port, and that this is the right network card.</p>
+      {/if}
+      {#if scanError}<p class="note error left">{scanError}</p>{/if}
+      {#if tried.length}
+        <div class="note warn left">
+          <div>
+            <strong>No drives found.</strong>
+            <ul class="tried">
+              {#each tried as t}<li><span class="num">{t.name}</span> <span class="muted">{t.description}</span>: <span class:err={t.error}>{t.result}</span></li>{/each}
+            </ul>
+            <p>Check that the drives have power, that the cable goes to the first drive's IN port, and that no other EtherCAT master (LinuxCNC, TwinCAT) is using the card.</p>
           </div>
-          {#each modules as s (s.position)}
-            {@const ax = axisFor(s.position)}
-            <i class="wire" aria-hidden="true"></i>
-            <article class="mod" class:generic={s.profile_id === 'generic-cia402'} class:none={slaves && !s.profile_id}>
-              <header>
-                <span class="pos num" title="Position on the bus">{s.position}</span>
-                {#if connectedHere}
-                  <span class="tag ok">OP</span>
-                {:else if s.state}
-                  <span class="tag">{s.state}</span>
-                {/if}
-              </header>
-              <div class="nm">{s.name ?? 'Drive'}</div>
-              {#if s.profile_id === 'a6ec' || (s.profile_id && s.profile_id !== 'generic-cia402')}
-                <div class="prof">{s.profile_name ?? s.profile_id}</div>
-                {#if s.tunable === false}<div class="prof warn">No gain map for this drive: jog and monitor only.</div>{/if}
-              {:else if s.profile_id === 'generic-cia402'}
-                <div class="prof warn">Unknown CiA402 drive. Generic profile: tuning parameters are not mapped.</div>
-              {:else if slaves}
-                <div class="prof warn">Not a CiA402 drive. Left alone.</div>
-              {/if}
-              {#if s.vendor_id !== undefined}
-                <dl class="num">
-                  <dt>vendor</dt><dd>{hex(s.vendor_id!)}</dd>
-                  <dt>product</dt><dd>{hex(s.product_code!)}</dd>
-                  <dt>revision</dt><dd>{revision(s.revision!)}</dd>
-                  <dt>serial</dt><dd>{s.serial ? hex(s.serial) : 'none'}</dd>
-                  <dt>clock</dt><dd>{s.has_dc ? 'DC' : 'no DC'}</dd>
-                </dl>
-              {/if}
-              <footer>
-                {#if ax}Axis <strong>{ax}</strong>{:else}<span class="muted">No axis assigned</span>{/if}
-              </footer>
-            </article>
+        </div>
+      {/if}
+
+      <details class="chooser" bind:open={chooserOpen}>
+        <summary>Choose the network card yourself</summary>
+        <div class="ifs" role="radiogroup" aria-label="Network interface">
+          {#each interfaces as i (i.name)}
+            <label class="if" class:on={selected === i.name}>
+              <input type="radio" name="iface" value={i.name} bind:group={selected} />
+              <span class="nm num">{i.name}</span>
+              <span class="ds">{i.description}</span>
+              <span class="mac num">{i.is_sim ? 'no hardware, nothing moves' : i.mac}</span>
+            </label>
           {/each}
         </div>
+        <button class="btn" onclick={scan} disabled={!selected || scanning}>{scanning ? 'Looking…' : 'Look on this card'}</button>
+      </details>
+    </div>
+  {:else}
+    <div class="page-head found">
+      <div>
+        <h1>
+          {#if live.connected}Connected to {live.axes.length} {live.axes.length === 1 ? 'drive' : 'drives'}
+          {:else}Found {drives.length} {drives.length === 1 ? 'drive' : 'drives'}{/if}
+        </h1>
+        <p>
+          {#if live.connected}
+            {#if live.status?.sim}These are simulated drives. Nothing moves.{:else}The drives are online and idle. Nothing moves until you arm an axis.{/if}
+          {:else}
+            On <span class="num">{selected}</span>{#if interfaces.find((i) => i.name === selected)?.description}, {interfaces.find((i) => i.name === selected)?.description}{/if}. Shown in the order the cable visits them.
+          {/if}
+        </p>
+      </div>
+      <span class="spacer"></span>
+      {#if live.connected}
+        <button class="btn" onclick={disconnect} disabled={working || live.tuning} title="Disables every drive and lets go of the network card">Disconnect</button>
+        <a class="btn primary big" href="#/setup">Continue to set up</a>
+      {:else}
+        <button class="btn" onclick={startOver} disabled={working}>Look somewhere else</button>
+        <button class="btn primary big" onclick={connect} disabled={working || !selected || (slaves !== null && !drives.length)}>
+          {working ? 'Connecting…' : 'Connect'}
+        </button>
       {/if}
+    </div>
+    {#if connectError}<p class="note error gap">{connectError}</p>{/if}
+    {#if !live.connected}
+      <p class="small muted gap">Connecting makes this app the EtherCAT master on that card. It does not enable a drive or change a setting.</p>
+    {/if}
 
-      {#if live.connected && bus}
-        <div class="screen health" aria-label="Bus health">
-          <div><span class="k">State</span><span class="v" class:bad={!bus.in_op}>{bus.in_op ? 'OP' : 'not in OP'}</span></div>
-          <div><span class="k">Cycle</span><span class="v num">{trim(bus.cycle_us, 0)}<span class="unit">&micro;s</span></span></div>
-          <div><span class="k">Jitter, worst</span><span class="v num">{num(bus.jitter_us_max, 1)}<span class="unit">&micro;s</span></span></div>
-          <div><span class="k">Jitter, RMS</span><span class="v num">{num(bus.jitter_us_rms, 1)}<span class="unit">&micro;s</span></span></div>
-          <div><span class="k">Working counter</span><span class="v" class:bad={!bus.wkc_ok}>{bus.wkc_ok ? 'OK' : 'wrong'}</span></div>
-          <div><span class="k">Mode</span><span class="v">{live.status?.sim ? (live.status?.fallback ? 'Simulator, no real-time core' : 'Simulator') : 'Hardware'}</span></div>
-        </div>
-        <div class="row next">
-          <a class="btn primary" href="#/setup">Check the machine setup</a>
-          <a class="btn" href="#/jog">Arm and jog</a>
-        </div>
+    <div class="rail">
+      <div class="master">
+        <span class="k">This PC</span>
+        <span class="num v">{selected}</span>
+      </div>
+      {#each modules as s (s.position)}
+        {@const ax = axisFor(s.position)}
+        <i class="wire" aria-hidden="true"></i>
+        <article class="mod" class:generic={s.profile_id === 'generic-cia402'} class:none={slaves && !s.profile_id}>
+          <header>
+            <span class="pos num" title="Position on the bus">{s.position}</span>
+            {#if connectedHere}
+              <span class="tag ok">online</span>
+            {:else if s.state && showIds}
+              <span class="tag">{s.state}</span>
+            {/if}
+          </header>
+          <div class="nm">{s.name ?? 'Drive'}</div>
+          {#if s.profile_id === 'a6ec' || (s.profile_id && s.profile_id !== 'generic-cia402')}
+            <div class="prof">{s.profile_name ?? s.profile_id}</div>
+            {#if s.tunable === false}<div class="prof warn">No gain map for this drive: jog and monitor only.</div>{/if}
+          {:else if s.profile_id === 'generic-cia402'}
+            <div class="prof warn">A servo drive this app does not know. It can be jogged and watched, not tuned.</div>
+          {:else if slaves}
+            <div class="prof warn">Not a servo drive. Left alone.</div>
+          {/if}
+          {#if showIds && s.vendor_id !== undefined}
+            <dl class="num">
+              <dt>vendor</dt><dd>{hex(s.vendor_id!)}</dd>
+              <dt>product</dt><dd>{hex(s.product_code!)}</dd>
+              <dt>revision</dt><dd>{revision(s.revision!)}</dd>
+              <dt>serial</dt><dd>{s.serial ? hex(s.serial) : 'none'}</dd>
+              <dt>clock</dt><dd>{s.has_dc ? 'DC' : 'no DC'}</dd>
+            </dl>
+          {/if}
+          <footer>
+            {#if ax}Axis <strong>{ax}</strong>{:else if s.profile_id}<span class="muted">No axis yet</span>{:else}<span class="muted">Not used</span>{/if}
+          </footer>
+        </article>
+      {/each}
+    </div>
+    <p class="small muted under">
+      {#if !live.connected && drives.length}Axis letters are a first guess in cable order. You can change which drive is which in the next step.{/if}
+      {#if slaves?.some((s) => s.vendor_id !== undefined)}
+        <button class="link inline" onclick={() => (showIds = !showIds)}>{showIds ? 'Hide hardware details' : 'Show hardware details'}</button>
       {/if}
-    </section>
-  </div>
+    </p>
+
+    {#if live.connected && bus && showIds}
+      <div class="screen health" aria-label="Bus health">
+        <div><span class="k">State</span><span class="v" class:bad={!bus.in_op}>{bus.in_op ? 'OP' : 'not in OP'}</span></div>
+        <div><span class="k">Cycle</span><span class="v num">{trim(bus.cycle_us, 0)}<span class="unit">&micro;s</span></span></div>
+        <div><span class="k">Jitter, worst</span><span class="v num">{num(bus.jitter_us_max, 1)}<span class="unit">&micro;s</span></span></div>
+        <div><span class="k">Jitter, RMS</span><span class="v num">{num(bus.jitter_us_rms, 1)}<span class="unit">&micro;s</span></span></div>
+        <div><span class="k">Working counter</span><span class="v" class:bad={!bus.wkc_ok}>{bus.wkc_ok ? 'OK' : 'wrong'}</span></div>
+        <div><span class="k">Mode</span><span class="v">{live.status?.sim ? (live.status?.fallback ? 'Simulator, no real-time core' : 'Simulator') : 'Hardware'}</span></div>
+      </div>
+    {/if}
+  {/if}
 </div>
 
 <style>
-  .cols { display: grid; grid-template-columns: 370px minmax(0, 1fr); gap: 28px; align-items: start; }
+  .hero { max-width: 620px; margin: 0 auto; padding: clamp(24px, 9vh, 96px) 0 24px; display: grid; gap: 14px; justify-items: center; text-align: center; }
+  .hero h1 { font-size: 40px; font-weight: 700; letter-spacing: -0.005em; line-height: 1.05; }
+  .hero .lede { font-size: 18.5px; color: var(--ink-2); line-height: 1.35; max-width: 52ch; }
+  .hero .btn.big { min-width: 220px; height: 54px; font-size: 21px; margin-top: 6px; }
+  .art { width: 220px; height: 64px; fill: none; stroke: var(--ink); stroke-width: 2; margin-bottom: 4px; }
+  .art rect:first-child { fill: var(--ink); }
+  .art text { fill: #fff; stroke: none; font: 600 15px var(--sans); }
+  .center { justify-content: center; }
+  .left { text-align: left; width: 100%; }
+  .link { border: 0; background: none; padding: 2px 4px; color: var(--blue); cursor: pointer; font: inherit; font-size: 16px; text-decoration: underline; text-underline-offset: 3px; }
+  .link:disabled { opacity: 0.5; cursor: default; }
+  .link.inline { font-size: inherit; padding: 0; }
+  .tried { margin: 4px 0 6px; padding-left: 18px; }
+  .tried .err { color: var(--stop-deep); }
+  .chooser { width: 100%; text-align: left; margin-top: 10px; border-top: 1px solid var(--rule); padding-top: 10px; }
+  .chooser summary { cursor: pointer; color: var(--ink-2); width: max-content; margin: 0 auto; font-size: 15.5px; }
+  .chooser[open] summary { margin-bottom: 10px; }
+  .chooser .btn { margin-top: 10px; }
+  .found { align-items: center; }
+  .found h1 { font-size: 30px; }
+  .found a.btn { text-decoration: none; }
+  .gap { margin-bottom: 10px; }
+  .under { display: flex; gap: 14px; flex-wrap: wrap; }
   .ifs { display: grid; gap: 6px; }
   .if {
     display: grid; grid-template-columns: 22px 1fr; column-gap: 8px; row-gap: 1px; align-items: center;
@@ -193,13 +293,10 @@
   }
   .if:hover { border-color: var(--ink-3); }
   .if.on { border-color: var(--ink); background: var(--well); box-shadow: inset 4px 0 0 var(--blue); }
-  .if.locked { cursor: default; }
-  .if.locked:not(.on) { opacity: 0.55; }
   .if input { grid-row: 1 / 4; width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
   .if .nm { font-size: 15px; font-weight: 700; }
   .if .ds { grid-column: 2; font-size: 15px; }
   .if .mac { grid-column: 2; font-size: 12.5px; color: var(--ink-3); }
-  .acts { margin: 12px 0 8px; }
   .note { margin-top: 8px; }
 
   .rail { display: flex; align-items: stretch; overflow-x: auto; padding: 4px 2px 12px; }
@@ -237,11 +334,8 @@
   .health .v { font-size: 20px; font-weight: 600; line-height: 1.1; white-space: nowrap; }
   .health .v.num { font-weight: 400; font-size: 19px; }
   .health .v.bad { color: var(--v-fault); }
-  .next { margin-top: 14px; }
-  .next .btn { text-decoration: none; }
 
   @media (max-width: 1500px) {
-    .cols { grid-template-columns: 300px minmax(0, 1fr); gap: 20px; }
     .mod dl { margin: 6px 8px; gap: 1px 6px; }
     .health .v { font-size: 17px; } .health .v.num { font-size: 16px; }
     .health > div { padding: 8px 10px; }

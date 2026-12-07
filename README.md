@@ -37,13 +37,16 @@ them to you. Windows and the details: [docs/INSTALL.md](docs/INSTALL.md).
 
 | | |
 |---|---|
-| ![Connect](docs/screenshots/02-connect-1366.png) | **Connect.** Pick the network port, scan, and see every drive with its identity and state. A LinuxCNC user can import axis names, scale and limits from an INI file instead of typing them. |
-| ![Machine setup](docs/screenshots/03-setup-1366.png) | **Machine setup.** Which drive is which axis, counts per mm or degree, direction, how far it may travel, top speed and acceleration, and which drive inputs are end stops. |
+| ![Start](docs/screenshots/00-start-1366.png) | **1. Connect.** One button: **Find drives** looks on each network card and stops at the one with servo drives on it. No hardware? The simulator is one click away. |
+| ![Found drives](docs/screenshots/01-connect-scan-1366.png) | The drives appear in cable order with a first guess at their axis letters. Vendor, product and serial numbers are behind *Show hardware details*. |
+| ![Set up, first visit](docs/screenshots/03a-setup-first-1366.png) | **2. Set up.** A LinuxCNC user imports their config in one click: the app finds the INI files on the PC and fills in axes, scale, speeds and limit switches. |
+| ![Set up](docs/screenshots/03-setup-1366.png) | By hand, only three things need an answer per axis: what it is, how far it may move, and where its limit switches are (including a switch wired to another drive). Speeds, the test move, the following-error trip, direction and bus cycle have safe starting values under *More settings*. Turn a motor by hand and its row says "moving", which settles which drive is which. |
 | ![Jog](docs/screenshots/04-jog-1366.png) | **Jog.** Arm an axis where it stands (that spot becomes zero for the session, there is no homing) and nudge it to check direction and scale before anything automatic runs. |
 | ![Limits](docs/screenshots/05-limits-1366.png) | **Limits.** Live view of every drive input and end stop, with a log of each edge. Useful on its own when wiring a machine. |
-| ![Tune finished](docs/screenshots/11-tune-finished-1366.png) | **Tune.** One axis after another, or several in lockstep so that a gain change on X that makes Y ring is caught. Three profiles (conservative, balanced, aggressive) and a dry run that only measures. Ends with before and after for every axis. |
+| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **3. Tune.** Arm the axes right here, pick how far to push (Balanced is recommended), and start. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. The numbers behind each profile are under *Advanced*. |
+| ![Tune finished](docs/screenshots/11-tune-finished-1366.png) | The result in one line per axis ("4.1× closer"), with **Undo** to put the old gains back. Every gain and measurement, before and after, is one click below. |
 | ![Drive parameters](docs/screenshots/06-params-1366.png) | **Drive parameters.** Read and edit the gains by hand. Every write is preceded by a full backup, and any backup can be restored. |
-| ![Runs](docs/screenshots/12-runs-1366.png) | **Runs.** Every tuning run is kept: each step, its trace and spectrum, and the verdict. |
+| ![History](docs/screenshots/12-runs-1366.png) | **History.** Every tuning run is kept: each step, its trace and spectrum, and the verdict. |
 
 The same engine runs without the UI:
 
@@ -119,7 +122,7 @@ Follow [docs/FIRST_RUN.md](docs/FIRST_RUN.md) stage by stage, with someone at th
 
 | | |
 |---|---|
-| ![Bus scan](docs/screenshots/01-connect-scan-1920.png) Scan: every drive in bus order, with the matched drive profile | ![Setup, reconnect prompt](docs/screenshots/03b-setup-reconnect-1920.png) Setup changes that need a reconnect say so |
-| ![Tune setup](docs/screenshots/08-tune-setup-1920.png) Choosing axes, mode and profile | ![Safety confirmation](docs/screenshots/09-tune-confirm-1920.png) What will move, how far and how fast, before anything does |
+| ![Hardware details](docs/screenshots/01b-connect-details-1920.png) Hardware details: every drive in bus order, with its identity and the matched drive profile | ![Setup, reconnect prompt](docs/screenshots/03b-setup-reconnect-1920.png) Setup changes that need a reconnect say so |
+| ![Advanced setup rows](docs/screenshots/03c-setup-more-1920.png) Advanced settings open in place | ![Safety confirmation](docs/screenshots/09-tune-confirm-1920.png) What will move, how far and how fast, before anything does |
 | ![Live run](docs/screenshots/10-tune-running-1920.png) A run in progress | ![Ladder from the keyboard](docs/screenshots/10b-tune-ladder-keyboard-1920.png) Stepping through ladder points from the keyboard |
 | ![Finished](docs/screenshots/11-tune-finished-1920.png) Before and after for every axis | ![Parameter write](docs/screenshots/07-params-confirm-1920.png) Every hand edit shows its diff and makes a backup first |

@@ -898,6 +898,11 @@ class AutotuneService:
             _write_json(self.paths.setup_file, setup_to_dict(setup))
         return warnings
 
+    def linuxcnc_configs(self) -> List[Dict[str, str]]:
+        from .linuxcnc_import import find_configs  # noqa: PLC0415
+
+        return find_configs()
+
     def import_linuxcnc(self, ini_path: str) -> MachineSetup:
         from .linuxcnc_import import import_ini  # noqa: PLC0415
 

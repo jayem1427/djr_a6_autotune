@@ -373,6 +373,7 @@ class DemoService:
         self._stop_reason = ""
         self._params: Dict[str, Dict[str, float]] = {}
         self._backups: Dict[str, List[Dict[str, Any]]] = {}
+        self._run_backups: Dict[str, str] = {}
         self._runs: List[Dict[str, Any]] = []
         self._tune = {"running": False, "run_id": "", "phase": "", "axis": ""}
         self._tune_thread: Optional[threading.Thread] = None
@@ -579,6 +580,12 @@ class DemoService:
                 if ax is not None:
                     ax.setup = copy.deepcopy(a)
         return warnings
+
+    def linuxcnc_configs(self) -> List[Dict[str, str]]:
+        return [
+            {"path": "/home/demo/linuxcnc/configs/ethercat_mill/ethercat_mill.ini", "name": "ethercat_mill", "machine": "Demo mill"},
+            {"path": "/home/demo/linuxcnc/configs/sim.axis/axis_mm.ini", "name": "axis_mm", "machine": "LinuxCNC-HAL-SIM-AXIS"},
+        ]
 
     def import_linuxcnc(self, ini_path: str) -> MachineSetup:
         path = (ini_path or "").strip()
@@ -1032,7 +1039,8 @@ class DemoService:
         if req.dry_run:
             notes.append("Dry run: nothing was written to the drive")
         yield progress("finalize", "Dry run: nothing written" if req.dry_run else "Gains written and stored by the drive", 1, 1)
-        summary[axis] = {"before": before, "after": after, "notes": notes, "status": status}
+        summary[axis] = {"before": before, "after": after, "notes": notes, "status": status,
+                         "backup_before": None if req.dry_run else self._run_backups.get(axis)}
 
     def _apply_gains(self, axis: str, gains: Dict[str, float]) -> None:
         for name, key in GAIN_KEYS.items():
@@ -1059,8 +1067,7 @@ class DemoService:
         emit({"type": "tune.started", "request": request, "estimate_s": round(n_meas * max(self._step_s, 0.01) * 1.1, 1)})
         try:
             with self._lock:
-                for name in req.axes:
-                    self._add_backup(name, f"Before tune run {run_id}")
+                self._run_backups = {name: self._add_backup(name, f"Before tune run {run_id}") for name in req.axes}
             plans = {name: self._axis_plan(name, req, summary) for name in req.axes}
             order = list(req.axes)
             cancelled = False

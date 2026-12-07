@@ -2,11 +2,11 @@
   import { onMount } from 'svelte';
   import { api, msg } from '../lib/api';
   import { live } from '../lib/live.svelte';
-  import { AXIS_NAMES, blankAxis, scanCache, setupDraft as sd } from '../lib/draft.svelte';
+  import { AXIS_NAMES, blankAxis, progress, scanCache, setupDraft as sd } from '../lib/draft.svelte';
   import { diLabel, trim, unitLabel } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
   import TravelBar from '../components/TravelBar.svelte';
-  import type { AxisSetup, LimitInput, MachineSetup } from '../lib/types';
+  import type { AxisSetup, IniCandidate, LimitInput, MachineSetup } from '../lib/types';
 
   const _props: { arg?: string } = $props();
 
@@ -60,7 +60,34 @@
       sd.error = '';
     } catch (e) { sd.error = msg(e); } finally { loading = false; }
   }
-  onMount(() => load());
+  let candidates = $state<IniCandidate[]>([]);
+  onMount(() => {
+    load();
+    api.linuxcncConfigs().then((c) => (candidates = c)).catch(() => {});
+  });
+  // Offer the import up front until a setup has come from a file or been saved by hand.
+  const fresh = $derived(!!draft && (!draft.source || draft.source === 'manual') && !progress.setupSaved);
+
+  // Which drive is which: a motor turned by hand shows up as a moving position.
+  const lastPos = new Map<number, number>();
+  let moved = $state<Record<number, number>>({});
+  $effect(() => {
+    const t = Date.now();
+    let next: Record<number, number> | null = null;
+    for (const a of live.status?.axes ?? []) {
+      const was = lastPos.get(a.slave);
+      lastPos.set(a.slave, a.pos);
+      if (was !== undefined && !a.armed && Math.abs(a.pos - was) > 0.004) (next ??= { ...moved })[a.slave] = t;
+    }
+    if (next) moved = next;
+  });
+  let tick = $state(Date.now());
+  $effect(() => { const id = setInterval(() => (tick = Date.now()), 500); return () => clearInterval(id); });
+  const turning = (slave: number) => tick - (moved[slave] ?? 0) < 1500;
+
+  const sourceOf = (li: LimitInput) => (li.source_slave ?? axis?.slave ?? 0);
+  const inputOn = (li: LimitInput) => live.axes.find((a) => a.slave === sourceOf(li))?.di[li.bit];
+  const fmtv = (v: number | undefined, d = 3) => (typeof v === 'number' && Number.isFinite(v) ? trim(v, d) : 'auto');
 
   function localProblems(): string {
     for (const a of draft?.axes ?? []) {
@@ -77,6 +104,7 @@
   function body(): MachineSetup {
     const out = JSON.parse(JSON.stringify(draft));
     for (const a of out.axes) {
+      for (const l of a.limit_inputs) if (l.source_slave === undefined || l.source_slave === a.slave) l.source_slave = null;
       a.stimulus = Object.fromEntries(Object.entries(a.stimulus ?? {}).filter(([, v]) => typeof v === 'number' && Number.isFinite(v as number)));
     }
     return out;
@@ -92,7 +120,7 @@
     if (old.cycle_us !== draft.cycle_us) out.push(`the bus cycle (${old.cycle_us} to ${draft.cycle_us} µs)`);
     const sig = (a: AxisSetup) => `${a.name}\u0000${a.slave}`;
     if (old.axes.map(sig).join('|') !== draft.axes.map(sig).join('|')) out.push('which drive is which axis');
-    const lim = (s: MachineSetup) => JSON.stringify(s.axes.map((a) => a.limit_inputs.map((l) => [l.bit, l.active_high, l.side, l.label])));
+    const lim = (s: MachineSetup) => JSON.stringify(s.axes.map((a) => a.limit_inputs.map((l) => [l.bit, l.active_high, l.side, l.label, l.source_slave ?? a.slave])));
     if (lim(old) !== lim(draft)) out.push('the limit inputs');
     return out;
   });
@@ -104,6 +132,7 @@
     sd.load(out.setup);
     sd.warnings = out.warnings;
     sd.error = '';
+    progress.markSetupSaved();
     sd.savedNote = note + (out.warnings.length ? ` ${out.warnings.length} to check.` : '');
     live.loadSetup();
   }
@@ -159,6 +188,7 @@
     await load(true);
   }
 
+  function importFrom(path: string) { iniPath = path; return importIni(); }
   async function importIni() {
     importing = true; importError = ''; sd.importNotes = [];
     const from = live.log.length ? live.log[live.log.length - 1] : null;
@@ -194,7 +224,7 @@
     if (!axis) return;
     const used = new Set(axis.limit_inputs.map((l) => l.bit));
     const bit = [0, 1, 2, 3, 4].find((b) => !used.has(b)) ?? 0;
-    axis.limit_inputs.push({ bit, active_high: true, side: 'both', label: '' } as LimitInput);
+    axis.limit_inputs.push({ bit, active_high: true, side: 'both', label: '', source_slave: null } as LimitInput);
   }
   const diCount = $derived(Math.max(5, liveAxis?.di.length ?? 0));
   const mapped = (bit: number) => axis?.limit_inputs.find((l) => l.bit === bit);
@@ -205,14 +235,9 @@
 
 <div class="page">
   <div class="page-head">
-    <h1>Machine setup</h1>
+    <h1>Set up</h1>
     {#if draft}
-      <label class="field inline"><span>Name</span><input class="input" bind:value={draft.name} style="width: 220px" /></label>
-      <label class="field inline"><span>Bus cycle</span>
-        <select class="input num" bind:value={draft.cycle_us} style="width: 116px">
-          {#each [500, 1000, 2000, 4000] as c}<option value={c}>{c} &micro;s</option>{/each}
-        </select>
-      </label>
+      <label class="field inline"><span class="sr">Machine name</span><input class="input" bind:value={draft.name} style="width: 220px" aria-label="Machine name" /></label>
     {/if}
     <span class="spacer"></span>
     {#if sd.dirty}
@@ -222,16 +247,33 @@
     {:else if draft?.source && draft.source !== 'manual'}
       <span class="saved src" title={draft.source}>Imported from {draft.source.split(/[\\/]/).pop()}</span>
     {/if}
-    <button class="btn" onclick={() => { importError = ''; importOpen = true; }}>Import LinuxCNC INI</button>
-    <button class="btn" onclick={discard} disabled={!sd.dirty || saving}>Discard changes</button>
-    <button class="btn primary" onclick={save} disabled={!draft || saving || (!sd.dirty && !sd.warnings.length && !!sd.savedNote)}>{saving ? 'Saving…' : 'Save setup'}</button>
+    {#if !fresh}<button class="btn" onclick={() => { importError = ''; importOpen = true; }}>Import LinuxCNC config</button>{/if}
+    {#if sd.dirty}<button class="btn" onclick={discard} disabled={saving}>Discard changes</button>{/if}
+    {#if !sd.dirty && progress.setupSaved && live.connected}
+      <a class="btn primary" href="#/tune">Continue to tune</a>
+    {:else}
+      <button class="btn primary" onclick={save} disabled={!draft || saving}>{saving ? 'Saving…' : 'Save'}</button>
+    {/if}
   </div>
+
+  {#if fresh}
+    <div class="import">
+      <div class="txt">
+        <strong>Already run this machine with LinuxCNC?</strong>
+        <span>Import its config and the axes, scale, speeds and limit switches are filled in for you. The file is only read.</span>
+      </div>
+      {#each candidates.slice(0, 2) as c}
+        <button class="btn" onclick={() => importFrom(c.path)} disabled={importing} title={c.path}>Import {c.name}</button>
+      {/each}
+      <button class="btn" class:primary={!candidates.length} onclick={() => { importError = ''; importOpen = true; }}>{candidates.length ? 'Another file…' : 'Import a config…'}</button>
+    </div>
+    {#if importError && !importOpen}<p class="note error gap">{importError}</p>{/if}
+  {/if}
 
   {#if sd.error}<p class="note error gap">{sd.error}</p>{/if}
   {#if generalWarnings.length}
     <div class="note warn gap"><ul>{#each generalWarnings as w}<li>{w}</li>{/each}</ul></div>
   {/if}
-
   {#if sd.importNotes.length}
     <div class="note warn gap"><div><strong>The import left these for you to check</strong><ul>{#each sd.importNotes as n}<li>{n}</li>{/each}</ul></div></div>
   {/if}
@@ -244,19 +286,22 @@
         <div class="tabs" role="tablist" aria-label="Axes" aria-orientation="vertical">
           {#each draft.axes as a, i}
             {@const n = warningsFor(a.name).length}
-            <button role="tab" aria-selected={i === sd.selected} onclick={() => (sd.selected = i)}>
+            <button role="tab" aria-selected={i === sd.selected} onclick={() => (sd.selected = i)} class:turning={turning(a.slave)}>
               <span class="nm">{a.name || '?'}</span>
-              <span class="sub">drive {a.slave}</span>
+              <span class="sub">drive {a.slave}{#if turning(a.slave)} <em>moving</em>{/if}</span>
               {#if n}<span class="tag warn" title="{n} warning(s)">{n}</span>{/if}
             </button>
           {/each}
         </div>
         <button class="btn sm" onclick={addAxis}>Add axis</button>
         {#if axis}<button class="btn sm quiet" onclick={removeAxis}>Remove {axis.name}</button>{/if}
+        {#if live.connected && draft.axes.length > 1}
+          <p class="small muted which"><strong>Which drive is which?</strong> Turn a motor by hand. Its row here says "moving".</p>
+        {/if}
       </div>
 
       {#if !axis}
-        <p class="empty">No axes yet. Add one, or connect to a bus so the drives found there become axes.</p>
+        <p class="empty">No axes yet. Add one, or connect first so the drives that are found become axes.</p>
       {:else}
         <div class="form" role="tabpanel">
           {#if warningsFor(axis.name).length}
@@ -264,27 +309,19 @@
           {/if}
 
           <section class="section">
-            <h2 class="with-side">Drive and units{#if driveName(axis.slave)}<span class="side">{driveName(axis.slave)}</span>{/if}</h2>
+            <h2 class="with-side">The axis{#if driveName(axis.slave)}<span class="side">{driveName(axis.slave)}</span>{/if}</h2>
             <div class="g2">
-              <label class="field"><span>Axis name</span><input class="input" bind:value={axis.name} maxlength="8" /></label>
-              <label class="field"><span>Drive (bus position)</span>
-                <select class="input num" bind:value={axis.slave}>
+              <label class="field"><span>Name</span><input class="input" bind:value={axis.name} maxlength="8" /></label>
+              <label class="field"><span>Drive</span>
+                <select class="input num" bind:value={axis.slave} aria-label="Drive (bus position)">
                   {#each slaveChoices as s}<option value={s}>{s}</option>{/each}
                 </select>
               </label>
             </div>
-            <div class="g2">
-              <div class="field"><span>Unit</span>
-                <div class="seg">
-                  <button aria-pressed={axis.unit === 'mm'} onclick={() => (axis.unit = 'mm')}>mm, linear</button>
-                  <button aria-pressed={axis.unit === 'deg'} onclick={() => (axis.unit = 'deg')}>deg, rotary</button>
-                </div>
-              </div>
-              <div class="field"><span>Direction</span>
-                <div class="seg">
-                  <button aria-pressed={axis.direction === 1} onclick={() => (axis.direction = 1)}>Normal</button>
-                  <button aria-pressed={axis.direction === -1} onclick={() => (axis.direction = -1)}>Reversed</button>
-                </div>
+            <div class="field"><span>Moves</span>
+              <div class="seg">
+                <button aria-pressed={axis.unit === 'mm'} onclick={() => (axis.unit = 'mm')}>In a line, mm</button>
+                <button aria-pressed={axis.unit === 'deg'} onclick={() => (axis.unit = 'deg')}>Around, degrees</button>
               </div>
             </div>
             {#if fixedGains}<p class="small muted">This drive has no gain map, so it can be jogged and monitored but not tuned.</p>{/if}
@@ -295,7 +332,8 @@
             <label class="field"><span>Encoder counts per {axis.unit === 'mm' ? 'mm' : 'degree'}</span>
               <div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.counts_per_unit} /><span class="unit">counts/{u}</span></div>
             </label>
-            <div class="calc">
+            <details class="calc">
+              <summary>Work it out from the {axis.unit === 'mm' ? 'screw' : 'gearing'}</summary>
               <div class="g3">
                 <label class="field"><span>Counts per motor rev</span><input class="input num" type="number" min="1" bind:value={encCounts} /></label>
                 {#if axis.unit === 'mm'}
@@ -310,11 +348,11 @@
                 <span class="grow"></span>
                 <button class="btn sm" disabled={!Number.isFinite(computed)} onclick={() => (axis.counts_per_unit = Number(computed.toFixed(6)))}>Use this scale</button>
               </div>
-            </div>
+            </details>
           </section>
 
           <section class="section">
-            <h2>Travel from the armed position</h2>
+            <h2>How far it may move</h2>
             <p class="small muted lead">There is no homing. Where the axis sits when you arm it becomes zero, and every move stays inside this window.</p>
             <div class="g2">
               <label class="field"><span>Toward negative</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.travel_neg} /><span class="unit">{u}</span></div></label>
@@ -322,32 +360,13 @@
             </div>
             <TravelBar travel={[-(axis.travel_neg || 0), axis.travel_pos || 0]} rel={0} unit={axis.unit} live={false} />
 
-            <h2 class="sub-h">Motion limits</h2>
-            <div class="g3">
-              <label class="field"><span>Velocity</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.max_vel} /><span class="unit">{u}/s</span></div></label>
-              <label class="field"><span>Acceleration</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.max_accel} /><span class="unit">{u}/s&sup2;</span></div></label>
-              <label class="field"><span>Jerk</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.max_jerk} /><span class="unit">{u}/s&sup3;</span></div></label>
-            </div>
-            {#if axis.unit === 'mm' && axis.max_vel > 0}
-              <p class="small muted">Velocity is {trim(axis.max_vel * 0.06, 2)} m/min. Acceleration is {trim(axis.max_accel / 9806.65, 2)} g.</p>
-            {/if}
-
-            <h2 class="sub-h">Test move for tuning</h2>
-            <div class="g3">
-              <label class="field"><span>Stroke</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.stroke} placeholder="auto" /><span class="unit">{u}</span></div></label>
-              <label class="field"><span>Feed</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.feed} placeholder="auto" /><span class="unit">{u}/min</span></div></label>
-              <label class="field"><span>Cycles</span><input class="input num" type="number" min="1" max="20" bind:value={axis.stimulus.cycles} placeholder="auto" /></label>
-            </div>
-          </section>
-
-          <section class="section">
-            <h2>Limit inputs</h2>
+            <h2 class="sub-h">Limit switches</h2>
             <p class="small muted lead">
-              {#if liveAxis}Press a switch by hand and watch which input lights.{:else}Connect to the bus to see the drive's inputs live.{/if}
+              {#if liveAxis}Press a switch by hand and watch which input lights.{:else}Connect to see the drive's inputs live.{/if}
             </p>
             <div class="di" class:dead={!liveAxis} aria-label="Drive digital inputs, live">
               {#each Array(diCount) as _, bit}
-                {@const m = mapped(bit)}
+                {@const m = axis.limit_inputs.find((l) => l.bit === bit && sourceOf(l) === axis.slave)}
                 <div class="dibit" class:mapped={!!m}>
                   <span class="lamp" class:on={liveAxis?.di[bit]} class:red={!!m}></span>
                   <span class="num">{diLabel(diNames, bit)}</span>
@@ -355,34 +374,88 @@
                 </div>
               {/each}
             </div>
-
             {#each axis.limit_inputs as li, i}
               <div class="lim">
                 <label class="field"><span>Input</span>
                   <select class="input num" bind:value={li.bit}>{#each Array(diCount) as _, b}<option value={b}>{diLabel(diNames, b)}</option>{/each}</select>
                 </label>
-                <label class="field"><span>End</span>
+                <label class="field"><span>Wired to</span>
+                  <select class="input" value={li.source_slave ?? axis.slave} aria-label="Drive this switch is wired to"
+                    onchange={(e) => { const v = Number((e.currentTarget as HTMLSelectElement).value); li.source_slave = v === axis.slave ? null : v; }}>
+                    {#each slaveChoices as s}<option value={s}>{s === axis.slave ? 'This drive' : `Drive ${s}` + (draft.axes.find((a) => a.slave === s) ? ` (${draft.axes.find((a) => a.slave === s)?.name})` : '')}</option>{/each}
+                  </select>
+                </label>
+                <label class="field"><span>Stops</span>
                   <select class="input" bind:value={li.side}>
-                    <option value="neg">Negative</option><option value="pos">Positive</option><option value="both">Both ends</option>
+                    <option value="neg">Negative end</option><option value="pos">Positive end</option><option value="both">Both ends</option>
                   </select>
                 </label>
                 <label class="field"><span>Tripped when</span>
                   <select class="input" bind:value={li.active_high}><option value={true}>Input on</option><option value={false}>Input off</option></select>
                 </label>
                 <label class="field lbl"><span>Label</span><input class="input" bind:value={li.label} placeholder="e.g. X end stops" /></label>
-                <button class="btn sm quiet rm" onclick={() => axis.limit_inputs.splice(i, 1)} aria-label="Remove this limit input">Remove</button>
+                <div class="limfoot">
+                  {#if live.connected}
+                    <span class="lamp red" class:on={inputOn(li) === li.active_high}></span>
+                    <span class="small">{inputOn(li) === undefined ? 'not on the bus' : inputOn(li) === li.active_high ? 'tripped now' : 'clear'}</span>
+                  {/if}
+                  <button class="btn sm quiet" onclick={() => axis.limit_inputs.splice(i, 1)} aria-label="Remove this limit input">Remove</button>
+                </div>
               </div>
             {/each}
             {#if !axis.limit_inputs.length}
-              <p class="note warn">No limit input. Only the travel window protects this axis.</p>
+              <p class="note warn">No limit switch. Only the travel window protects this axis.</p>
             {/if}
-            <div><button class="btn sm" onclick={addLimit} disabled={axis.limit_inputs.length >= diCount}>Add a limit input</button></div>
+            <div><button class="btn sm" onclick={addLimit}>Add a limit switch</button></div>
+          </section>
 
-            <h2 class="sub-h">Following error trip</h2>
-            <label class="field"><span>Stop when the error exceeds</span>
-              <div class="with-unit" style="max-width: 190px"><input class="input num" type="number" step="any" min="0" bind:value={axis.ferr_trip} /><span class="unit">{u}</span></div>
-            </label>
-            <p class="small muted">Checked by this PC every cycle, on top of the drive's own window (0x6065).</p>
+          <section class="section more">
+            <h2>More settings</h2>
+            <p class="small muted lead">These have safe starting values. Open one to change it.</p>
+            <details class="set">
+              <summary><span>Speed and acceleration</span><span class="val num">{fmtv(axis.max_vel)} {u}/s, {fmtv(axis.max_accel)} {u}/s&sup2;</span></summary>
+              <div class="g3">
+                <label class="field"><span>Velocity</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.max_vel} /><span class="unit">{u}/s</span></div></label>
+                <label class="field"><span>Acceleration</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.max_accel} /><span class="unit">{u}/s&sup2;</span></div></label>
+                <label class="field"><span>Jerk</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.max_jerk} /><span class="unit">{u}/s&sup3;</span></div></label>
+              </div>
+              {#if axis.unit === 'mm' && axis.max_vel > 0}
+                <p class="small muted">Velocity is {trim(axis.max_vel * 0.06, 2)} m/min. Acceleration is {trim(axis.max_accel / 9806.65, 2)} g.</p>
+              {/if}
+            </details>
+            <details class="set">
+              <summary><span>Test move for tuning</span><span class="val num">{axis.stimulus.stroke ? `${fmtv(axis.stimulus.stroke)} ${u} at ${fmtv(axis.stimulus.feed, 0)} ${u}/min` : 'automatic'}</span></summary>
+              <div class="g3">
+                <label class="field"><span>Stroke</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.stroke} placeholder="auto" /><span class="unit">{u}</span></div></label>
+                <label class="field"><span>Feed</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.feed} placeholder="auto" /><span class="unit">{u}/min</span></div></label>
+                <label class="field"><span>Cycles</span><input class="input num" type="number" min="1" max="20" bind:value={axis.stimulus.cycles} placeholder="auto" /></label>
+              </div>
+              <p class="small muted">The back-and-forth move a tune repeats. Leave a box empty and the app picks a value that fits the travel.</p>
+            </details>
+            <details class="set">
+              <summary><span>Following error trip</span><span class="val num">{fmtv(axis.ferr_trip)} {u}</span></summary>
+              <label class="field"><span>Stop when the error exceeds</span>
+                <div class="with-unit" style="max-width: 190px"><input class="input num" type="number" step="any" min="0" bind:value={axis.ferr_trip} /><span class="unit">{u}</span></div>
+              </label>
+              <p class="small muted">Checked by this PC every cycle, on top of the drive's own window (0x6065).</p>
+            </details>
+            <details class="set">
+              <summary><span>Direction</span><span class="val">{axis.direction === -1 ? 'Reversed' : 'Normal'}</span></summary>
+              <div class="seg">
+                <button aria-pressed={axis.direction === 1} onclick={() => (axis.direction = 1)}>Normal</button>
+                <button aria-pressed={axis.direction === -1} onclick={() => (axis.direction = -1)}>Reversed</button>
+              </div>
+              <p class="small muted">Reverse it if positive jogs move the axis the wrong way.</p>
+            </details>
+            <details class="set">
+              <summary><span>Bus cycle <em>all axes</em></span><span class="val num">{draft.cycle_us} &micro;s</span></summary>
+              <label class="field"><span>Bus cycle</span>
+                <select class="input num" bind:value={draft.cycle_us} style="width: 130px">
+                  {#each [500, 1000, 2000, 4000] as c}<option value={c}>{c} &micro;s</option>{/each}
+                </select>
+              </label>
+              <p class="small muted">How often this PC talks to the drives. 1000 &micro;s suits most PCs. Changing it reconnects the bus.</p>
+            </details>
           </section>
         </div>
       {/if}
@@ -391,8 +464,17 @@
 </div>
 
 <Dialog bind:open={importOpen} title="Start from a LinuxCNC config">
-  <p>Reads the axes, scale, travel and motion limits from a LinuxCNC INI file on this PC. Nothing is saved until you press Save setup, and the file is not changed.</p>
-  <label class="field"><span>Path to the INI file</span>
+  <p>Reads the axes, scale, travel and motion limits from a LinuxCNC INI file on this PC. Nothing is saved until you press Save, and the file is not changed.</p>
+  {#if candidates.length}
+    <div class="cands" role="listbox" aria-label="Configs found on this PC">
+      {#each candidates as c}
+        <button role="option" aria-selected={iniPath === c.path} onclick={() => (iniPath = c.path)}>
+          <strong>{c.name}</strong>{#if c.machine}<span>{c.machine}</span>{/if}<span class="num path">{c.path}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
+  <label class="field"><span>{candidates.length ? 'Or the path to another INI file' : 'Path to the INI file'}</span>
     <input class="input num" style="text-align:left" bind:value={iniPath} placeholder="/home/you/linuxcnc/configs/mill/mill.ini" spellcheck="false"
       onkeydown={(e) => { if (e.key === 'Enter' && iniPath.trim()) importIni(); }} />
   </label>
@@ -465,7 +547,54 @@
   .g3 .wide { grid-column: span 2; }
   .seg { width: 100%; }
   .seg button { flex: 1; padding: 0 6px; }
-  .calc { background: var(--panel-raised); border: 1px solid var(--rule); border-radius: var(--r); padding: 8px 10px; display: grid; gap: 8px; }
+  .calc { background: var(--panel-raised); border: 1px solid var(--rule); border-radius: var(--r); padding: 6px 10px; }
+  .calc[open] { padding-bottom: 10px; }
+  .calc > summary { cursor: pointer; color: var(--blue); font-size: 15px; }
+  .calc[open] > summary { margin-bottom: 8px; }
+  .calc .row { margin-top: 8px; }
+  .page-head a.btn { text-decoration: none; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .import {
+    display: flex; align-items: center; gap: 10px; padding: 12px 16px; margin-bottom: 14px;
+    background: var(--well); border: 1px solid var(--ink-2); border-left: 6px solid var(--blue); border-radius: var(--r);
+  }
+  .import .txt { flex: 1; min-width: 0; display: grid; gap: 1px; }
+  .import .txt strong { font-size: 18px; font-weight: 600; }
+  .import .txt span { color: var(--ink-2); font-size: 15.5px; }
+  .which { margin-top: 6px; line-height: 1.3; }
+  .tabs button.turning { box-shadow: inset 4px 0 0 var(--green); background: var(--green-wash); }
+  .tabs .sub em { font-style: normal; font-weight: 700; color: var(--green); }
+  .more { gap: 0 !important; }
+  .more > h2 { margin-bottom: 6px !important; }
+  .more .lead { margin: 0 0 8px; }
+  .set { border-top: 1px solid var(--rule); }
+  .set:last-child { border-bottom: 1px solid var(--rule); }
+  .set > summary {
+    list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 10px; padding: 9px 22px 9px 2px; position: relative;
+    font-weight: 500;
+  }
+  .set > summary::-webkit-details-marker { display: none; }
+  .set > summary::after {
+    content: ''; position: absolute; right: 5px; top: 50%; width: 7px; height: 7px; margin-top: -6px;
+    border-right: 2px solid var(--ink-3); border-bottom: 2px solid var(--ink-3); transform: rotate(45deg);
+  }
+  .set[open] > summary::after { transform: rotate(-135deg); margin-top: -2px; }
+  .set > summary:hover { background: var(--panel-raised); }
+  .set > summary em { font-style: normal; font-weight: 400; color: var(--ink-3); font-size: 14px; }
+  .set .val { margin-left: auto; color: var(--ink-2); font-size: 13.5px; font-weight: 400; text-align: right; }
+  .set .val:not(.num) { font-size: 15px; }
+  .set[open] { padding-bottom: 12px; display: grid; gap: 8px; background: var(--panel-raised); padding-left: 8px; padding-right: 8px; }
+  .set[open] > summary { padding-left: 0; }
+  .limfoot { grid-column: 1 / -1; display: flex; align-items: center; gap: 7px; }
+  .limfoot .btn { margin-left: auto; }
+  .cands { display: grid; gap: 4px; max-height: 190px; overflow: auto; }
+  .cands button {
+    display: grid; grid-template-columns: auto 1fr; gap: 0 10px; text-align: left; padding: 7px 10px; cursor: pointer;
+    border: 1px solid var(--rule); border-radius: var(--r); background: var(--panel-raised); font: inherit;
+  }
+  .cands button[aria-selected='true'] { border-color: var(--ink); background: var(--well); box-shadow: inset 4px 0 0 var(--blue); }
+  .cands button span { color: var(--ink-2); }
+  .cands .path { grid-column: 1 / -1; font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .calc .field > span { font-size: 13px; }
   .calc .res { font-size: 16px; }
 
@@ -475,9 +604,8 @@
   .dibit .lamp { width: 16px; height: 16px; }
   .dibit .use { font-family: var(--sans); font-size: 12.5px; color: var(--ink-2); line-height: 1; }
   .di.dead .lamp { opacity: 0.45; }
-  .lim { display: grid; grid-template-columns: 74px 1fr 1fr; gap: 6px 8px; align-items: end; padding: 8px 0 2px; border-top: 1px solid var(--rule); }
-  .lim .lbl { grid-column: 1 / 3; }
-  .lim .rm { justify-self: end; }
+  .lim { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; align-items: end; padding: 8px 0 2px; border-top: 1px solid var(--rule); }
+  .lim .lbl { grid-column: 1 / -1; }
 
   @media (max-width: 1500px) {
     .body { grid-template-columns: 128px minmax(0, 1fr); gap: 16px; }

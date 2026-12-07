@@ -290,6 +290,48 @@ def parse_ethercat_conf(path: str) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def find_configs(root: Optional[str] = None, limit: int = 40) -> List[Dict[str, str]]:
+    """LinuxCNC machine INI files under ``~/linuxcnc/configs`` (or ``root``).
+
+    Only files with a ``[JOINT_0]`` or ``[KINS]`` section count, so tool
+    tables and stray INI files are not offered. Configs that load the
+    EtherCAT driver (an ``ethercat-conf.xml`` next to the INI) come first,
+    then the most recently changed. Nothing is written.
+    """
+    base = root or os.path.join(os.path.expanduser("~"), "linuxcnc", "configs")
+    found: List[Tuple[int, float, Dict[str, str]]] = []
+    try:
+        folders = [base] + sorted(
+            os.path.join(base, d) for d in os.listdir(base) if os.path.isdir(os.path.join(base, d))
+        )
+    except OSError:
+        return []
+    for folder in folders:
+        try:
+            names = sorted(n for n in os.listdir(folder) if n.lower().endswith(".ini"))
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(folder, name)
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                    text = fh.read(400_000)
+                mtime = os.path.getmtime(path)
+            except OSError:
+                continue
+            if not re.search(r"^\s*\[(JOINT_0|KINS)\]", text, re.M):
+                continue
+            machine = re.search(r"^\s*MACHINE\s*=\s*(.+?)\s*$", text, re.M)
+            ethercat = os.path.exists(os.path.join(folder, "ethercat-conf.xml"))
+            found.append((0 if ethercat else 1, -mtime, {
+                "path": path,
+                "name": os.path.splitext(name)[0],
+                "machine": machine.group(1) if machine else "",
+            }))
+    found.sort(key=lambda t: (t[0], t[1], t[2]["path"]))
+    return [f[2] for f in found[:limit]]
+
+
 def import_ini(ini_path: str) -> ImportResult:
     ini_path = os.path.abspath(os.path.expanduser(ini_path))
     with open(ini_path, "r", encoding="utf-8", errors="replace") as fh:

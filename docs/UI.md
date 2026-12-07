@@ -73,7 +73,7 @@ Sizes: 16 px body, 14 px labels, 17 px section headings, 22 px page titles,
 
 ```
 +-----------------------------------------------------------------------------+
-| ~ DJR A6 Autotune | Connect  Machine setup  Jog  Tune  ...     bus state |  STOP   |  panel
+| ~ DJR A6 Autotune | 1 Connect - 2 Set up - 3 Tune | tools  (4 drives) |  STOP   |  panel
 +-----------------------------------------------------------------------------+
 | X +12.3456 mm  err trq | Y ...            | Z ...            | A ...        |  glass
 +-----------------------------------------------------------------------------+
@@ -87,27 +87,48 @@ by a 2 px rule, and sized to fit 1366x768 without sideways scrolling. Machine
 setup also fits that screen without scrolling down: the LinuxCNC import is a
 dialog, and the result of a save is one line in the page head.
 
+## The first-time path
+
+The top bar is the path: **1 Connect, 2 Set up, 3 Tune**, each with a tick
+when it is done. Jog, Drive parameters, Limits and History sit beside them as
+tools. The rules the screens follow:
+
+- One main action per screen, in the same place (top right, or the centre of
+  an empty screen): Find drives, Connect, Continue to set up, Save, Continue
+  to tune, Review and start, Done.
+- Ask only what cannot be guessed. Everything else has a safe starting value
+  and sits one click away, showing its current value while closed.
+- Plain words first, numbers behind them: "4.1x closer" before the gain
+  table, "Balanced, recommended" before the gain caps, "4 drives" before
+  jitter and working counter (click the chip in the top bar).
+- Nothing is removed and no check is skipped. The confirmation before a run,
+  the stop latch, backups before every write and the reconnect prompt are as
+  they were. A finished run adds **Undo**, which restores the backup taken
+  just before it.
+
 ## Screens
 
 | Screen | Route | What it is for |
 |---|---|---|
-| Connect | `#/connect` | Pick the network interface (or the simulator), scan, see the bus as a rail of drives in cable order with identity and matched profile, connect, read bus health |
-| Machine setup | `#/setup` | One axis at a time: drive, unit, direction, scale (with a counts-per-unit calculator), travel window, motion limits, test move, limit inputs with live lamps, following-error trip. Import from a LinuxCNC INI (a dialog). A prompt when a change needs the bus reopened. Warnings from the service appear on the axis they belong to |
+| Connect | `#/connect` | Step 1. **Find drives** scans each real network card in turn and stops at the first with a servo drive; the simulator and a manual card chooser are below it. The bus is drawn as a rail of drives in cable order. Identity numbers and bus health are behind *Show hardware details*; bus health is also in the chip in the top bar |
+| Set up | `#/setup` | Step 2. Offers a LinuxCNC import first (configs found on the PC are listed, `GET /api/import/linuxcnc/configs`). Per axis, three things are in view: the axis (name, drive, linear or rotary, scale with a calculator behind a disclosure), its travel window, and its limit switches with live lamps and a *Wired to* choice for a switch on another drive (`LimitInput.source_slave`). Motion limits, test move, following-error trip, direction and bus cycle are rows under *More settings* that show their value closed and open in place. A motor turned by hand marks its row "moving". A prompt when a change needs the bus reopened. Warnings from the service appear on the axis they belong to |
 | Jog | `#/jog` | Arm and disarm, position from origin on the travel dimension, step jogs, a live error/torque strip, and a single test move with its trace |
-| Tune | `#/tune` | Choose axes, mode and profile; a confirmation that lists every move; then the live run: phase timeline per axis, gain ladder, last move, spectrum with resonance and notch, event log, Cancel; then before and after |
+| Tune | `#/tune` | Step 3. Arm and choose axes in one list (an axis armed here is selected), one at a time or all together when there are several, and one of three profiles in plain words with their numbers under *Advanced*; a confirmation that lists every move; then the live run: phase timeline per axis, gain ladder, last move, spectrum with resonance and notch, event log, Cancel; then one headline per axis, **Undo**, and the full before and after behind a disclosure |
 | Drive parameters | `#/params` | The drive's parameter table by group with units and ranges. Edits collect in a diff, are confirmed, then written. Backups with restore |
 | Limits | `#/limits` | Every digital input as a lamp, which ones are limits, trip history, bus timing strip chart. On synthetic data there are buttons that stand in for pressing a switch |
-| Runs | `#/runs/<id>` | History of runs. Each opens to its before and after, ladders, and every measurement's trace and spectrum |
+| History | `#/runs/<id>` | History of runs. Each opens to its before and after, ladders, and every measurement's trace and spectrum |
 
 Screenshots of each, at 1920x1080 and 1366x768, are in
 [screenshots/](screenshots/) (`npm run screenshots` in `web/` regenerates them).
 
 | | |
 |---|---|
-| ![Connect](screenshots/01-connect-scan-1366.png) | ![Machine setup](screenshots/03-setup-1366.png) |
+| ![Start](screenshots/00-start-1366.png) | ![Drives found](screenshots/01-connect-scan-1366.png) |
+| ![Set up, first visit](screenshots/03a-setup-first-1366.png) | ![Set up](screenshots/03-setup-1366.png) |
+| ![Tune, arming in place](screenshots/08a-tune-arm-1366.png) | ![Tune, ready](screenshots/08-tune-setup-1366.png) |
 | ![Jog](screenshots/04-jog-1366.png) | ![Limits with a latched stop](screenshots/05-limits-1366.png) |
 | ![Drive parameters](screenshots/06-params-1366.png) | ![Confirm before a run](screenshots/09-tune-confirm-1366.png) |
-| ![Run finished](screenshots/11-tune-finished-1366.png) | ![Runs](screenshots/12-runs-1366.png) |
+| ![Run finished](screenshots/11-tune-finished-1366.png) | ![History](screenshots/12-runs-1366.png) |
 | ![Reconnect prompt](screenshots/03b-setup-reconnect-1366.png) | ![Ladder from the keyboard](screenshots/10b-tune-ladder-keyboard-1366.png) |
 
 ## Behaviour worth knowing
@@ -153,9 +174,9 @@ Screenshots of each, at 1920x1080 and 1366x768, are in
 - **Optional state keys.** `sim` puts a "simulator" tag in the top bar;
   `fallback` with `fallback_reason` adds a one-line notice that only the
   simulator can be opened, with the reason behind "Why". Per axis,
-  `profile_name` is shown on Tune and Machine setup, `tunable: false` makes
+  `profile_name` is shown on Tune and Set up, `tunable: false` makes
   the axis jog-and-monitor only (it cannot be ticked on Tune), and `di_labels`
-  name the inputs on Machine setup and Limits. `unit` is used when the saved
+  name the inputs on Set up and Limits. `unit` is used when the saved
   setup has not arrived yet. The UI works without any of them.
 
 ## The server side

@@ -55,3 +55,10 @@ export function blankAxis(name: string, slave: number) {
     vertical: false, limit_inputs: [], ferr_trip: 0.5, stimulus: {},
   };
 }
+
+/** What the first-time path has got through, remembered across visits. */
+class Progress {
+  setupSaved = $state(localStorage.getItem('a6.setupSaved') === '1');
+  markSetupSaved() { this.setupSaved = true; try { localStorage.setItem('a6.setupSaved', '1'); } catch { /* private mode */ } }
+}
+export const progress = new Progress();

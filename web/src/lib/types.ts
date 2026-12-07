@@ -14,7 +14,8 @@ export interface Slave {
   tunable?: boolean; di_labels?: string[];
 }
 
-export interface LimitInput { bit: number; active_high: boolean; side: Side; label: string }
+export interface LimitInput { bit: number; active_high: boolean; side: Side; label: string; source_slave?: number | null }
+export interface IniCandidate { path: string; name: string; machine: string }
 
 export interface AxisSetup {
   name: string; slave: number; unit: Unit; counts_per_unit: number; direction: number;
@@ -61,7 +62,7 @@ export interface Measurement {
 export interface Progress { axis: string; phase: string; message: string; step: number; of: number; t?: number }
 
 export interface SideSummary { gains: Record<string, number>; metrics: Metrics }
-export interface AxisSummary { before: any; after: any; notes?: string[]; status?: string }
+export interface AxisSummary { before: any; after: any; notes?: string[]; status?: string; backup_before?: string | null }
 
 export interface TuneRequest {
   axes: string[]; mode: 'sequential' | 'simultaneous';

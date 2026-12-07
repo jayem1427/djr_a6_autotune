@@ -143,3 +143,21 @@ def test_bad_files_are_clean_errors(tmp_path):
         svc.import_linuxcnc(str(empty))
     with pytest.raises(ServiceError, match="could not import"):
         svc.import_linuxcnc(str(tmp_path / "missing.ini"))
+
+
+@needs_mill
+def test_find_configs_offers_machine_inis_only(tmp_path):
+    from djr_a6_autotune.linuxcnc_import import find_configs
+
+    found = find_configs(os.path.dirname(os.path.dirname(MILL_INI)))
+    assert [f["name"] for f in found] == ["ethercat_mill"]
+    assert found[0]["path"] == MILL_INI
+
+    # a tool table or stray INI is not a machine config
+    (tmp_path / "junk").mkdir()
+    (tmp_path / "junk" / "notes.ini").write_text("[OTHER]\nA = 1\n")
+    (tmp_path / "mill").mkdir()
+    (tmp_path / "mill" / "mill.ini").write_text("[EMC]\nMACHINE = Test mill\n[KINS]\nJOINTS = 3\n")
+    found = find_configs(str(tmp_path))
+    assert [(f["name"], f["machine"]) for f in found] == [("mill", "Test mill")]
+    assert find_configs(str(tmp_path / "missing")) == []

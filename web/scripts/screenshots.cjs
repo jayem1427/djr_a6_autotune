@@ -55,35 +55,48 @@ async function main() {
       const go = async (id) => { await page.goto(`${base}/#/${id}`); await sleep(250); };
       const click = (name, o = {}) => page.getByRole('button', { name, ...o }).first().click();
 
-      // 1. Connect: a hardware bus with an unknown drive, scanned but not connected
+      // 0. First open: one thing to do
       await page.goto(base + '/');
-      await page.getByText('enp3s0').first().click();
-      await click('Scan bus');
-      await page.getByText('5 slaves').waitFor();
-      await shot('01-connect-scan');
+      await page.getByRole('button', { name: 'Find drives' }).waitFor();
+      await shot('00-start');
 
-      // 2. Connect: the simulator, connected
-      await page.getByText('sim://a6x4').first().click();
-      await click('Scan bus');
-      await page.getByText('4 slaves').waitFor();
+      // 1. Find drives: looks on each network card and stops at the one with drives (one of them unknown)
+      await click('Find drives');
+      await page.getByText('Found 5 drives').waitFor();
+      await shot('01-connect-scan');
+      await click('Show hardware details');
+      await shot('01b-connect-details');
+      await click('Hide hardware details');
+
+      // 2. The simulator, connected
+      await click('Look somewhere else');
+      await click('No hardware here');
+      await page.getByText('Found 4 drives').waitFor();
       await click('Connect', { exact: true });
-      await page.getByText('Working counter').waitFor();
+      await page.getByText('Connected to 4 drives').waitFor();
       await sleep(600);
       await shot('02-connect');
 
-      // 3. Machine setup, saved so the warnings show
+      // 3. Set up: the import offer on a first visit, then saved so the warnings show
       await go('setup');
+      await page.getByText('Already run this machine').waitFor();
+      await shot('03a-setup-first');
       await page.getByLabel('Toward positive').fill('30');
-      await click('Save setup');
+      await click('Save', { exact: true });
       await page.getByText('to check').waitFor();
       await shot('03-setup');
       await page.getByLabel('Toward positive').fill('60');
-      await click('Save setup');
+      await click('Save', { exact: true });
       await sleep(300);
+      // the advanced rows open in place
+      await page.locator('summary', { hasText: 'Speed and acceleration' }).click();
+      await shot('03c-setup-more');
+      await page.locator('summary', { hasText: 'Speed and acceleration' }).click();
       // a change the bus has to be reopened for: the prompt, then back out
+      await page.locator('summary', { hasText: 'Bus cycle' }).click();
       await page.getByLabel('Bus cycle').selectOption('2000');
-      await click('Save setup');
-      await page.getByText('needs a reconnect').waitFor();
+      await click('Save', { exact: true });
+      await page.getByText('needs a reconnect').first().waitFor();
       await shot('03b-setup-reconnect');
       await click('Back');
       await click('Discard changes');
@@ -127,8 +140,14 @@ async function main() {
 
       // 7. Tune: set up, confirm, run, finish
       await go('tune');
-      await page.getByLabel('Tune X').check();
-      await page.getByLabel('Tune Y').check();
+      await go('jog'); await click('Disarm all'); await sleep(400);
+      await go('tune');
+      await click('Arm X');
+      await page.getByLabel('Tune X').waitFor({ state: 'attached' });
+      await sleep(300);
+      await shot('08a-tune-arm');
+      await click('Arm Y');
+      await sleep(500);
       await shot('08-tune-setup');
       await click('Review and start');
       await page.getByText('I am at the machine').click();

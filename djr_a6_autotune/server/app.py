@@ -153,6 +153,12 @@ def setup_from_dict(data: Any) -> MachineSetup:
                 raise BadRequest(f"{label}: limit input side must be neg, pos or both")
             li.active_high = bool(li.active_high)
             li.label = str(li.label or "")
+            if li.source_slave is not None:
+                li.source_slave = _num(li.source_slave, f"{label}: limit input drive", integer=True)
+                if li.source_slave < 0:
+                    raise BadRequest(f"{label}: limit input drive must be a bus position, 0 or more")
+                if li.source_slave == axis.slave:
+                    li.source_slave = None  # the axis' own drive is the default
             inputs.append(li)
         axis.limit_inputs = inputs
         if not isinstance(axis.stimulus, dict):
@@ -431,6 +437,12 @@ async def import_linuxcnc(request):
     return _json(await _call(request, _svc(request).import_linuxcnc, path.strip()))
 
 
+async def linuxcnc_configs(request):
+    """LinuxCNC INI files found on this PC, so the UI can offer them instead of asking for a path."""
+    fn = getattr(_svc(request), "linuxcnc_configs", None)
+    return _json(await _call(request, fn) if fn else [])
+
+
 async def arm(request):
     await _call(request, _svc(request).arm, _axis(request))
     return _json({"ok": True})
@@ -640,6 +652,7 @@ def create_app(service: Any, host: str = "127.0.0.1", static_dir: Optional[Path]
     r.add_get("/api/setup", get_setup)
     r.add_put("/api/setup", put_setup)
     r.add_post("/api/import/linuxcnc", import_linuxcnc)
+    r.add_get("/api/import/linuxcnc/configs", linuxcnc_configs)
     r.add_post("/api/axes/{axis}/arm", arm)
     r.add_post("/api/axes/{axis}/disarm", disarm)
     r.add_post("/api/axes/{axis}/jog", jog)

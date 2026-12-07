@@ -1,6 +1,7 @@
 <script lang="ts">
   import { live } from './lib/live.svelte';
-  import { jitterLevel, stopReason, trim } from './lib/fmt';
+  import { jitterLevel, num, stopReason, trim } from './lib/fmt';
+  import { progress } from './lib/draft.svelte';
   import Readouts from './components/Readouts.svelte';
   import Connect from './screens/Connect.svelte';
   import Setup from './screens/Setup.svelte';
@@ -10,15 +11,21 @@
   import Limits from './screens/Limits.svelte';
   import Runs from './screens/Runs.svelte';
 
+  // The three steps are the whole first-time path, in order. The tools are
+  // there when you want them and never in the way.
   const ROUTES = [
-    { id: 'connect', label: 'Connect', view: Connect },
-    { id: 'setup', label: 'Machine setup', view: Setup },
-    { id: 'jog', label: 'Jog', view: Jog },
-    { id: 'tune', label: 'Tune', view: Tune },
-    { id: 'params', label: 'Drive parameters', view: Params },
-    { id: 'limits', label: 'Limits', view: Limits },
-    { id: 'runs', label: 'Runs', view: Runs },
+    { id: 'connect', label: 'Connect', view: Connect, step: 1 },
+    { id: 'setup', label: 'Set up', view: Setup, step: 2 },
+    { id: 'tune', label: 'Tune', view: Tune, step: 3 },
+    { id: 'jog', label: 'Jog', view: Jog, step: 0 },
+    { id: 'params', label: 'Drive parameters', view: Params, step: 0 },
+    { id: 'limits', label: 'Limits', view: Limits, step: 0 },
+    { id: 'runs', label: 'History', view: Runs, step: 0 },
   ];
+  const STEPS = ROUTES.filter((r) => r.step);
+  const TOOLS = ROUTES.filter((r) => !r.step);
+  const done = (id: string) =>
+    id === 'connect' ? live.connected : id === 'setup' ? live.connected && progress.setupSaved : id === 'tune' ? !!live.tuneDone : false;
 
   const parse = () => {
     const [id, arg] = location.hash.replace(/^#\/?/, '').split('/');
@@ -34,6 +41,10 @@
   const fallback = $derived(live.status?.fallback ? live.status.fallback_reason || 'The real-time core is not loaded.' : '');
   let fallbackSeen = $state('');
 
+  // the connection details close when you click anywhere else
+  let chip = $state<HTMLDetailsElement | null>(null);
+  window.addEventListener('click', (e) => { if (chip?.open && !chip.contains(e.target as Node)) chip.open = false; });
+
   $effect(() => { document.title = `${current.label} | DJR A6 Autotune`; });
 </script>
 
@@ -46,28 +57,44 @@
       </svg>
       <span>DJR A6 Autotune</span>
     </a>
-    <nav aria-label="Screens">
-      {#each ROUTES as r}
-        <a href="#/{r.id}" aria-current={r.id === route.id ? 'page' : undefined}>
+    <nav aria-label="Steps" class="steps">
+      {#each STEPS as r, i}
+        {#if i}<i class="join" aria-hidden="true"></i>{/if}
+        <a href="#/{r.id}" aria-current={r.id === route.id ? 'page' : undefined} class:done={done(r.id)}>
+          <span class="n num" aria-hidden="true">{#if done(r.id)}<svg viewBox="0 0 12 12" width="12" height="12"><path d="M2 6.5 5 9.5 10 3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>{:else}{r.step}{/if}</span>
           {r.label}
           {#if r.id === 'tune' && live.tuning}<span class="dot" title="A run is in progress"></span>{/if}
         </a>
+      {/each}
+    </nav>
+    <nav aria-label="Tools" class="tools">
+      {#each TOOLS as r}
+        <a href="#/{r.id}" aria-current={r.id === route.id ? 'page' : undefined}>{r.label}</a>
       {/each}
     </nav>
     <div class="bus">
       {#if !live.wsUp}
         <span class="tag bad">Server not answering</span>
       {:else if live.connected && bus}
-        <span class="lamp green" class:on={bus.in_op && bus.wkc_ok}></span>
-        <span class="if num" title="Network interface">{live.status?.interface}</span>
-        <span class="tag {bus.in_op ? 'ok' : 'bad'}">{bus.in_op ? 'OP' : 'not in OP'}</span>
-        {#if live.status?.sim}<span class="tag" title="Simulated drives. Nothing moves.">simulator</span>{/if}
-        {#if bus.realtime === false}<span class="tag warn" title="The cycle loop is not running with real-time scheduling, so timing is not guaranteed.">not real-time</span>{/if}
-        <span class="kv jit {jit}" title={`Cycle jitter: worst and RMS, against a ${trim(bus.cycle_us, 0)} µs cycle.` + (jit === 'ok' ? '' : jit === 'warn' ? ' The worst case is over a quarter of the cycle.' : ' The worst case is over half the cycle: cycles are being missed.')}>
-          <span class="lbl">jitter</span>
-          <span class="num w">{trim(bus.jitter_us_max, 0)}</span><span class="unit">worst</span>
-          <span class="num">{trim(bus.jitter_us_rms, bus.jitter_us_rms < 10 ? 1 : 0)}</span><span class="unit">rms &micro;s</span>
-        </span>
+        <details class="chip" bind:this={chip} class:trouble={!bus.in_op || !bus.wkc_ok || jit === 'bad'}>
+          <summary title="Connection details">
+            <span class="lamp green" class:on={bus.in_op && bus.wkc_ok}></span>
+            <span>{live.axes.length} {live.axes.length === 1 ? 'drive' : 'drives'}</span>
+            {#if live.status?.sim}<span class="tag" title="Simulated drives. Nothing moves.">simulator</span>{/if}
+            {#if !bus.in_op}<span class="tag bad">offline</span>{/if}
+            {#if bus.realtime === false}<span class="tag warn" title="The cycle loop is not running with real-time scheduling, so timing is not guaranteed.">not real-time</span>{/if}
+            {#if jit !== 'ok'}<span class="tag {jit}" title={jit === 'warn' ? 'The worst cycle was late by over a quarter of the cycle time.' : 'The worst cycle was late by over half the cycle time: cycles are being missed.'}>timing {trim(bus.jitter_us_max, 0)} &micro;s</span>{/if}
+          </summary>
+          <dl class="pop">
+            <dt>Network card</dt><dd class="num">{live.status?.interface}</dd>
+            <dt>State</dt><dd class:bad={!bus.in_op}>{bus.in_op ? 'OP' : 'not in OP'}</dd>
+            <dt>Cycle</dt><dd class="num">{trim(bus.cycle_us, 0)} &micro;s</dd>
+            <dt>Jitter, worst</dt><dd class="num {jit}">{num(bus.jitter_us_max, 1)} &micro;s</dd>
+            <dt>Jitter, RMS</dt><dd class="num">{num(bus.jitter_us_rms, 1)} &micro;s</dd>
+            <dt>Working counter</dt><dd class:bad={!bus.wkc_ok}>{bus.wkc_ok ? 'OK' : 'wrong'}</dd>
+            <dt>Mode</dt><dd>{live.status?.sim ? (live.status?.fallback ? 'Simulator, no real-time core' : 'Simulator') : 'Hardware'}</dd>
+          </dl>
+        </details>
       {:else}
         <span class="lamp"></span><span class="muted">Not connected</span>
       {/if}
@@ -78,7 +105,7 @@
     </button>
   </header>
 
-  <Readouts />
+  {#if live.connected || (!live.wsUp && live.everUp)}<Readouts />{/if}
 
   {#if !live.wsUp && live.everUp}
     <div class="banner warn" role="status">
@@ -133,18 +160,44 @@
 
   nav { display: flex; align-items: stretch; min-width: 0; }
   nav a {
-    position: relative; display: flex; align-items: center; gap: 6px; padding: 0 13px;
+    position: relative; display: flex; align-items: center; gap: 7px; padding: 0 12px;
     color: var(--ink-2); text-decoration: none; font-size: 16px; font-weight: 500; white-space: nowrap;
   }
   nav a:hover { color: var(--ink); background: var(--panel); }
   nav a[aria-current='page'] { color: var(--ink); font-weight: 600; }
   nav a[aria-current='page']::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 4px; background: var(--ink); }
   nav a:focus-visible { box-shadow: inset 0 0 0 2px var(--blue); border-radius: 0; }
+  .steps a { font-size: 17px; font-weight: 600; color: var(--ink); padding: 0 10px; }
+  .steps .n {
+    width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none;
+    font-size: 12px; font-weight: 700; border: 1.5px solid var(--ink-2); color: var(--ink-2);
+  }
+  .steps a[aria-current='page'] .n { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .steps a.done .n { background: var(--green); border-color: var(--green); color: #fff; }
+  .join { align-self: center; width: 14px; height: 2px; background: var(--edge); flex: none; }
+  .tools { margin-left: 18px; padding-left: 8px; border-left: 1px solid var(--rule); }
+  .tools a { font-size: 15px; padding: 0 9px; color: var(--ink-3); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber-fill); border: 1px solid var(--amber); }
 
-  .bus { margin-left: auto; display: flex; align-items: center; gap: 10px; padding: 0 16px; font-size: 15px; white-space: nowrap; min-width: 0; }
-  .bus .if { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; }
-  .kv .num { font-size: 14px; }
+  .bus { margin-left: auto; display: flex; align-items: center; gap: 10px; padding: 0 14px; font-size: 15px; white-space: nowrap; min-width: 0; }
+  .chip { position: relative; }
+  .chip summary {
+    list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px;
+    border: 1px solid var(--rule); border-radius: 16px; background: var(--well); font-weight: 500;
+  }
+  .chip summary::-webkit-details-marker { display: none; }
+  .chip summary:hover { border-color: var(--ink-3); }
+  .chip.trouble summary { border-color: var(--stop); background: var(--red-wash); }
+  .pop {
+    position: absolute; right: 0; top: 40px; z-index: 30; margin: 0; padding: 10px 14px; min-width: 250px;
+    display: grid; grid-template-columns: auto 1fr; gap: 4px 18px; font-size: 14.5px;
+    background: var(--well); border: 1px solid var(--ink-2); border-radius: var(--r); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  }
+  .pop dt { color: var(--ink-3); }
+  .pop dd { margin: 0; text-align: right; font-size: 13.5px; }
+  .pop dd:not(.num) { font-size: 14.5px; font-weight: 500; }
+  .pop dd.bad { color: var(--stop-deep); font-weight: 700; }
+  .pop dd.warn { color: var(--amber); font-weight: 700; }
   .notice {
     flex: none; display: flex; align-items: baseline; gap: 10px; padding: 5px 16px 5px 20px; font-size: 15px;
     background: var(--amber-wash); border-bottom: 1px solid #e2c988; box-shadow: inset 4px 0 0 var(--amber-fill);
@@ -155,15 +208,6 @@
   .notice details[open] { flex-basis: 100%; order: 9; }
   .notice details p { font-size: 14px; color: var(--ink-2); max-width: 110ch; padding: 2px 0 4px; }
   .notice:has(details[open]) { flex-wrap: wrap; }
-  .jit { display: inline-flex; align-items: baseline; gap: 0; padding: 2px 7px; border-radius: 2px; border: 1px solid transparent; }
-  .jit .lbl { color: var(--ink-3); font-size: 14px; margin-right: 6px; }
-  .jit .unit { margin: 0 7px 0 3px; }
-  .jit .unit:last-child { margin-right: 0; }
-  .jit.warn { background: var(--amber-wash); border-color: #e2c988; }
-  .jit.warn .w { color: var(--amber); font-weight: 700; }
-  .jit.bad { background: var(--red-wash); border-color: #e0a79f; }
-  .jit.bad .w { color: var(--stop-deep); font-weight: 700; }
-
   .stop {
     flex: none; width: 148px; border: 0; border-left: 5px solid var(--amber-fill);
     background: var(--stop); color: #fff; cursor: pointer;
@@ -188,12 +232,12 @@
 
   @media (max-width: 1500px) {
     .bar { padding-left: 12px; }
-    .mark { margin-right: 10px; }
+    .mark { margin-right: 12px; }
     .mark span { font-size: 19px; }
-    nav a { padding: 0 9px; font-size: 15px; }
+    .steps a { padding: 0 8px; font-size: 16px; }
+    .tools { margin-left: 10px; padding-left: 4px; }
+    .tools a { padding: 0 7px; font-size: 14.5px; }
     .bus { padding: 0 10px; gap: 7px; }
-    .bus .if { max-width: 96px; }
-    .jit .lbl { display: none; }
     .stop { width: 120px; font-size: 20px; }
   }
 </style>

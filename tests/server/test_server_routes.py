@@ -331,3 +331,48 @@ def test_static_files_and_caching(tmp_path):
             r = await h.client.get("/")
             assert r.status == 200 and "has not been built" in await r.text()
     run(go())
+
+
+def test_linuxcnc_configs_are_listed_for_the_import_picker():
+    async def go():
+        async with Harness() as h:
+            found = await h.get("/api/import/linuxcnc/configs")
+            assert found and {"path", "name", "machine"} <= set(found[0])
+            assert found[0]["path"].endswith(".ini")
+    run(go())
+
+
+def test_limit_input_on_another_drive_roundtrips():
+    async def go():
+        async with Harness() as h:
+            setup = await h.get("/api/setup")
+            # Y's switch is wired to X's drive; "this drive" is stored as None
+            setup["axes"][1]["limit_inputs"] = [{"bit": 0, "active_high": False, "side": "both", "label": "Y limit", "source_slave": 0}]
+            setup["axes"][0]["limit_inputs"][0]["source_slave"] = setup["axes"][0]["slave"]
+            out = (await h.put("/api/setup", setup))["setup"]
+            assert out["axes"][1]["limit_inputs"][0]["source_slave"] == 0
+            assert out["axes"][0]["limit_inputs"][0]["source_slave"] is None
+            bad = await h.get("/api/setup")
+            bad["axes"][1]["limit_inputs"][0]["source_slave"] = "zero"
+            assert "limit input drive" in (await h.put("/api/setup", bad, expect=400))["error"]
+            bad["axes"][1]["limit_inputs"][0]["source_slave"] = -1
+            await h.put("/api/setup", bad, expect=400)
+    run(go())
+
+
+def test_finished_run_names_the_backup_to_undo_with():
+    async def go():
+        async with Harness() as h:
+            await h.post("/api/connect")
+            await h.post("/api/axes/X/arm")
+            run_id = (await h.post("/api/tune", {"axes": ["X"], "mode": "sequential", "profile": "balanced", "dry_run": False, "options": {}}))["run_id"]
+            for _ in range(600):
+                st = await h.get("/api/status")
+                if not st["tune"]["running"]:
+                    break
+                await asyncio.sleep(0.05)
+            detail = await h.get(f"/api/runs/{run_id}")
+            backup = detail["summary"]["X"]["backup_before"]
+            assert backup in [b["id"] for b in await h.get("/api/axes/X/backups")]
+            await h.post(f"/api/axes/X/backups/{backup}/restore")
+    run(go())

@@ -1,4 +1,4 @@
-import type { Backup, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, TuneRequest } from './types';
+import type { Backup, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, TuneRequest } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -33,6 +33,7 @@ export const api = {
   getSetup: () => call<MachineSetup>('GET', '/api/setup'),
   putSetup: (s: MachineSetup) => call<{ setup: MachineSetup; warnings: string[] }>('PUT', '/api/setup', s),
   importLinuxcnc: (ini_path: string) => call<MachineSetup>('POST', '/api/import/linuxcnc', { ini_path }),
+  linuxcncConfigs: () => call<IniCandidate[]>('GET', '/api/import/linuxcnc/configs'),
   arm: (a: string) => call('POST', `${ax(a)}/arm`),
   disarm: (a: string) => call('POST', `${ax(a)}/disarm`),
   jog: (a: string, distance: number, speed?: number) => call('POST', `${ax(a)}/jog`, { distance, speed }),
