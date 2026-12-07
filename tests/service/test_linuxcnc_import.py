@@ -12,7 +12,7 @@ from ringdown.linuxcnc_import import import_ini
 from ringdown.service import RingdownService, ServiceError, foreign_slave, validate_setup
 
 MILL_INI = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "..", "..", "ethercat_mill.ini")
+    os.path.join(os.path.dirname(__file__), "..", "fixtures", "ethercat_mill", "ethercat_mill.ini")
 )
 needs_mill = pytest.mark.skipif(not os.path.isfile(MILL_INI), reason="mill config not present")
 

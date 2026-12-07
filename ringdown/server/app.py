@@ -577,7 +577,7 @@ _NO_UI = """<!doctype html><meta charset="utf-8"><title>Ringdown</title>
 <body style="font:16px/1.5 system-ui;max-width:40rem;margin:4rem auto;padding:0 1rem">
 <h1>Ringdown: the UI has not been built</h1>
 <p>The server is running, but <code>ringdown/server/static/index.html</code> is missing.</p>
-<pre>cd ringdown/web
+<pre>cd web
 npm install
 npm run build</pre>
 <p>The API is at <a href="/api/status">/api/status</a>.</p>"""

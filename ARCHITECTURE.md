@@ -26,7 +26,7 @@ measured jitter so the user can judge.
 ## Layers and ownership
 
 ```
-ringdown/
+djr_a6_autotune/
   core/                 C11 real-time core (CMake). SOEM via FetchContent.
     include/ringdown_rt.h   flat C ABI used by ctypes
     src/                    master, cyclic thread, cia402, playback, safety, capture

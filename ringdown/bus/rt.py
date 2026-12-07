@@ -6,7 +6,7 @@ dataclasses / numpy arrays and the C structs in ``core/include/ringdown_rt.h``.
 No Python code runs per sample.
 
 Library lookup: ``$RINGDOWN_RT_LIB`` (a file path), else ``ringdown/lib/``.
-Build it with ``ringdown/core/build.sh``.
+Build it with ``core/build.sh``.
 
 Beyond the contract, ``RtBus`` has a few extras the service may use:
 ``quick_stop``, ``set_max_step``, ``set_stop_decel``, ``set_limit_creep``,
@@ -326,7 +326,7 @@ def find_library() -> Path:
             return candidate
     raise RtBusError(
         f"The real-time core is not built: no libringdown_rt in {lib_dir}. "
-        "Build it with ringdown/core/build.sh (needs cmake and a C compiler), "
+        "Build it with core/build.sh (needs cmake and a C compiler), "
         "or set RINGDOWN_RT_LIB to the library file.",
         RD_ERR_IO,
     )
@@ -414,14 +414,14 @@ def load_library(path: Optional[os.PathLike] = None) -> C.CDLL:
         if abi != RD_ABI_VERSION:
             raise RtBusError(
                 f"{lib_path} has ABI version {abi}, this binding needs {RD_ABI_VERSION}: rebuild the core "
-                "(ringdown/core/build.sh)",
+                "(core/build.sh)",
                 RD_ERR_IO,
             )
         for which, struct in _SIZE_CHECK:
             if lib.rd_sizeof(which) != C.sizeof(struct):
                 raise RtBusError(
                     f"{lib_path}: struct {struct.__name__} is {lib.rd_sizeof(which)} bytes in the library and "
-                    f"{C.sizeof(struct)} in rt.py. Rebuild the core (ringdown/core/build.sh).",
+                    f"{C.sizeof(struct)} in rt.py. Rebuild the core (core/build.sh).",
                     RD_ERR_IO,
                 )
         _libs[key] = lib

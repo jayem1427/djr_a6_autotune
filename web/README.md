@@ -18,7 +18,7 @@ cd ringdown
 python3 -m ringdown.server.demo --no-window        # http://127.0.0.1:8765
 
 # 2. the UI with hot reload
-cd ringdown/web
+cd web
 npm install
 npm run dev                                        # http://localhost:5173
 ```

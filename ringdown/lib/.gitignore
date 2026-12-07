@@ -1,3 +1,3 @@
-# built by ringdown/core (cmake); never commit binaries
+# built by core/ (cmake); never commit binaries
 *
 !.gitignore

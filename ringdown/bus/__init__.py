@@ -1,7 +1,7 @@
 """Motion bus implementations.
 
 ``ringdown.bus.rt.RtBus`` is the real one: a ctypes binding to the C
-real-time core (``ringdown/core``), which talks EtherCAT through SOEM or runs
+real-time core (``core/``), which talks EtherCAT through SOEM or runs
 the built-in simulator (``sim://a6x4``). ``ringdown.bus.fake.FakeBus`` is the
 pure-Python stand-in for unit tests.
 

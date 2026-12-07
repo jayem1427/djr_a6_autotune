@@ -1,9 +1,9 @@
 #!/bin/sh
 # Build libringdown_rt and copy it into the Python package.
 #
-#   ringdown/core/build.sh            release build + C tests
-#   ringdown/core/build.sh --asan     AddressSanitizer build in build-asan/ (not copied)
-#   ringdown/core/build.sh --sim-only no SOEM, no network needed, no GPL code linked
+#   core/build.sh            release build + C tests
+#   core/build.sh --asan     AddressSanitizer build in build-asan/ (not copied)
+#   core/build.sh --sim-only no SOEM, no network needed, no GPL code linked
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 build="$here/build"

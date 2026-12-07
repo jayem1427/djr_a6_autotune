@@ -468,7 +468,7 @@ class RingdownService:
                     self.fallback_reason = (
                         f"real-time core not available ({type(exc).__name__}: {exc}); "
                         "using the built-in Python simulator. Real hardware needs the "
-                        "C core built (ringdown/core)"
+                        "C core built (core/)"
                     )
             if bus is None:
                 from .bus.fake import FakeBus  # noqa: PLC0415

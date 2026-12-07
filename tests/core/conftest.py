@@ -1,7 +1,7 @@
 """Fixtures for the real-time core tests. Everything runs on the built-in
 simulator (``sim://a6xN``); no hardware, no root.
 
-The compiled library must exist (``ringdown/core/build.sh``); the whole
+The compiled library must exist (``core/build.sh``); the whole
 directory is skipped with a clear reason when it does not.
 """
 

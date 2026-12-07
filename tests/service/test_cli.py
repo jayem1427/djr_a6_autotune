@@ -13,7 +13,7 @@ from ringdown.bus.fake import FakeBus
 from ringdown.service import RingdownService
 
 MILL_INI = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "..", "..", "ethercat_mill.ini")
+    os.path.join(os.path.dirname(__file__), "..", "fixtures", "ethercat_mill", "ethercat_mill.ini")
 )
 
 

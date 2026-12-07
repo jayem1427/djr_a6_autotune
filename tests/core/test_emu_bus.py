@@ -32,7 +32,7 @@ from ringdown.bus import rt
 from ringdown.contracts import LimitInput
 
 pytestmark = pytest.mark.skipif(
-    not EMU_LIB.exists(), reason=f"{EMU_LIB.name} is not built (Linux build with SOEM: ringdown/core/build.sh)"
+    not EMU_LIB.exists(), reason=f"{EMU_LIB.name} is not built (Linux build with SOEM: core/build.sh)"
 )
 
 

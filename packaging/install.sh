@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Ringdown installer for Linux.
 #
-#   ringdown/packaging/install.sh              build and install for this user
-#   ringdown/packaging/install.sh --sim-only   simulator only: no SOEM, no GPL code, no network
-#   ringdown/packaging/install.sh --window     also install pywebview (app window instead of a browser tab)
-#   ringdown/packaging/install.sh --steps      print the sudo steps again, change nothing
-#   ringdown/packaging/install.sh --uninstall  remove what this script installed
+#   packaging/install.sh              build and install for this user
+#   packaging/install.sh --sim-only   simulator only: no SOEM, no GPL code, no network
+#   packaging/install.sh --window     also install pywebview (app window instead of a browser tab)
+#   packaging/install.sh --steps      print the sudo steps again, change nothing
+#   packaging/install.sh --uninstall  remove what this script installed
 #
 # Everything goes under your home folder. The script never runs sudo: the few
 # steps that need root are printed at the end for you to run yourself.
@@ -82,7 +82,7 @@ print_steps() {
     echo
     echo "       sudo install -m 644 $here/99-ringdown.conf /etc/security/limits.d/"
     echo "       sudo groupadd -f realtime"
-    echo "       sudo usermod -aG realtime $USER"
+    echo "       sudo usermod -aG realtime ${USER:-$(id -un)}"
     echo
     note "   Then log out and back in."
     n=$((n + 1))

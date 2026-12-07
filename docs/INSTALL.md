@@ -25,8 +25,8 @@ private copy inside Ringdown's own folder.
 ### 2. Install
 
 ```sh
-git clone https://github.com/jayem1427/lemontart_lcnc_config
-lemontart_lcnc_config/ringdown/packaging/install.sh
+git clone https://github.com/jayem1427/djr_a6_autotune
+djr_a6_autotune/packaging/install.sh
 ```
 
 Run it as your normal user. It never runs `sudo`. If a package is missing it
@@ -81,7 +81,7 @@ and marks the ones already done. `install.sh --steps` prints them again.
    still runs, but the jitter shown in the top bar is much worse.
 
    ```sh
-   sudo install -m 644 lemontart_lcnc_config/ringdown/packaging/99-ringdown.conf /etc/security/limits.d/
+   sudo install -m 644 djr_a6_autotune/packaging/99-ringdown.conf /etc/security/limits.d/
    sudo groupadd -f realtime
    sudo usermod -aG realtime $USER      # then log out and in again
    ```
@@ -104,8 +104,8 @@ short travel limits and a dry run.
 ### Updating
 
 ```sh
-cd lemontart_lcnc_config && git pull
-ringdown/packaging/install.sh
+cd djr_a6_autotune && git pull
+packaging/install.sh
 ```
 
 The existing Python environment is kept, so the `setcap` from step 1 stays in
@@ -115,7 +115,7 @@ place. Your setup, backups and run history live in `~/.config/ringdown` and
 ### Removing
 
 ```sh
-lemontart_lcnc_config/ringdown/packaging/install.sh --uninstall
+djr_a6_autotune/packaging/install.sh --uninstall
 sudo rm /etc/security/limits.d/99-ringdown.conf     # if you installed it
 ```
 
@@ -128,8 +128,8 @@ You need Python 3.10+, CMake 3.28+, Git and the Visual Studio C++ build tools
 ("Desktop development with C++"). Then, in PowerShell:
 
 ```powershell
-git clone https://github.com/jayem1427/lemontart_lcnc_config
-powershell -ExecutionPolicy Bypass -File lemontart_lcnc_config\ringdown\packaging\install.ps1
+git clone https://github.com/jayem1427/djr_a6_autotune
+powershell -ExecutionPolicy Bypass -File djr_a6_autotune\packaging\install.ps1
 ```
 
 It installs into `%LOCALAPPDATA%\Ringdown` and adds a Start menu entry. Add

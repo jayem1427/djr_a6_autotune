@@ -1,4 +1,4 @@
-// Shapes from ringdown/ARCHITECTURE.md and ringdown/ringdown/contracts.py.
+// Shapes from ARCHITECTURE.md and ringdown/contracts.py.
 // Fields the contract does not promise are optional here and the UI copes
 // without them.
 

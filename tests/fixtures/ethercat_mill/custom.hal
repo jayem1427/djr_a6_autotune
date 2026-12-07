@@ -1,0 +1,285 @@
+# 1. H100 Modbus (38400 8N1 slave 1) on its own CH340 USB-RS485 adapter.
+# Microject coolant is on a separate FTDI adapter (coolant.hal). Ports are
+# /dev/serial/by-id paths in the .mb2hal files, so tty renumbering can't swap them.
+loadusr -W mb2hal config=h100.mb2hal
+
+# 2. Frequency Scaling (RPM to 0.1Hz units)
+# Note: mult2 is already loaded in ethercat_mill.hal. We are using the 5th instance (mult2.4)
+addf mult2.4 servo-thread
+setp mult2.4.in1 0.166666
+
+net pdnt.spindle-speed-abs => mult2.4.in0
+net spindle-speed-final mult2.4.out => mb2hal.freq_set.00.float
+
+# 3. Control Logic (1=FWD, 2=REV, 0=Stop)
+loadrt mux4 names=vfd_run_mux
+addf vfd_run_mux servo-thread
+setp vfd_run_mux.in0 8.0 # Stop (Bit 3)
+setp vfd_run_mux.in1 3.0 # FWD (Bit 0 Start + Bit 1 Fwd)
+setp vfd_run_mux.in2 5.0 # REV (Bit 0 Start + Bit 2 Rev)
+setp vfd_run_mux.in3 8.0 # Stop (invalid state)
+
+# M3/M4 swap vs VFD wiring (forward/reverse inverted). REVERT: fwd->sel0 rev->sel1
+net spindle-fwd spindle.0.forward => vfd_run_mux.sel1
+net spindle-rev spindle.0.reverse => vfd_run_mux.sel0
+net spindle-modbus-run vfd_run_mux.out => mb2hal.vfd_ctrl.00.float
+
+# 4. Spindle At-Speed Feedback
+addf mult2.5 servo-thread
+addf near.0 servo-thread
+
+# Scale 0.1Hz feedback back to RPM (1 / 0.166666 = 6.0)
+setp mult2.5.in1 6.0
+net spindle-freq-fb mb2hal.freq_fb.00.float => mult2.5.in0
+net spindle-speed-in mult2.5.out => spindle.0.speed-in
+
+# Compare command vs feedback
+setp near.0.scale 1.0
+setp near.0.difference 50.0  # Allow 50 RPM tolerance
+net pdnt.spindle-speed-abs => near.0.in1
+net spindle-speed-in => near.0.in2
+
+# Extra settle delay after speed-compare is true; laser-flute-hold kept for
+# Laser Setter SCOPE "FILT" only (G38 diameter uses RAW beam).
+loadrt timedelay names=spindle-at-speed-delay,laser-flute-hold
+addf spindle-at-speed-delay servo-thread
+setp spindle-at-speed-delay.on-delay 5.0
+setp spindle-at-speed-delay.off-delay 0.0
+net spindle-at-speed-raw near.0.out => spindle-at-speed-delay.in
+net spindle-at-speed spindle-at-speed-delay.out => spindle.0.at-speed
+
+# 5. Output Current Monitoring
+addf mult2.6 servo-thread
+setp mult2.6.in1 0.01
+net spindle-current-raw mb2hal.freq_fb.02.float => mult2.6.in0
+net spindle-current mult2.6.out
+
+# 6. VFD Fault Code Monitoring
+# H100 manual: input register 0x000A is "Current fault" and is read with function 0x04.
+# Decimal 64 = E.OCS (overcurrent), decimal 92 = E.oHS (inverter overheating).
+# near.1 (64) is no longer used: comp.1 below catches every fault code (issue #67).
+# REVERT (ANY-VFD-FAULT): put back  addf near.1 servo-thread
+addf near.2 servo-thread
+addf or2.1 servo-thread
+
+setp near.1.scale 1.0
+setp near.1.difference 0.5
+setp near.1.in2 64.0
+
+setp near.2.scale 1.0
+setp near.2.difference 0.5
+setp near.2.in2 92.0
+
+# ANY-VFD-FAULT START (issue #67). Every non-zero fault code E-stops, not only 64/92:
+# any other trip (overload, undervoltage, ground fault, phase loss...) lets the
+# spindle coast to a stop while the program keeps feeding. comp.1.out is TRUE when
+# the fault code (in1) is above 0.5 (in0). halui.estop.activate acts on the rising
+# edge, so a fault code the VFD keeps reporting E-stops once; reset it and clear
+# the VFD. near.2 (92) is left on or2.1.in1, now redundant.
+# REVERT: delete from here to ANY-VFD-FAULT END and restore
+#   net spindle-vfd-fault-code mb2hal.vfd_fault.00.float => near.1.in1 near.2.in1
+#   net spindle-vfd-overcurrent near.1.out => or2.1.in0
+addf comp.1 servo-thread
+setp comp.1.in0 0.5
+setp comp.1.hyst 0.0
+net spindle-vfd-fault-code mb2hal.vfd_fault.00.float => comp.1.in1 near.2.in1
+net spindle-vfd-any-fault comp.1.out => or2.1.in0
+# ANY-VFD-FAULT END
+net spindle-vfd-overtemperature near.2.out => or2.1.in1
+net spindle-vfd-critical-fault or2.1.out => halui.estop.activate
+
+# 7. Drive telemetry for logging / tuning (CiA 6077 torque, 606C velocity, 60F4 ferror)
+# conv_sint_real and mult2 are already loaded with count= in ethercat_mill.hal;
+# extend with additional count= loads (cannot mix count= and names= on same module).
+# Plot tune-drive-ferr.* as DRIVE on the Logging tab — do NOT feed into joint.f-error.
+loadrt conv_sint_real count=4
+loadrt conv_sint_real count=4
+loadrt conv_sint_real count=4
+loadrt mult2 count=4
+loadrt div2 count=4
+loadrt scale names=tune-torque.0,tune-torque.1,tune-torque.2,tune-torque.3,tune-velocity.0,tune-velocity.1,tune-velocity.2,tune-velocity.3,tune-drive-ferr.0,tune-drive-ferr.1,tune-drive-ferr.2,tune-drive-ferr.3,microject-pulse-scale,microject-period-scale
+
+addf conv-sint-real.4 servo-thread
+addf conv-sint-real.5 servo-thread
+addf conv-sint-real.6 servo-thread
+addf conv-sint-real.7 servo-thread
+addf conv-sint-real.8 servo-thread
+addf conv-sint-real.9 servo-thread
+addf conv-sint-real.10 servo-thread
+addf conv-sint-real.11 servo-thread
+addf conv-sint-real.12 servo-thread
+addf conv-sint-real.13 servo-thread
+addf conv-sint-real.14 servo-thread
+addf conv-sint-real.15 servo-thread
+addf mult2.12 servo-thread
+addf mult2.13 servo-thread
+addf mult2.14 servo-thread
+addf mult2.15 servo-thread
+addf tune-torque.0 servo-thread
+addf tune-torque.1 servo-thread
+addf tune-torque.2 servo-thread
+addf tune-torque.3 servo-thread
+addf tune-velocity.0 servo-thread
+addf tune-velocity.1 servo-thread
+addf tune-velocity.2 servo-thread
+addf tune-velocity.3 servo-thread
+addf div2.4 servo-thread
+addf div2.5 servo-thread
+addf div2.6 servo-thread
+addf div2.7 servo-thread
+addf tune-drive-ferr.0 servo-thread
+addf tune-drive-ferr.1 servo-thread
+addf tune-drive-ferr.2 servo-thread
+addf tune-drive-ferr.3 servo-thread
+
+# A6 6077 is typically 0.1% rated torque per count -> percent = raw * 0.1
+setp mult2.12.in1 0.1
+setp mult2.13.in1 0.1
+setp mult2.14.in1 0.1
+setp mult2.15.in1 0.1
+setp tune-torque.0.gain 1.0
+setp tune-torque.1.gain 1.0
+setp tune-torque.2.gain 1.0
+setp tune-torque.3.gain 1.0
+setp tune-torque.0.offset 0.0
+setp tune-torque.1.offset 0.0
+setp tune-torque.2.offset 0.0
+setp tune-torque.3.offset 0.0
+
+# 606C is encoder counts/sec. Divide by joint SCALE for mm/s or deg/s
+# (same as 60F4 → div2). Old gain 0.001 was wrong (~13× high on SCALE=13107.2).
+setp tune-velocity.0.gain 0.0000762939453125
+setp tune-velocity.1.gain 0.0000762939453125
+setp tune-velocity.2.gain 0.0000762939453125
+setp tune-velocity.3.gain 0.0027467
+setp tune-velocity.0.offset 0.0
+setp tune-velocity.1.offset 0.0
+setp tune-velocity.2.offset 0.0
+setp tune-velocity.3.offset 0.0
+
+# 60F4 following error actual (encoder counts) -> mm or deg via joint SCALE
+setp div2.4.in1 [JOINT_0]SCALE
+setp div2.5.in1 [JOINT_1]SCALE
+setp div2.6.in1 [JOINT_2]SCALE
+setp div2.7.in1 [JOINT_3]SCALE
+setp tune-drive-ferr.0.gain 1.0
+setp tune-drive-ferr.1.gain 1.0
+setp tune-drive-ferr.2.gain 1.0
+setp tune-drive-ferr.3.gain 1.0
+setp tune-drive-ferr.0.offset 0.0
+setp tune-drive-ferr.1.offset 0.0
+setp tune-drive-ferr.2.offset 0.0
+setp tune-drive-ferr.3.offset 0.0
+
+net x-torque-s32 lcec.0.0.torque-fb => conv-sint-real.4.in
+net x-torque-float conv-sint-real.4.out => mult2.12.in0
+net x-torque-pct mult2.12.out => tune-torque.0.in
+
+net y-torque-s32 lcec.0.1.torque-fb => conv-sint-real.5.in
+net y-torque-float conv-sint-real.5.out => mult2.13.in0
+net y-torque-pct mult2.13.out => tune-torque.1.in
+
+net z-torque-s32 lcec.0.2.torque-fb => conv-sint-real.6.in
+net z-torque-float conv-sint-real.6.out => mult2.14.in0
+net z-torque-pct mult2.14.out => tune-torque.2.in
+
+net a-torque-s32 lcec.0.3.torque-fb => conv-sint-real.7.in
+net a-torque-float conv-sint-real.7.out => mult2.15.in0
+net a-torque-pct mult2.15.out => tune-torque.3.in
+
+net x-vel-s32 lcec.0.0.vel-fb => conv-sint-real.8.in
+net x-vel-float conv-sint-real.8.out => tune-velocity.0.in
+
+net y-vel-s32 lcec.0.1.vel-fb => conv-sint-real.9.in
+net y-vel-float conv-sint-real.9.out => tune-velocity.1.in
+
+net z-vel-s32 lcec.0.2.vel-fb => conv-sint-real.10.in
+net z-vel-float conv-sint-real.10.out => tune-velocity.2.in
+
+net a-vel-s32 lcec.0.3.vel-fb => conv-sint-real.11.in
+net a-vel-float conv-sint-real.11.out => tune-velocity.3.in
+
+net x-ferr-s32 lcec.0.0.ferr-fb => conv-sint-real.12.in
+net x-ferr-float conv-sint-real.12.out => div2.4.in0
+net x-drive-ferr div2.4.out => tune-drive-ferr.0.in
+
+net y-ferr-s32 lcec.0.1.ferr-fb => conv-sint-real.13.in
+net y-ferr-float conv-sint-real.13.out => div2.5.in0
+net y-drive-ferr div2.5.out => tune-drive-ferr.1.in
+
+net z-ferr-s32 lcec.0.2.ferr-fb => conv-sint-real.14.in
+net z-ferr-float conv-sint-real.14.out => div2.6.in0
+net z-drive-ferr div2.6.out => tune-drive-ferr.2.in
+
+net a-ferr-s32 lcec.0.3.ferr-fb => conv-sint-real.15.in
+net a-ferr-float conv-sint-real.15.out => div2.7.in0
+net a-drive-ferr div2.7.out => tune-drive-ferr.3.in
+
+
+# ---- START REVERT: REALTIME CAPTURE for servo tuning (2026-11-27) ----
+# One row per servo cycle into a FIFO, read by halsampler from
+# probe_basic/python/rt_capture.py. Python polling could not do 1 kHz.
+# Channel order per axis: 60F4 ferr (s32), 6077 torque (s32), 606C vel (s32),
+# motor-pos-cmd (float). X=pins 0-3, Y=4-7, Z=8-11, A=12-15.
+# enable stays FALSE at rest so the FIFO is empty until a capture starts.
+# Only adds readers to existing signals (no new writers). To remove: delete
+# this block; the tuner then refuses to run (or use --allow-python-sampler).
+loadrt sampler depth=16384 cfg=sssfsssfsssfsssf
+setp sampler.0.enable 0
+addf sampler.0 servo-thread
+net x-ferr-s32       => sampler.0.pin.0
+net x-torque-s32     => sampler.0.pin.1
+net x-vel-s32        => sampler.0.pin.2
+net x-pos-float-cmd  => sampler.0.pin.3
+net y-ferr-s32       => sampler.0.pin.4
+net y-torque-s32     => sampler.0.pin.5
+net y-vel-s32        => sampler.0.pin.6
+net y-pos-float-cmd  => sampler.0.pin.7
+net z-ferr-s32       => sampler.0.pin.8
+net z-torque-s32     => sampler.0.pin.9
+net z-vel-s32        => sampler.0.pin.10
+net z-pos-float-cmd  => sampler.0.pin.11
+net a-ferr-s32       => sampler.0.pin.12
+net a-torque-s32     => sampler.0.pin.13
+net a-vel-s32        => sampler.0.pin.14
+net a-pos-float-cmd  => sampler.0.pin.15
+# ---- END REVERT: REALTIME CAPTURE ----
+
+
+# ---- START REVERT: JOG UNSTICK (2026-11-28) ----
+# Fixes "must re-home before I can jog after a job".
+# Cause: LinuxCNC refuses every mode change while motion.jog-is-active is TRUE
+# ("Ignoring task mode change while jogging"). A wheel-jog flag can be left
+# set when motion leaves joint/teleop mode; in Auto/MDI nothing ever clears it,
+# so the machine can't get back to Manual. Homing only "fixed" it because it
+# forces joint mode, which clears the flag.
+# Fix: a jog cannot really be running outside Manual mode. If jog-is-active
+# stays TRUE for 1 s while the mode is not Manual, pulse motion.jog-stop,
+# LinuxCNC's own input for cancelling jogs. It only clears jog flags; it does
+# not change mode, touch a running program, or command motion. It releases
+# by itself as soon as jog-is-active drops.
+# You'll see "Jog aborted by jog-stop" once each time it acts.
+# lut5 function 0x2 = in-0 AND NOT in-1.
+# To remove: delete this block. Needs motion.jog-stop (LinuxCNC 2.9+).
+# pdnt.mode.is-manual is written by halui in xhc-whb04b-6.hal. If that file is
+# ever dropped, net halui.mode.is-manual here instead: with no writer the logic
+# reads "not Manual" forever and would cancel every jog after 1 s.
+# Why 1 s: halui.mode.is-manual is updated from user space and can lag a real
+# switch to Manual by a few tenths of a second. A jog started in that gap must
+# not be cancelled. The delay costs nothing in the stuck case.
+# Limit: motion only honours jog-stop while spindle override is enabled
+# (control.c tests the SS_ENABLED bit). That is the default; nothing in this
+# config issues M51 P0. If a program ever ends with M51 P0 active, this cannot
+# act until M51 P1.
+loadrt lut5 names=jog-unstick-logic
+loadrt timedelay names=jog-unstick-delay
+addf jog-unstick-logic servo-thread
+addf jog-unstick-delay servo-thread
+setp jog-unstick-logic.function 0x2
+setp jog-unstick-delay.on-delay 1.0
+setp jog-unstick-delay.off-delay 0.0
+net jog-is-active       motion.jog-is-active     => jog-unstick-logic.in-0
+net pdnt.mode.is-manual                          => jog-unstick-logic.in-1
+net jog-stuck-raw       jog-unstick-logic.out    => jog-unstick-delay.in
+net jog-unstick         jog-unstick-delay.out    => motion.jog-stop
+# ---- END REVERT: JOG UNSTICK ----

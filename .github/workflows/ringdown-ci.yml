@@ -1,12 +1,10 @@
-# Ringdown (standalone servo tuning app, ringdown/): build and test.
+# Ringdown (standalone servo tuning app): build and test.
 # Everything runs on the built-in simulator; no hardware, no root.
 name: ringdown-ci
 
 on:
   push:
-    paths: ['ringdown/**', '.github/workflows/ringdown-*.yml']
   pull_request:
-    paths: ['ringdown/**', '.github/workflows/ringdown-*.yml']
   workflow_dispatch:
 
 concurrency:
@@ -15,10 +13,6 @@ concurrency:
 
 permissions:
   contents: read
-
-defaults:
-  run:
-    working-directory: ringdown
 
 jobs:
   linux:
@@ -64,9 +58,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: ringdown/web/package-lock.json
+          cache-dependency-path: web/package-lock.json
       - name: UI type check and build
-        working-directory: ringdown/web
+        working-directory: web
         run: |
           npm ci
           npm run check

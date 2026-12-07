@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Ringdown real-time core: libringdown_rt (.so / .dll).
 #
-#   cmake -S ringdown/core -B ringdown/core/build
-#   cmake --build ringdown/core/build
-#   ctest --test-dir ringdown/core/build --output-on-failure
+#   cmake -S core -B core/build
+#   cmake --build core/build
+#   ctest --test-dir core/build --output-on-failure
 #
-# The library is copied to ringdown/ringdown/lib/ where the Python binding
+# The library is copied to ringdown/lib/ where the Python binding
 # (ringdown/bus/rt.py) looks for it.
 cmake_minimum_required(VERSION 3.28) # SOEM v2 needs 3.28
 project(ringdown_rt VERSION 0.1.0 LANGUAGES C)
@@ -97,7 +97,7 @@ if(RINGDOWN_COPY_LIB)
   add_custom_command(TARGET ringdown_rt POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${RD_LIB_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:ringdown_rt>" "${RD_LIB_DIR}/"
-    COMMENT "Copying $<TARGET_FILE_NAME:ringdown_rt> to ringdown/ringdown/lib")
+    COMMENT "Copying $<TARGET_FILE_NAME:ringdown_rt> to ringdown/lib")
 endif()
 
 # Test-only twin of the library: the same sources and the same SOEM, with the

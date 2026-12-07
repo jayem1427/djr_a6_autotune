@@ -5,7 +5,7 @@
 *A drive profile is what fills this screen: the parameter list, units, limits and groups.*
 
 Ringdown talks to every drive through a **drive profile**: one Python file in
-`ringdown/ringdown/drives/`. The registry picks up any module there that
+`ringdown/drives/`. The registry picks up any module there that
 defines `PROFILE` (or a list `PROFILES`), so adding a drive is one new file
 and no other code changes.
 
@@ -35,7 +35,7 @@ Use `a6ec.py` (StepperOnline A6-EC) as the worked example.
 ## The file
 
 ```python
-# ringdown/ringdown/drives/acme_s7.py
+# ringdown/drives/acme_s7.py
 from ..contracts import PdoEntry
 from .base import DiInput, DriveProfile, ParamDef, TuningMap, standard_cia402_params
 

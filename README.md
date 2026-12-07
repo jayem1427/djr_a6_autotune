@@ -23,8 +23,8 @@ scanned, jogged and watched today, and tuned once they have a
 Linux, with Python 3.10+, a C compiler and git:
 
 ```sh
-git clone https://github.com/jayem1427/lemontart_lcnc_config
-lemontart_lcnc_config/ringdown/packaging/install.sh
+git clone https://github.com/jayem1427/djr_a6_autotune
+djr_a6_autotune/packaging/install.sh
 ringdown serve --sim
 ```
 

@@ -17,13 +17,13 @@ are the code that runs on hardware.
 ## Build
 
 ```sh
-cmake -S ringdown/core -B ringdown/core/build && cmake --build ringdown/core/build
+cmake -S core -B core/build && cmake --build core/build
 # or, the same plus the C tests:
-ringdown/core/build.sh
+core/build.sh
 ```
 
 The build copies `libringdown_rt.so` (`ringdown_rt.dll` on Windows) to
-`ringdown/ringdown/lib/`, which is where `RtBus` looks. That folder is
+`ringdown/lib/`, which is where `RtBus` looks. That folder is
 gitignored. Set `RINGDOWN_RT_LIB` to use a library somewhere else.
 
 | Option | Default | Meaning |
@@ -37,10 +37,10 @@ gitignored. Set `RINGDOWN_RT_LIB` to use a library somewhere else.
 Tests:
 
 ```sh
-ctest --test-dir ringdown/core/build --output-on-failure
+ctest --test-dir core/build --output-on-failure
 cd ringdown && python3 -m pytest tests/core -q
 # under AddressSanitizer:
-ringdown/core/build.sh --asan
+core/build.sh --asan
 cd ringdown && ASAN_OPTIONS=detect_leaks=0 \
   RINGDOWN_RT_LIB=$PWD/core/build-asan/libringdown_rt.so \
   LD_PRELOAD=$(gcc -print-file-name=libasan.so) python3 -m pytest tests/core -q

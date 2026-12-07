@@ -1,5 +1,5 @@
 /* Ringdown: an instrument panel. Light anodised panel for controls, dark
-   glass only where something is measured. See ringdown/docs/UI.md. */
+   glass only where something is measured. See docs/UI.md. */
 
 @font-face { font-family: 'Barlow Semi Condensed'; font-weight: 400; font-display: block; src: url('../fonts/barlow-semi-condensed-latin-400-normal.woff2') format('woff2'); }
 @font-face { font-family: 'Barlow Semi Condensed'; font-weight: 500; font-display: block; src: url('../fonts/barlow-semi-condensed-latin-500-normal.woff2') format('woff2'); }
