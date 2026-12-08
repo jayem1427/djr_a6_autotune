@@ -189,7 +189,7 @@ fi
 # one file only. Keep python3, make the others links to it. A copy that
 # already carries the capability becomes python3 (a rename keeps it).
 for f in "$venv"/bin/python "$venv"/bin/python3.*; do
-  [ -e "$f" ] && [ ! -L "$f" ] || continue
+  if [ ! -e "$f" ] || [ -L "$f" ]; then continue; fi
   if [[ "$(PATH=$PATH:/usr/sbin:/sbin getcap "$f" 2>/dev/null || true)" == *cap_net_raw* ]] &&
      [[ "$(PATH=$PATH:/usr/sbin:/sbin getcap "$venv/bin/python3" 2>/dev/null || true)" != *cap_net_raw* ]]; then
     mv -f "$f" "$venv/bin/python3"
