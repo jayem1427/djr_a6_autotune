@@ -1,0 +1,113 @@
+# Using DJR A6 Autotune next to LinuxCNC
+
+![Set up offers the LinuxCNC configs found on the PC](screenshots/03a-setup-first-1366.png)
+
+Short version: the app and LinuxCNC take turns on the EtherCAT cable, the
+tuned gains live **in the drives**, and neither program writes gains when it
+starts. So whichever one tuned last is what both of them run with, and you
+choose which result to keep with a backup, not by editing a config.
+
+## When to use it
+
+| Situation | Use it? |
+|---|---|
+| New machine or new drives, nothing tuned | Yes. This is what it is for: it needs no LinuxCNC config, no HAL and no `ethercat-conf.xml` |
+| Building the LinuxCNC config and you want to know which drive is which, check scale, direction and limit switches | Yes: Connect, Set up, Jog and Limits work on their own and move nothing until you arm an axis |
+| Something changed mechanically: new ballscrew or coupling, a vise or fixture that changes the load a lot, belts re-tensioned, a motor swapped | Yes, on the axis that changed |
+| An axis started to whine, ring or throw following errors | Yes. A **dry run** measures and changes nothing, which tells you whether the gains or the mechanics moved |
+| Already tuned and cutting well | No need. A dry run now and then is a cheap health check: compare its score with the last one in History |
+
+A machine that is tuned and happy gains nothing from being tuned again. Start
+with a dry run; only do a real run if the dry run says there is something to
+win.
+
+## What you need first
+
+Nothing from LinuxCNC. The list is:
+
+1. **Drives the app knows.** StepperOnline A6-EC today. Any other CiA402
+   drive can be found, jogged and watched, but not tuned, until it has a
+   profile ([ADDING_A_DRIVE.md](ADDING_A_DRIVE.md)).
+2. **A wired network port used for nothing else**, cabled to the first
+   drive's IN port. On Windows, Npcap as well.
+3. **Linux with the installer run once** ([INSTALL.md](INSTALL.md)): Python
+   3.10+, a C compiler, git. A PREEMPT_RT kernel is recommended for a 1 ms
+   cycle; without it use 2 to 4 ms.
+4. **Two one-time `sudo` steps** the installer prints: the raw-socket
+   capability, and real-time limits ([PERMISSIONS.md](PERMISSIONS.md)).
+5. **Per axis, three facts:** counts per mm or degree, how far it may move
+   from where it sits, and which drive input each limit switch is on. An
+   existing LinuxCNC INI fills these in; without one you type them.
+6. **Room to move and a working E-stop.** Each axis needs its test stroke
+   clear on the positive side of where you arm it. There is no homing.
+7. **LinuxCNC and the IgH master stopped** while the app is connected (next
+   section). Only if the PC runs them at all.
+
+### Is an `ethercat-conf.xml` needed?
+
+No, and it should not be. The app is its own EtherCAT master: it scans the
+bus, recognises each drive by vendor and product code, and sets up the
+process data itself. An `ethercat-conf.xml` is a LinuxCNC (lcec) file, so
+requiring one would mean writing a LinuxCNC config before you could tune the
+drives that config is for. When the file exists, the import reads three
+things from it and nothing else: the cycle time, which slave is which drive,
+and the following-error window.
+
+## Taking turns on the cable
+
+One EtherCAT master per network port. The app refuses to scan or connect
+while `/dev/EtherCAT0` exists or a `linuxcnc` / `rtapi_app` process is
+running, and says so.
+
+- To use the app: close LinuxCNC, `sudo systemctl stop ethercat`.
+- To go back: Disconnect in the app, `sudo systemctl start ethercat`, start
+  LinuxCNC, home.
+
+The exact commands, including the native-driver case, are in
+[PERMISSIONS.md](PERMISSIONS.md) and [FIRST_RUN.md](FIRST_RUN.md).
+
+## Who owns which setting
+
+| Setting | Where it lives | Who writes it |
+|---|---|---|
+| Loop gains, notches, feedforward (C00, C01) | Drive EEPROM. The A6-EC stores every write | The app during a run or a hand edit. LinuxCNC's own tuning tab. Nothing at startup, on either side, as long as `ethercat-conf.xml` has no gain lines |
+| Following-error window `0x6065`, time `0x6066`, torque limit `0x6072`, input functions `0x2004`, speed observer `0x2001:11` | Drive EEPROM, rewritten from `ethercat-conf.xml` at every LinuxCNC start | LinuxCNC. The app widens `0x6065` during a run and puts it back afterwards (also after a crash, at the next connect). It does not touch the others |
+| Process data mapping | Rewritten by whichever master opens the bus | Both, each for itself |
+| Scale, travel, speeds, limit switches | LinuxCNC: INI and HAL. App: its own setup file under `~/.config/djr_a6_autotune` | Each its own. The import **reads** the LinuxCNC files and never writes them |
+
+The app never writes to the INI, HAL or `ethercat-conf.xml`.
+
+### The one way they can fight
+
+If `ethercat-conf.xml` contains `sdoConfig` lines for loop gains, LinuxCNC
+writes those old values back at every start and a tune from the app is gone
+the next time you launch. The import checks for this and names the lines
+("writes C01.01 1st speed loop gain to drive 0 every time LinuxCNC starts").
+Delete them: the drive remembers its gains on its own.
+
+## Keeping the result you prefer
+
+Every real run and every hand edit saves a full backup of the drive's
+parameters first. That gives three moves:
+
+- **Keep the app's tune.** Do nothing. Start LinuxCNC; the drives already
+  have it.
+- **Go back to what you had.** Press **Undo** on the finished run, or pick
+  the "before" backup on Drive parameters and restore it. Do this before
+  the first tune and you always have your known-good set one click away.
+- **Carry a tune elsewhere.** Each run folder has `apply_gains.sh`, plain
+  IgH `ethercat download` lines, for writing the same gains from a terminal
+  with the IgH master running, or onto a second machine.
+
+If you later change gains from LinuxCNC's side (its tuning tab, or
+`ethercat download`), the app simply reads the new values at the next
+connect: its "before" numbers always come from the drive, not from a file.
+
+### Known gap
+
+Backups made in a LinuxCNC tuning tab and backups made in the app are two
+separate lists. Loading an old preset in the LinuxCNC tab overwrites an app
+tune without the app knowing, and the other way round. The drive is always
+the truth, so nothing breaks, but there is not yet one shared history. The
+planned fix is an import and export of presets in the tuning tab's file
+format on the Drive parameters screen.

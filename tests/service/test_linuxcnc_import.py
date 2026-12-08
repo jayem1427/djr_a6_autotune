@@ -161,3 +161,36 @@ def test_find_configs_offers_machine_inis_only(tmp_path):
     found = find_configs(str(tmp_path))
     assert [(f["name"], f["machine"]) for f in found] == [("mill", "Test mill")]
     assert find_configs(str(tmp_path / "missing")) == []
+
+
+def test_gain_lines_in_ethercat_conf_are_called_out(tmp_path):
+    path = _write(
+        tmp_path,
+        """
+        [KINS]
+        JOINTS = 1
+        [TRAJ]
+        COORDINATES = X
+        [JOINT_0]
+        TYPE = LINEAR
+        SCALE = 13107.2
+        MAX_VELOCITY = 100
+        MAX_ACCELERATION = 1000
+        """,
+    )
+    conf = """<masters><master idx="0" appTimePeriod="1000000" refClockSyncCycles="-1">
+      <slave idx="0" type="generic" vid="00400000" pid="00000715">
+        <sdoConfig idx="2001" subIdx="02"><sdoDataRaw data="77 01"/></sdoConfig>
+        <sdoConfig idx="2001" subIdx="11"><sdoDataRaw data="03 00"/></sdoConfig>
+        <sdoConfig idx="6065" subIdx="00"><sdoDataRaw data="9A 19 00 00"/></sdoConfig>
+      </slave></master></masters>"""
+    (tmp_path / "ethercat-conf.xml").write_text(conf)
+    warnings = import_ini(path).warnings
+    hit = [w for w in warnings if "every time LinuxCNC starts" in w]
+    assert len(hit) == 1 and "C01.01" in hit[0] and "drive 0" in hit[0]
+    assert "C01.10" not in hit[0]  # the speed observer line is not something the app tunes
+
+
+@needs_mill
+def test_mill_config_has_no_gain_lines_to_fight_over():
+    assert not [w for w in import_ini(MILL_INI).warnings if "every time LinuxCNC starts" in w]

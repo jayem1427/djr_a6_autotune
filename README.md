@@ -84,10 +84,13 @@ The full list is in [ARCHITECTURE.md](ARCHITECTURE.md#safety-model-non-negotiabl
 DJR A6 Autotune cannot share the port with another EtherCAT master. If the PC also
 runs LinuxCNC with the IgH master, stop that first;
 [docs/PERMISSIONS.md](docs/PERMISSIONS.md) has the exact commands, and the
-installer prints them for your machine.
+installer prints them for your machine. No LinuxCNC config or
+`ethercat-conf.xml` is needed; if you have one, the two do not overwrite each
+other's tuning ([docs/LINUXCNC.md](docs/LINUXCNC.md)).
 
 ## Documentation
 
+- [docs/LINUXCNC.md](docs/LINUXCNC.md): when to use the app, what it needs first, and how it and a LinuxCNC config keep out of each other's way
 - [docs/INSTALL.md](docs/INSTALL.md): installing, updating, removing, Windows, troubleshooting
 - [docs/PERMISSIONS.md](docs/PERMISSIONS.md): what real hardware needs from the operating system, and why
 - [docs/ADDING_A_DRIVE.md](docs/ADDING_A_DRIVE.md): supporting another CiA402 drive

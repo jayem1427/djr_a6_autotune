@@ -271,7 +271,12 @@ def parse_ethercat_conf(path: str) -> Dict[str, Any]:
                 info[key] = int(slave.get(key, ""), 16)
             except ValueError:
                 info[key] = None
+        info["sdos"] = []
         for sdo in slave.findall("sdoConfig"):
+            try:
+                info["sdos"].append((int(sdo.get("idx") or "", 16), int(sdo.get("subIdx") or "0", 16)))
+            except ValueError:
+                pass
             if (sdo.get("idx") or "").lower() != "6065":
                 continue
             data = sdo.find("sdoDataRaw")
@@ -378,6 +383,19 @@ def import_ini(ini_path: str) -> ImportResult:
             warnings.append(f"{os.path.basename(conf_path)} could not be parsed: {exc}")
     else:
         warnings.append("ethercat-conf.xml not found: cycle time left at 1000 us")
+    # LinuxCNC writes every sdoConfig line at each start. A loop gain there
+    # would put back the old value over anything tuned with this app.
+    from .drives.a6ec import _PARAMS as _A6_PARAMS  # noqa: PLC0415
+
+    tuned = {(p.index, p.sub): p.label for p in _A6_PARAMS if p.writable}
+    for idx in sorted(conf.get("slaves", {})):
+        hit = [tuned[s] for s in conf["slaves"][idx].get("sdos", []) if s in tuned]
+        if hit:
+            warnings.append(
+                f"{os.path.basename(conf_path)} writes {', '.join(hit)} to drive {idx} every time "
+                "LinuxCNC starts, which would undo a tune from this app. Remove those sdoConfig "
+                "lines to keep the tuned values (the drive stores them itself)"
+            )
     if conf.get("ref_clock_sync_cycles") not in (None, "-1"):
         warnings.append(
             "ethercat-conf.xml drives the slave clocks from the host "

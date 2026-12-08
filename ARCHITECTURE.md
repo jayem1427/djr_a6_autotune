@@ -174,3 +174,6 @@ per NIC). On Linux, `connect` refuses when `/dev/EtherCAT0` exists or a
 MAX_ACCELERATION, and slave order from ethercat-conf.xml, so a LinuxCNC user
 can start from their config. Results can be exported back as an `ethercat`
 CLI script and a summary; gains are never written into ethercat-conf.xml.
+The import warns when ethercat-conf.xml itself carries gain lines, because
+LinuxCNC would write them back at every start. Who owns which setting:
+[docs/LINUXCNC.md](docs/LINUXCNC.md).
