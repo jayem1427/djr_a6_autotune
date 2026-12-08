@@ -376,3 +376,33 @@ def test_finished_run_names_the_backup_to_undo_with():
             assert backup in [b["id"] for b in await h.get("/api/axes/X/backups")]
             await h.post(f"/api/axes/X/backups/{backup}/restore")
     run(go())
+
+
+def test_compare_two_gain_sets_and_leave_the_drive_as_it_was():
+    async def go():
+        async with Harness() as h:
+            await h.post("/api/connect")
+            await h.post("/api/axes/X/arm")
+            mine = await h.post("/api/axes/X/backups", {"label": "My current tune"})
+            assert mine["label"] == "My current tune"
+            imported = await h.post("/api/axes/X/backups/import", {"path": "/home/demo/presets/X"})
+            assert [p["label"] for p in imported] == ["no_buzz", "new_tuning"]
+            before = (await h.get("/api/axes/X/params"))["params"]
+
+            out = await h.post("/api/compare", {"axis": "X", "candidates": ["current", imported[0]["id"]], "repeats": 2})
+            assert [c["id"] for c in out["candidates"]] == ["current", imported[0]["id"]]
+            for c in out["candidates"]:
+                assert c["n"] == 4  # two scored moves, forwards and backwards
+                assert c["metrics"]["score"] > 0 and c["trace"]["ferr"]
+            assert out["winner"] in ("current", imported[0]["id"]) and out["reason"]
+            # comparing never changes what is on the drive
+            assert (await h.get("/api/axes/X/params"))["params"] == before
+
+            preset = await h.get(f"/api/axes/X/backups/{mine['id']}/preset")
+            assert preset["axis"] == "X" and preset["name"] == "My current tune" and preset["params"]
+
+            await h.post("/api/compare", {"axis": "X", "candidates": ["current"]}, expect=400)
+            await h.post("/api/compare", {"axis": "X", "candidates": ["current", "nope"]}, expect=404)
+            await h.post("/api/axes/X/disarm")
+            await h.post("/api/compare", {"axis": "X", "candidates": ["current", imported[0]["id"]]}, expect=409)
+    run(go())

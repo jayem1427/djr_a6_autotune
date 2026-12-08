@@ -81,3 +81,13 @@ export interface Backup { id: string; created: string; label: string }
 
 export interface LogLine { t: number; wall: number; level: string; message: string }
 export interface Trip { wall: number; kind: 'limit' | 'stop'; text: string; active?: boolean }
+
+export interface CompareRow {
+  id: string; backup_id: string; label: string; metrics: Metrics; spread: number; n: number;
+  verdict: Verdict; why: string; gains?: Record<string, number>; trace?: Trace; spectrum?: Spectrum;
+  resonance?: { freq_hz: number; prominence: number } | null;
+}
+export interface CompareResult {
+  axis: string; repeats: number; start_id: string; candidates: CompareRow[];
+  winner: string | null; clear: boolean; reason: string; error: string;
+}

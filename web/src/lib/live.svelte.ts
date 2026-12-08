@@ -46,6 +46,7 @@ class Live {
   trips = $state.raw<Trip[]>([]);
   tune = $state.raw<TuneLive | null>(null);
   stopError = $state('');
+  compare = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
   stopping = $state(false);
 
   // High-rate data stays out of the reactive graph; charts poll these.
@@ -185,6 +186,9 @@ class Live {
         break;
       case 'stop':
         this.addTrip({ wall: Date.now(), kind: 'stop', text: `Stop latched: ${stopReason(ev.reason)}` });
+        break;
+      case 'compare.progress':
+        this.compare = ev.of ? { axis: ev.axis, message: ev.message, step: ev.step, of: ev.of } : null;
         break;
       case 'tune.started':
         this.tune = { ...this.blankTune(ev.run_id, ev.request ?? null, ev.estimate_s ?? 0), history: 'full' };

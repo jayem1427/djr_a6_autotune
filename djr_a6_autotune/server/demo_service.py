@@ -758,6 +758,84 @@ class DemoService:
             out = [{"id": b["id"], "created": b["created"], "label": b["label"]} for b in self._backups.get(axis, [])]
         return list(reversed(out))
 
+    def algorithms(self) -> List[Dict[str, str]]:
+        from ..engine.algorithms import available
+
+        return available()
+
+    def save_backup(self, axis: str, label: str) -> Dict[str, Any]:
+        with self._lock:
+            self._axis(axis)
+            bid = self._add_backup(axis, (label or "").strip() or "Saved from the drive")
+            b = self._backups[axis][-1]
+            return {"id": bid, "created": b["created"], "label": b["label"]}
+
+    def export_preset(self, axis: str, backup_id: str) -> Dict[str, Any]:
+        from ..compare import preset_from_backup
+
+        with self._lock:
+            self._axis(axis)
+            found = next((b for b in self._backups.get(axis, []) if b["id"] == backup_id), None)
+            if found is None:
+                raise KeyError(f"No backup {backup_id} for {axis}")
+            return preset_from_backup(axis, found)
+
+    def import_presets(self, axis: str, path: str) -> List[Dict[str, Any]]:
+        """The demo has no files to read: it makes two plausible presets from the path's name."""
+        path = (path or "").strip()
+        if not path:
+            raise ValueError("Give the path of a preset file or folder")
+        out = []
+        with self._lock:
+            self._axis(axis)
+            for name, k in (("no_buzz", 0.7), ("new_tuning", 1.6)):
+                params = dict(self._params[axis])
+                params["C01.01"] = round(params["C01.01"] * k, 1)
+                params["C01.00"] = round(params["C01.00"] * k, 1)
+                bid = f"{axis}-preset-{name}"
+                self._backups[axis] = [b for b in self._backups.get(axis, []) if b["id"] != bid]
+                self._backups[axis].append({"id": bid, "created": datetime.now().replace(microsecond=0).isoformat(),
+                                            "label": name, "params": params})
+                out.append({"id": bid, "created": self._backups[axis][-1]["created"], "label": name})
+        self._log("info", f"{axis}: imported {len(out)} presets from {path}.")
+        return out
+
+    def compare(self, axis: str, candidates: List[str], repeats: int = 3) -> Dict[str, Any]:
+        from ..compare import run_compare
+
+        with self._lock:
+            ax = self._axis(axis)
+            if self._tune["running"]:
+                raise RuntimeError("A tune run is in progress")
+            if not ax.armed:
+                raise RuntimeError(f"{axis} is not armed")
+            labels = {b["id"]: b["label"] for b in self._backups.get(axis, [])}
+        cands = []
+        for cid in candidates:
+            if cid != "current" and cid not in labels:
+                raise KeyError(f"No backup {cid} for {axis}")
+            cands.append({"id": cid, "label": "On the drive now" if cid == "current" else labels[cid]})
+
+        def snapshot(label: str) -> str:
+            with self._lock:
+                return self._add_backup(axis, label)
+
+        def restore(bid: str) -> None:
+            with self._lock:
+                found = next(b for b in self._backups[axis] if b["id"] == bid)
+                self._params[axis] = dict(found["params"])
+
+        def progress(label: str, step: int, of: int) -> None:
+            self._emit({"type": "compare.progress", "axis": axis, "message": label, "step": step, "of": of})
+
+        try:
+            result = run_compare(axis, cands, int(repeats), snapshot, restore,
+                                 lambda: self.test_move([axis])["measurements"][0], progress)
+        finally:
+            self._emit({"type": "compare.progress", "axis": axis, "message": "", "step": 0, "of": 0})
+        self._log("info", f"{axis}: compare finished. {result['reason']}")
+        return result
+
     def restore_backup(self, axis: str, backup_id: str) -> Dict[str, Any]:
         with self._lock:
             self._axis(axis)

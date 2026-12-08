@@ -499,6 +499,44 @@ async def restore(request):
     return _json(result if result is not None else {"ok": True})
 
 
+async def algorithms(request):
+    fn = getattr(_svc(request), "algorithms", None)
+    return _json(await _call(request, fn) if fn else [])
+
+
+async def save_backup(request):
+    body = await _body(request, required=False)
+    label = body.get("label") if isinstance(body, dict) else ""
+    if label is not None and not isinstance(label, str):
+        raise BadRequest("label must be text")
+    return _json(await _call(request, _svc(request).save_backup, _axis(request), label or ""))
+
+
+async def import_presets(request):
+    body = await _body(request)
+    path = body.get("path") if isinstance(body, dict) else None
+    if not isinstance(path, str) or not path.strip():
+        raise BadRequest("path is required")
+    return _json(await _call(request, _svc(request).import_presets, _axis(request), path.strip()))
+
+
+async def export_preset(request):
+    return _json(await _call(request, _svc(request).export_preset, _axis(request), request.match_info["id"]))
+
+
+async def compare(request):
+    body = await _body(request)
+    if not isinstance(body, dict):
+        raise BadRequest("body must be an object")
+    axis, cands = body.get("axis"), body.get("candidates")
+    if not isinstance(axis, str) or not axis:
+        raise BadRequest("axis is required")
+    if not isinstance(cands, list) or not all(isinstance(c, str) and c for c in cands):
+        raise BadRequest("candidates must be a list of backup ids")
+    repeats = _num(body.get("repeats", 3), "repeats", integer=True)
+    return _json(await _call(request, _svc(request).compare, axis, cands, repeats))
+
+
 async def tune(request):
     req = tune_request_from_dict(await _body(request))
     run_id = await _call(request, _svc(request).start_tune, req)
@@ -661,7 +699,12 @@ def create_app(service: Any, host: str = "127.0.0.1", static_dir: Optional[Path]
     r.add_get("/api/axes/{axis}/params", get_params)
     r.add_put("/api/axes/{axis}/params", put_params)
     r.add_get("/api/axes/{axis}/backups", backups)
+    r.add_post("/api/axes/{axis}/backups", save_backup)
+    r.add_post("/api/axes/{axis}/backups/import", import_presets)
+    r.add_get("/api/axes/{axis}/backups/{id}/preset", export_preset)
     r.add_post("/api/axes/{axis}/backups/{id}/restore", restore)
+    r.add_post("/api/compare", compare)
+    r.add_get("/api/algorithms", algorithms)
     r.add_post("/api/tune", tune)
     r.add_post("/api/tune/cancel", tune_cancel)
     r.add_get("/api/runs", runs)

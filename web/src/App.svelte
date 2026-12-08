@@ -10,6 +10,7 @@
   import Params from './screens/Params.svelte';
   import Limits from './screens/Limits.svelte';
   import Runs from './screens/Runs.svelte';
+  import Compare from './screens/Compare.svelte';
 
   // The three steps are the whole first-time path, in order. The tools are
   // there when you want them and never in the way.
@@ -17,6 +18,7 @@
     { id: 'connect', label: 'Connect', view: Connect, step: 1 },
     { id: 'setup', label: 'Set up', view: Setup, step: 2 },
     { id: 'tune', label: 'Tune', view: Tune, step: 3 },
+    { id: 'compare', label: 'Compare', view: Compare, step: 0 },
     { id: 'jog', label: 'Jog', view: Jog, step: 0 },
     { id: 'params', label: 'Drive parameters', view: Params, step: 0 },
     { id: 'limits', label: 'Limits', view: Limits, step: 0 },

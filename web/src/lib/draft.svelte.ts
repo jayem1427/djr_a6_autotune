@@ -1,5 +1,5 @@
 // Work in progress that should survive moving between screens.
-import type { MachineSetup, Slave, TuneRequest } from './types';
+import type { CompareResult, MachineSetup, Slave, TuneRequest } from './types';
 
 class SetupDraft {
   draft = $state<MachineSetup | null>(null);
@@ -30,6 +30,7 @@ class TuneConfig {
   msMax = $state<number | null>(null);
   noNotch = $state(false);
   noFf = $state(false);
+  algorithm = $state('');
 
   request(): TuneRequest {
     const options: Record<string, any> = {};
@@ -38,6 +39,7 @@ class TuneConfig {
     if (this.msMax) options.ms_max = this.msMax;
     if (this.noNotch) options.no_notch = true;
     if (this.noFf) options.no_ff = true;
+    if (this.algorithm) options.algorithm = this.algorithm;
     return { axes: [...this.axes], mode: this.mode, profile: this.profile, dry_run: this.dryRun, options };
   }
 }
@@ -62,3 +64,14 @@ class Progress {
   markSetupSaved() { this.setupSaved = true; try { localStorage.setItem('a6.setupSaved', '1'); } catch { /* private mode */ } }
 }
 export const progress = new Progress();
+
+/** The Compare screen's choices and last result, kept across screens. */
+class CompareState {
+  axis = $state('');
+  picked = $state<string[]>(['current']);
+  repeats = $state(3);
+  result = $state.raw<CompareResult | null>(null);
+  /** Come from a finished tune: compare what it found with what was there before. */
+  preset(axis: string, ids: string[]) { this.axis = axis; this.picked = ids; this.result = null; }
+}
+export const compareState = new CompareState();

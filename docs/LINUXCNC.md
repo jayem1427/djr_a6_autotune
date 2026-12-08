@@ -15,11 +15,12 @@ choose which result to keep with a backup, not by editing a config.
 | Building the LinuxCNC config and you want to know which drive is which, check scale, direction and limit switches | Yes: Connect, Set up, Jog and Limits work on their own and move nothing until you arm an axis |
 | Something changed mechanically: new ballscrew or coupling, a vise or fixture that changes the load a lot, belts re-tensioned, a motor swapped | Yes, on the axis that changed |
 | An axis started to whine, ring or throw following errors | Yes. A **dry run** measures and changes nothing, which tells you whether the gains or the mechanics moved |
-| Already tuned and cutting well | No need. A dry run now and then is a cheap health check: compare its score with the last one in History |
+| Already tuned and cutting well, and you want to know if it could be better | Yes: this is A/B testing. Save your tune as candidate A, let the app (or another algorithm, or an old preset) produce B, and the Compare screen plays the same moves on both and says which follows closer, or that it is too close to call. Nothing is kept unless you press Keep. See [COMPARE.md](COMPARE.md) |
+| Already tuned, just checking | A dry run is a cheap health check: it measures and writes nothing |
 
-A machine that is tuned and happy gains nothing from being tuned again. Start
-with a dry run; only do a real run if the dry run says there is something to
-win.
+On a tuned machine the rule is: your tune stays unless something measurably
+beats it. Save a copy of it first, then experiment freely; Compare puts the
+drive back the way it found it, and Keep or Undo is always one click.
 
 ## What you need first
 
@@ -103,11 +104,11 @@ If you later change gains from LinuxCNC's side (its tuning tab, or
 `ethercat download`), the app simply reads the new values at the next
 connect: its "before" numbers always come from the drive, not from a file.
 
-### Known gap
+### Presets from the LinuxCNC tuning tab
 
-Backups made in a LinuxCNC tuning tab and backups made in the app are two
-separate lists. Loading an old preset in the LinuxCNC tab overwrites an app
-tune without the app knowing, and the other way round. The drive is always
-the truth, so nothing breaks, but there is not yet one shared history. The
-planned fix is an import and export of presets in the tuning tab's file
-format on the Drive parameters screen.
+The tuning tab's presets and the app's backups are two lists, but they
+speak the same format. The Compare screen imports a preset file or an axis
+folder as candidates, and exports any backup as a preset file
+([COMPARE.md](COMPARE.md)). The app only reads the tab's folder; putting an
+exported file there is yours to do. The drive is always the truth: whichever
+program wrote last is what both run with.

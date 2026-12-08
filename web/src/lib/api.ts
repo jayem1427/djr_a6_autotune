@@ -1,4 +1,4 @@
-import type { Backup, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, TuneRequest } from './types';
+import type { Backup, CompareResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, TuneRequest } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -44,6 +44,11 @@ export const api = {
     call<{ params: Record<string, number>; backup_id: string }>('PUT', `${ax(a)}/params`, { values }),
   backups: (a: string) => call<Backup[]>('GET', `${ax(a)}/backups`),
   restore: (a: string, id: string) => call('POST', `${ax(a)}/backups/${encodeURIComponent(id)}/restore`),
+  saveBackup: (a: string, label: string) => call<Backup>('POST', `${ax(a)}/backups`, { label }),
+  importPresets: (a: string, path: string) => call<Backup[]>('POST', `${ax(a)}/backups/import`, { path }),
+  presetUrl: (a: string, id: string) => `${ax(a)}/backups/${encodeURIComponent(id)}/preset`,
+  compare: (axis: string, candidates: string[], repeats: number) => call<CompareResult>('POST', '/api/compare', { axis, candidates, repeats }),
+  algorithms: () => call<{ id: string; name: string; summary: string }[]>('GET', '/api/algorithms'),
   tune: (req: TuneRequest) => call<{ run_id: string }>('POST', '/api/tune', req),
   cancelTune: () => call('POST', '/api/tune/cancel'),
   runs: () => call<RunSummary[]>('GET', '/api/runs'),

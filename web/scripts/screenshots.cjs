@@ -166,6 +166,20 @@ async function main() {
       await sleep(500);
       await shot('11-tune-finished');
 
+      // 7b. Compare: the old gains against the new ones, back to back
+      await page.getByRole('link', { name: 'Compare with before' }).click();
+      await page.getByText('Ready to compare 2 on X').waitFor();
+      await page.getByLabel('Name for the gains').fill('After balanced tune');
+      await shot('13-compare-setup');
+      await click('Run comparison');
+      await page.getByText('I am at the machine').click();
+      await click('Start: X moves now');
+      await page.getByRole('button', { name: 'Keep this one' }).first().waitFor({ timeout: 120000 });
+      await page.locator('.result').scrollIntoViewIfNeeded();
+      await page.evaluate(() => document.querySelector('.result')?.scrollIntoView({ block: 'start' }));
+      await sleep(600);
+      await shot('14-compare-result');
+
       // 8. Runs
       await go('runs');
       await page.getByText('Measurements').waitFor();

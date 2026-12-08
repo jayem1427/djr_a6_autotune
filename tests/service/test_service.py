@@ -493,3 +493,61 @@ def test_structural_setup_change_needs_a_disconnect(harness):
     assert h.axis("X")["travel"] == [-10.0, 3.0]
     with pytest.raises(ServiceError, match="disarm"):
         h.svc.put_setup(two_axis_setup())
+
+
+def test_compare_on_the_real_service_scores_both_and_restores(harness, tmp_path):
+    h = harness().connect()
+    h.svc.arm("X")
+    mine = h.svc.save_backup("X", "My current tune")
+    start = h.svc.read_params("X")["params"]
+    # a softer candidate, saved as a tuning-tab preset file and imported
+    preset = {"name": "soft", "axis": "X", "params": {
+        "speed_gain_hz": round(start["speed_gain_hz"] * 0.6, 1),
+        "pos_gain_rad_s": round(start["pos_gain_rad_s"] * 0.6, 1),
+        "speed_fb_filter": 3.0, "not_a_param": 1.0}}
+    folder = tmp_path / "presets"
+    folder.mkdir()
+    (folder / "soft.json").write_text(json.dumps(preset))
+    (folder / "other_axis.json").write_text(json.dumps({**preset, "axis": "Y"}))
+    imported = h.svc.import_presets("X", str(folder))
+    assert [p["label"] for p in imported] == ["soft"]
+
+    n_backups = len(h.svc.list_backups("X"))
+    out = h.svc.compare("X", [mine["id"], imported[0]["id"]], repeats=2)
+    assert [c["label"] for c in out["candidates"]] == ["My current tune", "soft"]
+    assert all(c["n"] == 4 and c["metrics"]["score"] is not None for c in out["candidates"])
+    assert out["candidates"][0]["gains"] != out["candidates"][1]["gains"]
+    assert not out["error"]
+    # the drive ends on the gains it started with, and only one backup was added
+    assert h.svc.read_params("X")["params"] == start
+    assert len(h.svc.list_backups("X")) == n_backups + 1
+
+    exported = h.svc.export_preset("X", mine["id"])
+    assert exported["params"]["speed_gain_hz"] == start["speed_gain_hz"]
+    with pytest.raises(Exception):
+        h.svc.compare("X", [mine["id"]])
+
+
+def test_tuning_algorithms_are_pluggable(harness):
+    from djr_a6_autotune.contracts import TuneRequest
+    from djr_a6_autotune.engine import algorithms
+
+    h = harness().connect()
+    h.svc.arm("X")
+    assert [a["id"] for a in h.svc.algorithms()] == ["ladder"]
+    with pytest.raises(Exception, match="unknown tuning algorithm"):
+        h.svc.start_tune(TuneRequest(axes=["X"], dry_run=True, options={"algorithm": "nope"}))
+
+    made = []
+
+    def factory(cfg, io, **kw):
+        made.append(cfg)
+        return algorithms.OneClickTuner(cfg, io, **kw)
+
+    algorithms.register("probe", "Probe", "test double", factory)
+    try:
+        h.svc.start_tune(TuneRequest(axes=["X"], dry_run=True, options={"algorithm": "probe"}))
+        assert h.svc.wait_tune(60.0)
+        assert len(made) == 1
+    finally:
+        algorithms._REGISTRY.pop("probe")

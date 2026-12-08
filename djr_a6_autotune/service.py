@@ -1160,7 +1160,7 @@ class AutotuneService:
         return backup_id
 
     def _write_checked(
-        self, axis: str, values: Dict[str, float], label: str
+        self, axis: str, values: Dict[str, float], label: str, backup: bool = True
     ) -> Dict[str, Any]:
         setup, rt, bus = self._require(axis)
         self._no_tune()
@@ -1186,7 +1186,7 @@ class AutotuneService:
         _, a = self._snap(setup.slave)
         if a.busy:
             raise ServiceError(f"axis {axis} is moving: wait for it to stop")
-        backup_id = self._save_backup(axis, label, "automatic backup before a parameter write")
+        backup_id = self._save_backup(axis, label, "automatic backup before a parameter write") if backup else ""
         rt.writing = True
         try:
             result = self._io(setup, rt).write_profile_params(clean)
@@ -1241,7 +1241,116 @@ class AutotuneService:
             )
         return out
 
-    def restore_backup(self, axis: str, backup_id: str) -> Dict[str, Any]:
+    # ------------------------------------------------------- compare (A/B)
+
+    def _backup_data(self, axis: str, backup_id: str) -> Dict[str, Any]:
+        self._axis(axis)
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", backup_id or ""):
+            raise BadRequest("bad backup id")
+        try:
+            with open(os.path.join(self._backup_dir(axis), backup_id + ".json"), "r", encoding="utf-8") as fh:
+                return json.load(fh)
+        except FileNotFoundError:
+            raise NotFound(f"no backup {backup_id!r} for axis {axis}") from None
+
+    def save_backup(self, axis: str, label: str) -> Dict[str, Any]:
+        """Keep what is on the drive now under a name, as a candidate to compare or return to."""
+        label = (label or "").strip() or "Saved from the drive"
+        data = self._backup_data(axis, self._save_backup(axis, label, "saved by hand"))
+        return {k: data.get(k, "") for k in ("id", "created", "label", "notes", "profile")}
+
+    def export_preset(self, axis: str, backup_id: str) -> Dict[str, Any]:
+        from .compare import preset_from_backup  # noqa: PLC0415
+
+        return preset_from_backup(axis, self._backup_data(axis, backup_id))
+
+    def import_presets(self, axis: str, path: str) -> List[Dict[str, Any]]:
+        """Read LinuxCNC tuning-tab presets (one JSON file, or a folder of them) in as backups.
+
+        Only parameters this drive profile knows and can write are kept. The
+        files are read, never changed.
+        """
+        setup, rt, _ = self._require(axis)
+        path = os.path.expanduser((path or "").strip())
+        if os.path.isdir(path):
+            files = sorted(os.path.join(path, n) for n in os.listdir(path) if n.lower().endswith(".json"))
+        elif os.path.isfile(path):
+            files = [path]
+        else:
+            raise BadRequest(f"{path or 'that path'} is not a file or folder on this PC")
+        by_key = rt.profile.param_by_key
+        out: List[Dict[str, Any]] = []
+        for file in files:
+            try:
+                with open(file, "r", encoding="utf-8") as fh:
+                    data = json.load(fh)
+                raw = data["params"]
+                params = {k: float(v) for k, v in raw.items()
+                          if k in by_key and by_key[k].writable and not isinstance(v, bool)}
+            except Exception:  # noqa: BLE001 - not a preset file
+                continue
+            if not params:
+                continue
+            if data.get("axis") and str(data["axis"]) != axis:
+                continue
+            name = str(data.get("name") or os.path.splitext(os.path.basename(file))[0])
+            safe = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_") or "preset"
+            backup_id = f"preset_{safe}"
+            _write_json(
+                os.path.join(self._backup_dir(axis), backup_id + ".json"),
+                {
+                    "id": backup_id, "created": str(data.get("created") or ""), "label": name,
+                    "notes": f"imported from {file}", "axis": axis, "slave": setup.slave,
+                    "profile": rt.profile.id, "counts_per_unit": setup.counts_per_unit,
+                    "params": params, "unread": [],
+                },
+            )
+            out.append({"id": backup_id, "created": str(data.get("created") or ""), "label": name,
+                        "notes": f"imported from {file}", "profile": rt.profile.id})
+        if not out:
+            raise BadRequest(f"no tuning preset for axis {axis} found in {path}")
+        self._log("info", f"axis {axis}: imported {len(out)} preset(s) from {path}")
+        return out
+
+    def compare(self, axis: str, candidates: List[str], repeats: int = 3) -> Dict[str, Any]:
+        """Play the same test move on each saved gain set and score them. See compare.py."""
+        from .compare import run_compare  # noqa: PLC0415
+
+        with self._lock:
+            self._no_tune()
+            self._check_tunable(TuneRequest(axes=[axis], dry_run=True))
+        labels = {b["id"]: b["label"] or b["id"] for b in self.list_backups(axis)}
+        cands = []
+        for cid in candidates:
+            if cid != "current" and cid not in labels:
+                raise NotFound(f"no backup {cid!r} for axis {axis}")
+            cands.append({"id": cid, "label": "On the drive now" if cid == "current" else labels[cid]})
+
+        def measure() -> Dict[str, Any]:
+            out = self.test_move([axis])
+            return out["measurements"][0]
+
+        def progress(label: str, step: int, of: int) -> None:
+            self._emit({"type": "compare.progress", "axis": axis, "message": label, "step": step, "of": of, "t": self._now()})
+
+        self._log("info", f"axis {axis}: comparing {', '.join(c['label'] for c in cands)}")
+        try:
+            result = run_compare(
+                axis, cands, int(repeats),
+                snapshot=lambda label: self._save_backup(axis, label, "automatic backup before a compare"),
+                restore=lambda bid: self.restore_backup(axis, bid, _backup=False),
+                measure=measure, progress=progress,
+            )
+        except ValueError as exc:
+            raise BadRequest(str(exc)) from None
+        except RuntimeError as exc:
+            raise ServiceError(str(exc)) from None
+        finally:
+            self._emit({"type": "compare.progress", "axis": axis, "message": "", "step": 0, "of": 0, "t": self._now()})
+        self._log("info", f"axis {axis}: compare finished. {result['reason']}")
+        return jsonable(result)
+
+    def restore_backup(self, axis: str, backup_id: str, _backup: bool = True) -> Dict[str, Any]:
         setup, rt, bus = self._require(axis)
         if not re.fullmatch(r"[A-Za-z0-9._-]+", backup_id or ""):
             raise BadRequest("bad backup id")
@@ -1271,7 +1380,7 @@ class AutotuneService:
         }
         if not todo:
             return {"params": current, "backup_id": "", "restored": [], "failed": []}
-        result = self._write_checked(axis, todo, "pre_restore")
+        result = self._write_checked(axis, todo, "pre_restore", backup=_backup)
         result["restored"] = result.pop("written")
         self._log("info", f"axis {axis}: restored {len(result['restored'])} parameter(s) from {backup_id}")
         return result
@@ -1313,7 +1422,13 @@ class AutotuneService:
     def _engine_config(self, axis: AxisSetup, req: TuneRequest) -> Tuple[Any, List[str]]:
         options = dict(self._engine_overrides)
         options.update(req.options or {})
+        options.pop("algorithm", None)  # chosen in _make_engine, not an engine setting
         return config_for_axis(axis, req.profile, req.dry_run, options)
+
+    def algorithms(self) -> List[Dict[str, str]]:
+        from .engine.algorithms import available  # noqa: PLC0415
+
+        return available()
 
     def _check_tunable(self, req: TuneRequest) -> None:
         if not self._connected or self._bus is None:
@@ -1326,6 +1441,12 @@ class AutotuneService:
             raise ServiceError(f"unknown profile {req.profile!r}")
         if req.mode not in ("sequential", "simultaneous"):
             raise ServiceError(f"unknown mode {req.mode!r}")
+        from .engine.algorithms import factory_for  # noqa: PLC0415
+
+        try:
+            factory_for(str((req.options or {}).get("algorithm") or ""))
+        except ValueError as exc:
+            raise BadRequest(str(exc)) from None
         snap = self._bus.snapshot()
         if snap.stop_latched:
             raise ServiceError(f"stop is latched ({snap.stop_reason}): clear it first")
@@ -1428,7 +1549,9 @@ class AutotuneService:
             elif entry["kind"] == "warning":
                 self._log("warn", f"{name}: {entry['message']}")
 
-        engine = OneClickTuner(
+        from .engine.algorithms import factory_for  # noqa: PLC0415
+
+        engine = factory_for(str((req.options or {}).get("algorithm") or ""))(
             cfg,
             io,
             journal_dir=os.path.join(run_dir, re.sub(r"[^A-Za-z0-9._-]+", "_", name)),

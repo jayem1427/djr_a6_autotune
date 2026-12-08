@@ -90,7 +90,7 @@ dialog, and the result of a save is one line in the page head.
 ## The first-time path
 
 The top bar is the path: **1 Connect, 2 Set up, 3 Tune**, each with a tick
-when it is done. Jog, Drive parameters, Limits and History sit beside them as
+when it is done. Compare, Jog, Drive parameters, Limits and History sit beside them as
 tools. The rules the screens follow:
 
 - One main action per screen, in the same place (top right, or the centre of
@@ -114,6 +114,7 @@ tools. The rules the screens follow:
 | Set up | `#/setup` | Step 2. Offers a LinuxCNC import first (configs found on the PC are listed, `GET /api/import/linuxcnc/configs`). Per axis, three things are in view: the axis (name, drive, linear or rotary, scale with a calculator behind a disclosure), its travel window, and its limit switches with live lamps and a *Wired to* choice for a switch on another drive (`LimitInput.source_slave`). Motion limits, test move, following-error trip, direction and bus cycle are rows under *More settings* that show their value closed and open in place. A motor turned by hand marks its row "moving". A prompt when a change needs the bus reopened. Warnings from the service appear on the axis they belong to |
 | Jog | `#/jog` | Arm and disarm, position from origin on the travel dimension, step jogs, a live error/torque strip, and a single test move with its trace |
 | Tune | `#/tune` | Step 3. Arm and choose axes in one list (an axis armed here is selected), one at a time or all together when there are several, and one of three profiles in plain words with their numbers under *Advanced*; a confirmation that lists every move; then the live run: phase timeline per axis, gain ladder, last move, spectrum with resonance and notch, event log, Cancel; then one headline per axis, **Undo**, and the full before and after behind a disclosure |
+| Compare | `#/compare` | A/B. Pick an axis and two to four gain sets (what is on the drive, any backup, imported tuning-tab presets), run the same test move on each in both orders, read them side by side, Keep one. Details: [COMPARE.md](COMPARE.md) |
 | Drive parameters | `#/params` | The drive's parameter table by group with units and ranges. Edits collect in a diff, are confirmed, then written. Backups with restore |
 | Limits | `#/limits` | Every digital input as a lamp, which ones are limits, trip history, bus timing strip chart. On synthetic data there are buttons that stand in for pressing a switch |
 | History | `#/runs/<id>` | History of runs. Each opens to its before and after, ladders, and every measurement's trace and spectrum |

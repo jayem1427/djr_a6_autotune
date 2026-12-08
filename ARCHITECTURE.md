@@ -109,6 +109,7 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | GET | /api/status | state event payload |
 | GET/PUT | /api/setup | `MachineSetup` (PUT returns `{setup, warnings}`) |
 | POST | /api/import/linuxcnc | `{ini_path}` -> `MachineSetup` |
+| POST | /api/compare | A/B: same test move on 2 to 4 backups, see docs/COMPARE.md (also the backup save / import / preset routes and /api/algorithms) |
 | GET | /api/import/linuxcnc/configs | machine INI files found under `~/linuxcnc/configs`: `[{path, name, machine}]`, EtherCAT configs first |
 | POST | /api/axes/{axis}/arm, /disarm | |
 | POST | /api/axes/{axis}/jog | `{distance, speed?}` |

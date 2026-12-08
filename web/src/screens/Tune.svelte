@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, msg } from '../lib/api';
   import { live } from '../lib/live.svelte';
-  import { tuneCfg as cfg } from '../lib/draft.svelte';
+  import { compareState, tuneCfg as cfg } from '../lib/draft.svelte';
   import { PHASES, PHASE_TEXT, STATUS_TEXT, clock, duration, errUnit, num, splitSide, trim, unitLabel } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
   import RunCharts from '../components/RunCharts.svelte';
@@ -26,6 +26,8 @@
     ['Verify', 'Measures the final gains and one second at standstill. Backs off or reverts if it is not clean.'],
   ];
 
+  let algos = $state<{ id: string; name: string; summary: string }[]>([]);
+  api.algorithms().then((a) => (algos = a)).catch(() => {});
   let confirmOpen = $state(false);
   let atMachine = $state(false);
   let startError = $state('');
@@ -208,6 +210,8 @@
         <div class="done-acts">
           {#if undoable.length && undone !== run.runId}
             <button class="btn" onclick={() => { undoError = ''; undoOpen = true; }}>Undo</button>
+            <a class="btn" href="#/compare" onclick={() => compareState.preset(undoable[0][0], [undoable[0][1], 'current'])}
+              title="Play the same move on the old gains and the new ones, back to back">Compare with before</a>
           {/if}
           <a class="btn" href="#/runs/{encodeURIComponent(run.runId)}">Open the run record</a>
           <button class="btn primary" onclick={() => live.dismissTune()}>Done</button>
@@ -353,6 +357,15 @@
                 {/each}
               </tbody>
             </table>
+            {#if algos.length}
+              <label class="field algo"><span>Algorithm</span>
+                <select class="input" bind:value={cfg.algorithm} disabled={algos.length < 2}>
+                  {#each algos as a, i}<option value={i ? a.id : ''}>{a.name}</option>{/each}
+                </select>
+              </label>
+              <p class="small muted">{(algos.find((a) => a.id === cfg.algorithm) ?? algos[0]).summary}
+                {#if algos.length < 2}It is the only one so far. Results from different algorithms are judged on the Compare screen.{/if}</p>
+            {/if}
             <div class="advgrid">
               <label class="field"><span>Margin override</span><input class="input num" type="number" step="0.05" min="0.2" max="0.9" bind:value={cfg.margin} placeholder="profile" /></label>
               <label class="field"><span>Baseline repeats</span><input class="input num" type="number" min="1" max="10" bind:value={cfg.repeats} placeholder="3" /></label>
@@ -462,6 +475,7 @@
   .adv { margin-top: 8px; border-top: 1px solid var(--rule); padding-top: 8px; }
   .adv summary { cursor: pointer; font-weight: 500; width: max-content; padding: 2px 4px; color: var(--ink-2); }
   .prof-nums { margin-top: 6px; }
+  .algo { max-width: 260px; margin-top: 10px; }
   .prof-nums tr[aria-selected='true'] td { font-weight: 600; background: var(--well); }
   .advgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; margin-top: 10px; align-items: end; }
   .ready {
