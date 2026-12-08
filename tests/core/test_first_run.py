@@ -69,6 +69,14 @@ def test_generic_igh_driver_and_stale_device_node(tmp_path, monkeypatch):
 
 
 @linux_only
+def test_the_kernels_acpi_ec_sys_module_is_not_an_ethercat_master(tmp_path, monkeypatch):
+    """Debian has ``/sys/module/ec_sys`` (ACPI embedded controller) on every
+    PC. It must not read as an IgH driver once the master is stopped."""
+    monkeypatch.setenv("DJR_A6_AUTOTUNE_SYSROOT", _fake_root(tmp_path, modules=("ec_sys",)))
+    assert rt.RtBus().master_conflict("eth0") == ""
+
+
+@linux_only
 def test_interface_bound_to_an_ec_driver(tmp_path, monkeypatch):
     monkeypatch.setenv("DJR_A6_AUTOTUNE_SYSROOT", _fake_root(tmp_path, nic_driver="ec_igb", nic="enp3s0"))
     bus = rt.RtBus()

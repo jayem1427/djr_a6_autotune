@@ -62,7 +62,7 @@ print_steps() {
   note "the others make the timing good. Details: docs/PERMISSIONS.md"
   echo
 
-  if command -v getcap >/dev/null 2>&1 && [ -e "$py" ]; then caps=$(getcap "$py" 2>/dev/null || true); fi
+  if [ -e "$py" ]; then caps=$(PATH=$PATH:/usr/sbin:/sbin getcap "$py" 2>/dev/null || true); fi
   if [[ "$caps" == *cap_net_raw* ]]; then
     note "[done] raw-socket capability is on $py"
   else
