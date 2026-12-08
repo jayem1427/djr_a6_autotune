@@ -36,7 +36,7 @@ extern "C" {
 #  define RD_API __attribute__((visibility("default")))
 #endif
 
-#define RD_ABI_VERSION 2
+#define RD_ABI_VERSION 3
 
 #define RD_MAX_SLAVES 16       /* configured drives per bus */
 #define RD_MAX_PDO_ENTRIES 24  /* per direction, per drive */
@@ -92,7 +92,9 @@ typedef enum rd_stop_code {
     RD_STOP_FERR = 6,       /* host following-error trip */
     RD_STOP_HEARTBEAT = 7,  /* host stopped calling rd_heartbeat(); drives get disabled */
     RD_STOP_DRIVE_DISABLED = 8, /* a drive left "operation enabled" on its own */
-    RD_STOP_INTERNAL = 9
+    RD_STOP_INTERNAL = 9,
+    RD_STOP_OBSTRUCTION = 10 /* the axis stopped moving while the command went on (hard stop, crash);
+                              * that drive is disabled at once so it stops pushing */
 } rd_stop_code;
 
 typedef struct rd_pdo_entry {
@@ -319,6 +321,21 @@ RD_API int rd_set_stop_decel(rd_bus *bus, int slave, double counts_s2);
  * switch: every step must be <= step_counts and the move trips again when it
  * has travelled max_distance_counts with the input still active. 0/0 = never. */
 RD_API int rd_set_limit_creep(rd_bus *bus, int slave, double step_counts, double max_distance_counts);
+
+/* Stall ("obstruction") detector, per drive. During a move the core compares
+ * how far the command and the measured position went over the last window_us.
+ * Once the axis has followed the command in the current stretch of motion, it
+ * counts as stalled while the command still moves at least min_move_counts
+ * per window, the position moves less than a quarter of that, and the torque
+ * (when mapped) keeps one sign without falling. Stalled for hold_us: every
+ * drive stops, the stalled one is disabled, and RD_STOP_OBSTRUCTION is
+ * latched. A following-error trip that happens while stalled is reported as
+ * an obstruction too. An oscillating (badly tuned) axis reverses its torque
+ * and keeps moving, so it never matches. A move that starts already against
+ * a stop is not classified: the following-error trip catches it.
+ * Defaults: 20000 us, 10000 us, 32 counts. min_move_counts = 0 switches the
+ * detector off for that drive; window_us / hold_us = 0 keep the default. */
+RD_API int rd_set_stall(rd_bus *bus, int slave, int window_us, int hold_us, double min_move_counts);
 
 /* ---- motion + capture ------------------------------------------------- */
 

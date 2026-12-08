@@ -333,6 +333,16 @@ static void bus_free(rd_bus *b)
     free(b);
 }
 
+/* A time in microseconds as whole cycles of this bus, within what the
+ * stall detector's history can hold. */
+static int stall_cycles(const rd_bus *b, int us, int min_cycles)
+{
+    int64_t n = ((int64_t)us * 1000 + b->cycle_ns / 2) / b->cycle_ns;
+    if (n < min_cycles) n = min_cycles;
+    if (n > RD_STALL_HIST - 1) n = RD_STALL_HIST - 1;
+    return (int)n;
+}
+
 /* Resolves which drive's DI word a limit input reads. Returns the internal
  * slave index or -1 (error set). */
 static int limit_source(rd_bus *b, int idx, const rd_limit_input *in, int k)
@@ -472,6 +482,10 @@ rd_bus *rd_open(const char *ifname, const rd_slave_config *slaves, int n_slaves,
         s->max_step = slaves[i].max_step_counts;
         s->ferr_trip = slaves[i].ferr_trip_counts;
         s->stop_decel = slaves[i].stop_decel_counts_s2 * cyc_s * cyc_s;
+        s->stall_w = stall_cycles(b, 20000, 2);
+        s->stall_hold = stall_cycles(b, 10000, 1);
+        s->stall_min_move = 32.0;
+        s->stall_tq_floor = 20; /* 2 % rated in 0x6077 units */
         s->mode_disp = -128;
         s->tracking = 1;
         b->shadow[i].has_min = s->has_min;
@@ -988,6 +1002,32 @@ int rd_set_stop_decel(rd_bus *b, int slave, double counts_s2)
     if (!b) return RD_ERR_ARG;
     cyc_s = (double)b->cycle_ns * 1e-9;
     return set_double(b, slave, RD_CMD_SET_DECEL, counts_s2 * cyc_s * cyc_s, 0, "stop decel");
+}
+
+int rd_set_stall(rd_bus *b, int slave, int window_us, int hold_us, double min_move_counts)
+{
+    rd_cmd c;
+    int idx, rc;
+    if (!b) return RD_ERR_ARG;
+    idx = (slave >= 0 && slave < 256) ? b->pos_to_idx[slave] : -1;
+    if (idx < 0) {
+        rd_set_error("slave %d is not configured on this bus", slave);
+        return RD_ERR_ARG;
+    }
+    if (window_us < 0 || hold_us < 0 || !(min_move_counts >= 0.0) || min_move_counts > 1e12) {
+        rd_set_error("slave %d: bad stall detector setting", slave);
+        return RD_ERR_ARG;
+    }
+    memset(&c, 0, sizeof c);
+    c.type = RD_CMD_SET_STALL;
+    c.slave = idx;
+    c.i[0] = window_us > 0 ? stall_cycles(b, window_us, 2) : 0;
+    c.i[1] = hold_us > 0 ? stall_cycles(b, hold_us, 1) : 0;
+    c.d[0] = min_move_counts;
+    rd_mutex_lock(&b->api_mutex);
+    rc = send_cmd(b, &c);
+    rd_mutex_unlock(&b->api_mutex);
+    return rc;
 }
 
 int rd_set_limit_creep(rd_bus *b, int slave, double step_counts, double max_distance_counts)

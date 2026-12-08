@@ -101,6 +101,16 @@ class SlaveConfig:
     ferr_trip_counts: float = 0.0  # host-side following error trip; 0 = off
 
 
+# A stop or abort reason that starts with this word means the axis stopped
+# moving while the command went on (a hard stop, a crash, a jammed axis). It
+# is never a tuning result: nothing may retry the move.
+OBSTRUCTION_WORD = "obstruction"
+
+
+def is_obstruction(reason: object) -> bool:
+    return str(reason or "").strip().lower().startswith(OBSTRUCTION_WORD)
+
+
 @dataclass
 class AxisSnapshot:
     position: int

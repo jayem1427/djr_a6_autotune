@@ -185,6 +185,17 @@ class OneClickConfig:
     # lowered at the start of a run until that lag is at most this fraction
     # of the following-error abort limit. 0 = never lower it.
     lag_feed_ratio: float = 0.6
+    # Slow sweep of the whole test stroke, out and back, before the first fast
+    # move (docs/ALGORITHM.md, "Travel check"). A travel window that reaches
+    # past a real end stop is then found at creep speed. Anything that stops
+    # the sweep ends the run before a single parameter is written.
+    sweep_enabled: bool = True
+    # Axis units per minute. 0 = a tenth of the stimulus feed, at most 300.
+    sweep_feed: float = 0.0
+    # Following-error stop during the sweep, axis units. 0 = three times the
+    # position-loop lag at the sweep speed (v / Kp) plus 0.02, at least 0.05,
+    # and never above the run's own abort limit.
+    sweep_ferr: float = 0.0
     # Extra verify points, axis units from the start position. A vertical
     # axis accepts only positive (upward) offsets. Empty = start only.
     verify_offsets: Tuple[float, ...] = ()
@@ -322,12 +333,23 @@ def config_for_axis(
     return cfg, ignored
 
 
+def sweep_feed_for(cfg: OneClickConfig) -> float:
+    """Feed of the slow travel check, axis units per minute."""
+    if cfg.sweep_feed > 0:
+        return float(cfg.sweep_feed)
+    stim_feed = cfg.stimulus.feed if cfg.stimulus is not None else 3000.0
+    return max(min(0.1 * stim_feed, 300.0), 1.0)
+
+
 def estimate_campaign_seconds(cfg: OneClickConfig) -> float:
     """Rough worst-case duration for the confirm dialog / CLI banner."""
     stim = cfg.stimulus
     stim_s = stim.total_time_s() if stim is not None else 3.0
+    sweep_s = 0.0
+    if cfg.sweep_enabled and stim is not None:
+        sweep_s = 2.0 * abs(stim.stroke) / (sweep_feed_for(cfg) / 60.0) + 0.5
     if cfg.dry_run:
-        return (cfg.baseline_warmup + max(1, cfg.baseline_repeats)) * (stim_s + 0.5)
+        return sweep_s + (cfg.baseline_warmup + max(1, cfg.baseline_repeats)) * (stim_s + 0.5)
     measures = (
         cfg.baseline_warmup
         + max(1, cfg.baseline_repeats)
@@ -341,4 +363,4 @@ def estimate_campaign_seconds(cfg: OneClickConfig) -> float:
         + (1 if cfg.verify_offsets else 0)
     )
     write_overhead_s = 0.3 if cfg.live_writes else 1.5  # disable -> SDO -> enable
-    return measures * (stim_s + write_overhead_s)
+    return sweep_s + measures * (stim_s + write_overhead_s)

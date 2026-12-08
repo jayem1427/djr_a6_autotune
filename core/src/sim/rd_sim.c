@@ -29,6 +29,7 @@
 #define TWO_PI 6.283185307179586
 #define K_CNT (CPR / TWO_PI) /* counts per rad */
 #define PLANT_SUBSTEPS 4
+#define WALL_STIFFNESS 10.0 /* hard stop stiffness, times the coupling stiffness */
 
 #define F_RO 1
 #define F_SIGNED 2
@@ -76,6 +77,8 @@ typedef struct sim_drive {
     double current_bw_hz;
     double servo_on_ms;
     double qstop_decel;  /* counts/s^2 */
+    double wall_pos, wall_neg; /* hard stops for the load, counts (rd_sim_set_param "wall_pos"/"wall_neg") */
+    int has_wall_pos, has_wall_neg;
     /* derived */
     double jm, jl, ks, cs;
     /* plant state */
@@ -641,8 +644,18 @@ static void drive_cycle(sim_t *S, sim_drive *d, int fresh)
             for (k = 0; k < PLANT_SUBSTEPS; k++) {
                 double ts = d->ks * (d->thm - d->thl) + d->cs * (d->wm - d->wl);
                 double fr = d->viscous * d->wl + d->coulomb * tanh(d->wl / 0.05);
+                double tw = 0.0;
+                /* Hard stop: a spring ten times stiffer than the coupling,
+                 * critically damped, that only pushes back. */
+                if (d->has_wall_pos && d->thl * K_CNT > d->wall_pos) {
+                    tw = -WALL_STIFFNESS * d->ks * (d->thl - d->wall_pos / K_CNT);
+                    if (d->wl > 0.0) tw -= 2.0 * sqrt(WALL_STIFFNESS * d->ks * d->jl) * d->wl;
+                } else if (d->has_wall_neg && d->thl * K_CNT < d->wall_neg) {
+                    tw = -WALL_STIFFNESS * d->ks * (d->thl - d->wall_neg / K_CNT);
+                    if (d->wl < 0.0) tw -= 2.0 * sqrt(WALL_STIFFNESS * d->ks * d->jl) * d->wl;
+                }
                 d->wm += dtp * (t_motor - ts) / d->jm;
-                d->wl += dtp * (ts - fr - d->gravity) / d->jl;
+                d->wl += dtp * (ts - fr - d->gravity + tw) / d->jl;
                 d->thm += dtp * d->wm;
                 d->thl += dtp * d->wl;
             }
@@ -993,6 +1006,27 @@ static void sim_rt_cmd(rd_transport *tr, rd_cmd *c)
                 }
                 return;
             }
+        }
+        if (strcmp(c->text, "wall_pos") == 0 || strcmp(c->text, "wall_neg") == 0) {
+            /* A hard stop at this load position (counts). "wall_off" removes both. */
+            int pos = c->text[5] == 'p';
+            if (c->i[0] == RD_SIM_GET_PARAM) {
+                c->d[0] = pos ? d->wall_pos : d->wall_neg;
+            } else if (!isfinite(c->d[0])) {
+                fail(c, RD_ERR_ARG, "bad value", 0);
+            } else if (pos) {
+                d->wall_pos = c->d[0];
+                d->has_wall_pos = 1;
+            } else {
+                d->wall_neg = c->d[0];
+                d->has_wall_neg = 1;
+            }
+            return;
+        }
+        if (strcmp(c->text, "wall_off") == 0) {
+            if (c->i[0] == RD_SIM_GET_PARAM) c->d[0] = (d->has_wall_pos || d->has_wall_neg) ? 0.0 : 1.0;
+            else d->has_wall_pos = d->has_wall_neg = 0;
+            return;
         }
         if (strcmp(c->text, "position") == 0) { /* read back / place the axis (drive off only) */
             if (c->i[0] == RD_SIM_GET_PARAM) {

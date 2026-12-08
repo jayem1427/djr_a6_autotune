@@ -32,6 +32,7 @@
 #define RD_MAX_PLAYS 4
 #define RD_JITTER_BLOCKS 8
 #define RD_CMD_HIST 8
+#define RD_STALL_HIST 128 /* cycles of command/position/torque history for the stall detector */
 
 /* ---- small allocation-free string builder (usable in the RT thread) ---- */
 typedef struct rd_sb { char *p; size_t cap; size_t n; } rd_sb;
@@ -124,6 +125,7 @@ typedef enum rd_cmd_type {
     RD_CMD_SET_MAX_STEP,
     RD_CMD_SET_DECEL,
     RD_CMD_SET_CREEP,
+    RD_CMD_SET_STALL,
     RD_CMD_PLAY_START,
     RD_CMD_PLAY_ABORT,
     RD_CMD_RESET_STATS,
@@ -246,6 +248,16 @@ typedef struct rd_slave {
     double play_a_max;
     double play_start_cmd;
     double cmd_hist[RD_CMD_HIST];
+    /* stall ("obstruction") detector, see rd_set_stall() */
+    int stall_w, stall_hold;     /* window and hold time in cycles */
+    double stall_min_move;       /* counts per window, 0 = off */
+    int stall_tq_floor;          /* raw torque below this is "no torque" */
+    double stall_cmd[RD_STALL_HIST];
+    int32_t stall_pos[RD_STALL_HIST];
+    int16_t stall_tq[RD_STALL_HIST];
+    int stall_i, stall_n;        /* ring write index, valid samples */
+    int stall_run;               /* consecutive stalled cycles */
+    int stall_tracked;           /* the axis followed the command in this stretch of motion */
     int limit_neg, limit_pos;
     char last_error[RD_REASON_LEN];
 } rd_slave;

@@ -70,7 +70,7 @@ Nothing from SOEM is copied into this repository; it is downloaded at build time
 |---|---|
 | `include/djr_a6_autotune_rt.h` | The public C ABI (structs carry sizes; `rd_sizeof()` lets the binding check them) |
 | `src/rd_core.c` | Public API, open/close, command channel, trajectory validation, capture buffers |
-| `src/rd_rt.c` | The cyclic thread: everything that runs every cycle |
+| `src/rd_rt.c` | The cyclic thread: everything that runs every cycle, including the stall detector |
 | `src/rd_pdo.c` | PDO layout, drive configuration over SDO in PREOP, error text helpers |
 | `src/rd_soem.c` | SOEM transport (real EtherCAT) |
 | `src/sim/rd_sim.c` | Simulator transport: object dictionary, drive loops, plant |
@@ -102,7 +102,7 @@ The cycle, in order:
 3. Take one host command, if any.
 4. Limit inputs (debounced), heartbeat age, CiA402 state machine per drive.
 5. Motion: next trajectory sample, or the stop ramp. Soft-limit check on the step.
-6. Following-error check.
+6. Stall detector, then the following-error check.
 7. Encode outputs, send the frame.
 8. Append one capture row. Publish the snapshot.
 
@@ -260,6 +260,7 @@ during a play ends it the same way, latches, and the capture says why.
 | Limit input active (after the filter) while the command moves toward it | Stop, latch `limit slave N neg/pos/both`, with ` on slave M` when the input is read from another drive |
 | Next command outside a soft limit | Stop, latch `soft limit slave N` |
 | Following error above `ferr_trip_counts` | Stop, latch `following error slave N` |
+| The axis stops moving while the command goes on (see "Obstruction") | Stop the others, **disable that drive**, latch `obstruction slave N` |
 | No `rd_heartbeat()` for `heartbeat_timeout_ms` (500) while any drive is powered | Stop, hold 200 ms, **disable all drives**, latch `host heartbeat lost`. The host thread that is inside one SDO transfer cannot send heartbeats, so the check is held off for at most 1.5 s per transfer |
 | `rd_stop_all()` | Stop, latch `user` |
 
@@ -295,6 +296,70 @@ side per input:
   `limit_neg` / `limit_pos`.
 
 Soft limits are checked on the commanded position, not on the measured one.
+
+### Obstruction (stall detector)
+
+A following-error stop does not say why the axis fell behind. Two causes look
+alike to a tuner and need opposite reactions: gains that are too high (try
+lower ones) and an axis that ran into something (do not try again). The core
+tells them apart every cycle, per drive, from what it already has:
+
+| | Ran into something | Gains too high |
+|---|---|---|
+| Position | stops, while the command goes on | keeps moving, back and forth |
+| Torque | one direction, and it does not let go | reverses several times |
+
+While a trajectory plays, the core compares how far the command and the
+measured position went over the last 20 ms. It uses displacements, so the
+units of the drive's velocity object and the sign of `0x60F4` do not matter.
+
+1. **Has it followed yet?** In each stretch of motion the axis first has to
+   move at least half as far as the command did. Until then nothing is
+   judged: a soft, untuned loop trails the start of every move by tens of
+   milliseconds, and that is not a stall. A stretch ends when the command
+   rests or reverses.
+2. **Stalled** = the command moved at least `min_move_counts` in the window,
+   the position moved less than a quarter of that, and the torque kept one
+   sign and did not fall by more than a tenth.
+3. Stalled for 10 ms: stop, latch `obstruction slave N: ...`, stop code
+   `RD_STOP_OBSTRUCTION` (10).
+4. **Following-error trip while stalled.** A fast move reaches the trip
+   before the 10 ms are up. If the axis stopped dead in the last 5 ms, the
+   stop is latched as an obstruction instead.
+5. **Held after a stop.** If the trip came too early even for that (a tight
+   trip, a fast move), the stop is a following-error stop at first. The core
+   keeps watching: an axis that still sits more than half the trip away from
+   its command 100 ms later, is not closing the gap and keeps pushing, is
+   held by something. The stop is renamed to an obstruction, also in the
+   capture if it is still being written. An axis in free air catches up with
+   its command within that time and nothing is renamed.
+
+The blocked drive is **disabled at once** (controlword `0x0006`): its command
+is ahead of where the axis can go, and holding it would keep the motor
+pushing at its torque limit. Its command then follows the actual position
+again, like any disabled drive. The other drives ramp down as in any stop.
+
+`rd_set_stall(bus, slave, window_us, hold_us, min_move_counts)` sets it per
+drive. Defaults: 20 ms, 10 ms, 32 counts. `min_move_counts = 0` switches it
+off. The service sets `min_move_counts` to 0.005 axis units when an axis is
+armed, so an axis is judged whenever the command moves faster than about
+0.25 units/s.
+
+What it does not catch:
+
+- A move that **starts** already against a stop. The axis never shows that
+  it follows, so rule 1 holds the detector back; the following-error trip
+  stops the move, and rule 5 then names it.
+- Something soft (a way cover, a pile of chips) that slows the axis without
+  stopping it. That looks like friction.
+- It limits the damage, it does not prevent the contact. At 50 mm/s, 15 ms is
+  0.75 mm of wind-up into the stop at whatever the drive's torque limit
+  allows. The slow travel check in `ALGORITHM.md` is what keeps a fast move
+  from being the first to find a stop.
+
+The tests are `tests/core/test_obstruction.py`: a wall mid-move at speed and
+at creep, a wall with a tight trip, a free move, a soft untuned loop and a
+ringing loop (neither may read as an obstruction).
 
 ## SDO access
 
@@ -417,6 +482,10 @@ What to expect from it:
 
 ### Simulated switches and faults
 
+- `rd_sim_set_param(bus, slave, "wall_pos", counts)` / `"wall_neg"`: a hard
+  stop for the load at that position (a spring ten times stiffer than the
+  coupling, critically damped, that only pushes back). `"wall_off"` removes
+  both. This is what a travel window set past a real end stop looks like.
 - `rd_sim_set_limit_switch(bus, slave, slot, bit, lo, hi, level)`: digital
   input `bit` reads `level` while the load is between `lo` and `hi` counts.
   Eight slots per drive; several slots may share one bit (the bit is active
