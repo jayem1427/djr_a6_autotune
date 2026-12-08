@@ -50,7 +50,7 @@ chapters of the drive manuals [5] [6] [8].
 | Speed gain cap | At most a quarter of the torque filter cutoff | `speed_vs_filter_cap` 0.25 | Vendor rule [5] |
 | Notch | One notch on a clear resonance, then try the ringing gain again | 40 to 500 Hz, width 5 %, depth 10 % | Notches for resonance are standard [1] [5]. The width and depth are ours |
 | Position gain ladder | × 1.2 per step toward 2 × the speed gain, never past 2.4 × | `pos_to_speed_ratio` 2.0 | Vendor rule is 1.57 × [5]. Ours is above it. See "Position gain" |
-| Integral ladder | Integral time × 0.7 per step while RMS improves, floor 3 ms | `integral_step_ratio` 0.7, `integral_min_ms` | Lower-until-it-stops-helping is standard [4] [5]. The fixed floor is ours and is the weakest number here |
+| Integral ladder | Integral time × 0.7 per step while RMS improves, floor 3 ms | `integral_step_ratio` 0.7, `integral_min_ms` | Lower-until-it-stops-helping is standard [4] [5]. The fixed floor is ours, is the weakest number here, and on a slow axis breaks the vendor's hard limit [5] |
 | Speed feedforward, trim | Strict overshoot limit, then the filter one step either way | 3 µm past the target | Overshoot is the known cost of speed feedforward [3] |
 | Torque feedforward | × 1.15 up, else down, only if the drive has it on | `ff_step_ratio` 1.15 | Acceleration feedforward [3] [10]. Step size is ours |
 | Verify | Final move plus 1 s at rest. Back off 25 % once, else restore | `backoff_ratio` 0.75 | Ours |
@@ -212,13 +212,18 @@ With feedforward off, the lag itself can reach the following-error stop. The
 tuner predicts v/Kp before the first move and lowers the test speed until
 the lag is at most 60 % of the abort limit (`lag_feed_ratio`). The journal
 says so. Yaskawa sizes its position error alarm the same way round: the
-alarm level should be 1.2 to 2 times speed / Kp [16]; 60 % is a factor of
-1.67. A drive that already has feedforward keeps the full speed.
+alarm level should be 1.2 to 2 times speed / Kp [16], or 2.0 times in the Σ-7 manual [5]; 60 % is
+a factor of 1.67. A drive that already has feedforward keeps the full speed.
 
 ## Speed gain: the ladder and the margin
 
 Raising the speed loop gain until the axis rings, then backing off, is the
-procedure in the manuals and in Ellis: the gain goes "as high as possible
+procedure in the manuals and in Ellis. Yaskawa: "Increase the Speed loop
+gain (Pn100) and reduce the speed loop integral time constant (Pn101) as far
+as possible within the range that does not cause machine vibration", then
+"return the settings about 10% to 20%", and only then raise the position
+loop gain; the order to change things in is torque filter, speed gain,
+integral, position gain [5]. Ellis: the gain goes "as high as possible
 without causing overshoot", then "reduce the gain slightly" [4]. StepperOnline
 support's version for this drive, as passed on by a user: raise C01.01
 "until slight noise or vibration occurs, then back it off by 15–20%" [8].
@@ -226,7 +231,8 @@ support's version for this drive, as passed on by a user: raise C01.01
 The tuner's version:
 
 - **× 1.25 per step** (1.9 dB). Ours. Smaller steps find the edge more
-  finely and cost more moves.
+  finely and cost more moves. Yaskawa's guideline for a person at the
+  machine is "approximately 5% each" [5].
 - **Ringing** is decided from the spectrum of the following error: a peak
   four times above the noise floor, or 35 % of the energy at high frequency,
   or a decaying oscillation. All thresholds are ours, tuned on the mill.
@@ -270,17 +276,31 @@ The fixed width (5 %) and depth (10 %) are ours. The cost of a narrow notch
 is in the manual: "A higher Q value produces a sharper notch and phase
 delay" [16].
 
+One vendor limit the tuner does not respect: "Critical gain: Pn409 [Hz] >
+4 × Pn100 [Hz]", the notch must sit more than four times above the speed
+gain [5]. The tuner places a notch anywhere from 40 to 500 Hz and then keeps
+climbing; a notch at 180 Hz with the speed gain at 60 Hz is inside that
+limit. A notch that close to the loop takes phase from it.
+
 ## Position gain
 
 The ladder climbs × 1.2 per step toward 2 × the speed gain in Hz, and never
 past 2.4 ×, with the same ring test and margin.
 
-The rule in Yaskawa's manual is Kp ≤ 2π Kv / 4, which is 1.57 × the speed
-gain in Hz: the position loop a quarter as fast as the speed loop [5]. The
+Yaskawa gives two limits [5]. "Stable gain: Pn102 [/s] ≤ 2π × Pn100/4
+[Hz]", which is 1.57 × the speed gain in Hz: the position loop a quarter as
+fast as the speed loop. And "Critical gain: Pn102 [/s] < 2π × Pn100 [Hz]"
+(6.28 ×), past which "operation will become more unstable"; the manual says
+"Always stay within the critical gain conditions". The reason for keeping
+the loops apart is in the same section: "the response characteristic must be
+increased more with the inner loops. If this relationship is not maintained,
+the response characteristic will suffer and vibration will occur more
+easily". The
 A6's own factory values follow it: 30 rad/s with 20 Hz, and 56 with 35
 (ratios 1.5 and 1.6). Yaskawa ships at a ratio of 1.0 (40 /s with 40 Hz)
 [16]. Our target of 2.0 is a third as fast, and the cap of
-2.4 is above the vendor rule by half. The mill's X and Y both ended at 2.4.
+2.4 is above the stable rule by half and well inside the critical one. The
+mill's X and Y both ended at 2.4.
 
 This is a heuristic that runs hotter than its source. What protects it is
 that each step must be stable and must improve the score. A change worth
@@ -296,26 +316,33 @@ Integral time is shortened × 0.7 per step while the RMS error improves by
 3 ms (1 ms for the Aggressive profile).
 
 Shortening the integral until it stops helping is the manual procedure [4]
-[5]. The floor is where this algorithm is weakest. Yaskawa's stable-gain
-rule ties the integral to the speed gain: Ti ≥ 4 / (2π Kv) [5]. The A6's
+[5]. The floor is where this algorithm is weakest. Yaskawa ties the integral
+to the speed gain, again with two limits [5]: "Stable gain: Pn101 [ms] ≥
+4,000/(2π × Pn100 [Hz])" and "Critical gain: Pn101 [ms] > 1,000/(2π × Pn100
+[Hz])". Its worked example: 40 Hz gives 15.92 ms. The A6's
 factory values are exactly that rule: 31.84 ms = 4 / (2π × 20 Hz), and the
 second gain set's 22.74 ms = 5 / (2π × 35 Hz). Yaskawa's own factory values
 fit it too: 40 Hz with 20 ms is 5 / (2π × 40 Hz) [16]. Against it:
 
-| Axis (mill, 2026-11-27) | Speed gain | Integral found | Vendor rule says at least |
-|---|---|---|---|
-| X | 150 Hz | 3 ms | 4.2 ms |
-| Y | 37.5 Hz | 3 ms | 17 ms |
+| Axis (mill, 2026-11-27) | Speed gain | Integral found | Stable: at least | Critical: more than |
+|---|---|---|---|---|
+| X | 150 Hz | 3 ms | 4.2 ms | 1.1 ms |
+| Y | 37.5 Hz | 3 ms | 17 ms | 4.2 ms |
 
-Y's integral is nearly six times stronger than the rule allows. An integral
-that strong costs phase margin and shows as low-frequency hunting or
-overshoot under cutting load, which the unloaded test move cannot see. It
-may still be fine: the "Hz" of C01.01 is only the true bandwidth when the
-inertia ratio is right. But it is the first thing to check on the machine.
+X sits between the two limits. Y's integral is nearly six times stronger
+than the stable rule and is past the critical one, the limit the manual says
+never to cross. An integral that strong costs phase margin and shows as
+low-frequency hunting or overshoot under cutting load, which the unloaded
+test move cannot see. It may still be fine: Yaskawa's limits assume the
+inertia ratio is set correctly ("require that the setting of Pn103 ... is
+correctly set for the actual machine"), and the "Hz" of C01.01 is only the
+true bandwidth when C00.06 is right. But it is the first thing to check on
+the machine.
 
 The rule is available now as an option, off by default so that the default
 is still what ran on the mill: `integral_floor_k` 4 holds the integral time
-at or above 4 / (2π × speed gain). It is also a ready-made variant on the
+at or above the stable limit 4 / (2π × speed gain), and 1 holds it at the
+critical limit. It is also a ready-made variant on the
 Tune screen ("Gain ladder, integral held to the vendor rule") so the two
 results can be put side by side on the Compare screen.
 
@@ -376,7 +403,8 @@ It trades efficiency for being easy to follow in a log and easy to stop.
 | Change | Why | State |
 |---|---|---|
 | Speed feedforward before the ladders | Without it the speed ladder is blind | Done |
-| Integral floor from the speed gain | Vendor rule; the mill's Y is far past it | Option and Compare variant, off by default |
+| Integral floor from the speed gain | Vendor rule; the mill's Y is past even the critical limit | Option and Compare variant, off by default. Making the critical limit (`integral_floor_k` 1) the default is the smallest safe step |
+| Keep the notch above 4 × the speed gain | Vendor critical limit [5] | Not built |
 | Position ratio 1.57 instead of 2.0 | Vendor rule | Try `pos_to_speed_ratio` 1.3 on Compare |
 | Halve the last ladder step once | Margin to the real edge is 3.3 to 5.2 dB, not 5.2 | Not built |
 | Switch torque feedforward on | Removes the overshoot speed feedforward causes [3] | Needs an inertia measurement |
@@ -409,12 +437,13 @@ onward.
    Read. Tune the highest-frequency zone first; speed proportional gain "as
    high as possible without causing overshoot"; integral next; position gain
    "until just before the response starts to overshoot".
-5. Yaskawa, *Σ-7-Series AC Servo Drive Σ-7S SERVOPACK Product Manual*
-   (SIEP S800001 28; the FT/EX edition SIEP S800001 90 has the same
-   chapter), section "Manual Tuning: Tuning the Servo Gains". Stable-gain
-   guidelines Kp ≤ 2π Kv / 4, Ti ≥ 4 / (2π Kv), torque filter at least four
-   times above Kv; feedforward Pn109 and its filter Pn10A; notch filters.
-   Table of contents read; formulas not re-read.
+5. Yaskawa, *Σ-7-Series AC Servo Drive Σ-7S SERVOPACK with Analog
+   Voltage/Pulse Train References Product Manual* (SIEP S800001 26W),
+   section 8.13.1 "Tuning the Servo Gains", pages 8-76 to 8-83: the tuning
+   procedure example and "Guidelines for Manually Tuning Servo Gains"
+   (stable and critical gain expressions for position gain, integral time,
+   torque filter, notch frequency and speed feedback filter). Read (copy
+   supplied by jonathan, 2026-12-08); every quote above is from it.
 6. Panasonic, *MINAS A6 Operating Instructions* and *MINAS A6BL Technical
    Reference* (SX-DSV03306), section 5-2-8 "Feed forward function". Lag at
    constant speed = command speed / position loop gain × (100 − velocity
@@ -459,5 +488,5 @@ onward.
     1.2 to 2 alarm margin; 5.5 one-parameter tuning, feedforward level then
     feedback level; 5.9.1 feedforward gain "80% or less" and its filter;
     5.9.3 torque (force) filter rule and notch Q; parameter list for the
-    factory gains. This manual does not contain the Kp ≤ 2π Kv / 4 and
-    Ti ≥ 4 / (2π Kv) guidelines of [5]: those are still not re-read.
+    factory gains. This manual does not contain the position gain and
+    integral guidelines; those are in [5].
