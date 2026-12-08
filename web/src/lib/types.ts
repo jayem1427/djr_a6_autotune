@@ -100,6 +100,16 @@ export interface CompareResult {
   winner: string | null; clear: boolean; reason: string; error: string;
 }
 
+/** One engine in a head to head (djr_a6_autotune/headtohead.py). */
+export interface Contender {
+  algorithm: string; profile: string; options: Record<string, unknown>; label: string;
+  status: string; message: string; run_id: string; backup_id: string;
+}
+export interface HeadToHeadResult {
+  axis: string; start_id: string; repeats: number; contenders: Contender[];
+  compare: CompareResult | null; winner: string; error: string;
+}
+
 export interface RigidityRow {
   mode: number; mode_label: string; level: number; values?: Record<string, number>; error?: string;
 }

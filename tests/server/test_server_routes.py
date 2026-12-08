@@ -431,3 +431,18 @@ def test_bus_handover_routes_on_a_server_with_no_real_bus():
             assert "no real bus" in err["error"]
             await h.post("/api/bus/give", {}, expect=400)
     run(go())
+
+
+def test_engine_head_to_head_on_the_demo():
+    async def go():
+        async with Harness() as h:
+            await h.post("/api/connect")
+            await h.post("/api/axes/X/arm")
+            before = (await h.get("/api/axes/X/params"))["params"]
+            out = await h.post("/api/head_to_head", {"axis": "X", "repeats": 1, "contenders": [
+                {"algorithm": "ladder"}, {"algorithm": "ladder_notch_limit"}]})
+            assert [c["label"] for c in out["contenders"]] == ["ladder", "ladder_notch_limit"]
+            assert len(out["compare"]["candidates"]) == 3 and not out["error"]
+            assert (await h.get("/api/axes/X/params"))["params"] == before
+            await h.post("/api/head_to_head", {"axis": "X", "contenders": [{"algorithm": "nope"}]}, expect=400)
+    run(go())

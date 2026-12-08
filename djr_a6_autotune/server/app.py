@@ -562,6 +562,19 @@ async def compare(request):
     return _json(await _call(request, _svc(request).compare, axis, cands, repeats))
 
 
+async def head_to_head(request):
+    body = await _body(request)
+    if not isinstance(body, dict):
+        raise BadRequest("body must be an object")
+    axis, cands = body.get("axis"), body.get("contenders")
+    if not isinstance(axis, str) or not axis:
+        raise BadRequest("axis is required")
+    if not isinstance(cands, list):
+        raise BadRequest("contenders must be a list of engines")
+    repeats = _num(body.get("repeats", 3), "repeats", integer=True)
+    return _json(await _call(request, _svc(request).head_to_head, axis, cands, repeats))
+
+
 async def tune(request):
     req = tune_request_from_dict(await _body(request))
     run_id = await _call(request, _svc(request).start_tune, req)
@@ -733,6 +746,7 @@ def create_app(service: Any, host: str = "127.0.0.1", static_dir: Optional[Path]
     r.add_post("/api/axes/{axis}/backups/{id}/restore", restore)
     r.add_post("/api/axes/{axis}/rigidity", rigidity_readout)
     r.add_post("/api/compare", compare)
+    r.add_post("/api/head_to_head", head_to_head)
     r.add_get("/api/algorithms", algorithms)
     r.add_post("/api/tune", tune)
     r.add_post("/api/tune/cancel", tune_cancel)

@@ -551,3 +551,30 @@ def test_tuning_algorithms_are_pluggable(harness):
         assert len(made) == 1
     finally:
         algorithms._REGISTRY.pop("probe")
+
+
+def test_head_to_head_tunes_each_engine_from_the_same_start(harness):
+    h = harness().connect()
+    h.svc.arm("X")
+    start = h.svc.read_params("X")["params"]
+    out = h.svc.head_to_head("X", [
+        {"algorithm": "ladder"},
+        {"algorithm": "ladder", "profile": "conservative", "label": "careful"},
+    ], repeats=1)
+    assert not out["error"], out["error"]
+    assert [c["label"] for c in out["contenders"]] == ["ladder", "careful"]
+    assert all(c["run_id"] and c["backup_id"] and c["status"] for c in out["contenders"])
+    labels = [c["label"] for c in out["compare"]["candidates"]]
+    assert labels == ["Start of head to head", "ladder", "careful"]
+    assert all(c["n"] == 2 for c in out["compare"]["candidates"])
+    # each engine started from the start, and the drive ends there too
+    assert h.svc.read_params("X")["params"] == start
+    assert len(h.of("tune.started")) == 2
+    assert any(e["message"] for e in h.of("h2h.progress"))
+    assert not h.svc.status()["tune"]["running"]
+    with pytest.raises(BadRequest):
+        h.svc.head_to_head("X", [{"algorithm": "nope"}])
+    with pytest.raises(BadRequest):
+        h.svc.head_to_head("X", [{"algorithm": "ladder"}] * 4)
+    with pytest.raises(BadRequest, match="same name"):
+        h.svc.head_to_head("X", [{"algorithm": "ladder"}, {"algorithm": "ladder"}])

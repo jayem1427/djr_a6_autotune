@@ -250,6 +250,11 @@ class OneClickConfig:
     notch_depth_pct: float = 10.0
     notch_min_hz: float = 40.0
     notch_max_hz: float = 500.0
+    # Keep a placed notch above this many times the speed gain: the speed
+    # gain is capped at notch_hz / ratio while the notch is in, and a notch
+    # that would cap it below where backing off would land is not placed.
+    # 4 is Yaskawa's critical limit (docs/ALGORITHM.md). 0 = off.
+    notch_speed_ratio: float = 0.0
 
     # Persistence
     save_presets: bool = True

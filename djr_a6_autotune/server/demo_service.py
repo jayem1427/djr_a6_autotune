@@ -857,6 +857,51 @@ class DemoService:
         self._log("info", f"{axis}: compare finished. {result['reason']}")
         return result
 
+    def head_to_head(self, axis: str, contenders: Any, repeats: int = 3) -> Dict[str, Any]:
+        """Same flow as the real one; the demo's "tune" scales the gains per engine instead of moving."""
+        import zlib
+
+        from ..engine.algorithms import available
+        from ..headtohead import check_contenders, run_head_to_head
+
+        cands = check_contenders(contenders, [a["id"] for a in available()])
+        with self._lock:
+            ax = self._axis(axis)
+            if self._tune["running"]:
+                raise RuntimeError("A tune run is in progress")
+            if not ax.armed:
+                raise RuntimeError(f"{axis} is not armed")
+
+        def snapshot(label: str) -> str:
+            with self._lock:
+                return self._add_backup(axis, label)
+
+        def restore(bid: str) -> None:
+            with self._lock:
+                found = next(b for b in self._backups[axis] if b["id"] == bid)
+                self._params[axis] = dict(found["params"])
+
+        def tune(c: Dict[str, Any]) -> Dict[str, Any]:
+            k = 1.2 + (zlib.crc32((c["algorithm"] + c["profile"]).encode()) % 60) / 100.0
+            with self._lock:
+                p = self._params[axis]
+                for key in ("C01.00", "C01.01"):
+                    if key in p:
+                        p[key] = round(p[key] * k, 1)
+            self._emit({"type": "h2h.progress", "axis": axis, "message": f"{c['label']}: tuned (demo)", "step": 0, "of": 1})
+            return {"status": "improved", "message": "demo: gains scaled, no motion", "run_id": ""}
+
+        def progress(label: str, step: int, of: int) -> None:
+            self._emit({"type": "h2h.progress", "axis": axis, "message": label, "step": step, "of": of})
+
+        try:
+            result = run_head_to_head(axis, cands, int(repeats), snapshot, restore, tune,
+                                      lambda ids, n: self.compare(axis, ids, n), progress=progress)
+        finally:
+            self._emit({"type": "h2h.progress", "axis": axis, "message": "", "step": 0, "of": 0})
+        self._log("info", f"{axis}: head to head finished. {result['error'] or result['winner'] or 'no clear winner'}")
+        return result
+
     def rigidity_readout(self, axis: str) -> Dict[str, Any]:
         """Same shape as the real readout, from the simulators' invented table."""
         from ..rigidity import sim_preset_raw

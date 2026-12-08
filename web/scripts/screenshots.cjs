@@ -190,6 +190,21 @@ async function main() {
       await sleep(600);
       await shot('14-compare-result');
 
+      // 7c. Engines head to head: tune with each from the same start, then judge
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await click('Tuning engines, head to head');
+      await page.getByText('Gain ladder, notch kept 4 x above', { exact: false }).first().click().catch(() => {});
+      await page.getByText(/Ready: \d engines? on X/).waitFor();
+      await sleep(400);
+      await shot('15-engines-setup');
+      await click('Run head to head');
+      await page.getByText('I am at the machine').click();
+      await click('Start: X moves now');
+      await page.getByText('Each tune\'s full run is in History').waitFor({ timeout: 120000 });
+      await page.evaluate(() => document.querySelector('.result')?.scrollIntoView({ block: 'start' }));
+      await sleep(600);
+      await shot('16-engines-result');
+
       // 8. Runs
       await go('runs');
       await page.getByText('Measurements').waitFor();

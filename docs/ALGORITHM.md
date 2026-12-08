@@ -403,8 +403,8 @@ It trades efficiency for being easy to follow in a log and easy to stop.
 | Change | Why | State |
 |---|---|---|
 | Speed feedforward before the ladders | Without it the speed ladder is blind | Done |
-| Integral floor from the speed gain | Vendor rule; the mill's Y is past even the critical limit | Option and Compare variant, off by default. Making the critical limit (`integral_floor_k` 1) the default is the smallest safe step |
-| Keep the notch above 4 × the speed gain | Vendor critical limit [5] | Not built |
+| Integral floor from the speed gain | Vendor rule; the mill's Y is past even the critical limit | Engines `ladder_vendor_integral` and `ladder_critical_integral`, off by default. On the bench the stable rule costs 30 to 50 % with no robustness gain ([ENGINES.md](ENGINES.md)). Making the critical limit (`integral_floor_k` 1) the default is the smallest safe step |
+| Keep the notch above 4 × the speed gain | Vendor critical limit [5] | Engine `ladder_notch_limit`; wins on two simulated plants where the plain ladder notched an aliased peak ([ENGINES.md](ENGINES.md)). Untested on the mill |
 | Position ratio 1.57 instead of 2.0 | Vendor rule | Try `pos_to_speed_ratio` 1.3 on Compare |
 | Halve the last ladder step once | Margin to the real edge is 3.3 to 5.2 dB, not 5.2 | Not built |
 | Switch torque feedforward on | Removes the overshoot speed feedforward causes [3] | Needs an inertia measurement |

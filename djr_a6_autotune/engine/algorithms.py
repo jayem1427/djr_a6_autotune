@@ -75,3 +75,41 @@ register(
     "more margin. See docs/ALGORITHM.md.",
     _ladder_vendor_integral,
 )
+
+
+def _variant(**overrides: Any) -> Callable[..., OneClickTuner]:
+    """The gain ladder with some OneClickConfig fields set: one idea each."""
+
+    def make(config: Any, io: Any, **kw: Any) -> OneClickTuner:
+        for key, value in overrides.items():
+            setattr(config, key, value)
+        return OneClickTuner(config, io, **kw)
+
+    make.overrides = dict(overrides)  # type: ignore[attr-defined]
+    return make
+
+
+register(
+    "ladder_critical_integral",
+    "Gain ladder, integral held to the critical limit",
+    "The gain ladder, but the speed integral time never goes below 1 / (2 pi x speed gain), "
+    "the limit Yaskawa says never to cross. Less strict than the stable rule; the mill's Y "
+    "axis tune is past it. See docs/ALGORITHM.md.",
+    _variant(integral_floor_k=1.0),
+)
+
+register(
+    "ladder_notch_limit",
+    "Gain ladder, notch kept 4 x above the speed gain",
+    "The gain ladder, but a notch is only placed where it stays more than four times above "
+    "the speed gain, Yaskawa's critical limit, and the speed gain stops there.",
+    _variant(notch_speed_ratio=4.0),
+)
+
+register(
+    "ladder_yaskawa_limits",
+    "Gain ladder inside Yaskawa's critical limits",
+    "Both of the above together: integral at or above 1 / (2 pi x speed gain), notch more "
+    "than four times above the speed gain.",
+    _variant(integral_floor_k=1.0, notch_speed_ratio=4.0),
+)

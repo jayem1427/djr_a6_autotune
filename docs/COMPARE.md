@@ -87,6 +87,14 @@ same moves as everything else. The three profiles and the Advanced options
 (margin, notch on or off, feedforward on or off) already give different
 candidates from the one algorithm.
 
+## Tuning engines head to head
+
+The second mode on this screen runs a full tune with each chosen engine,
+from the same starting gains, then compares the results. Method, the
+simulator bench and first findings: [ENGINES.md](ENGINES.md).
+
+![Choosing engines](screenshots/15-engines-setup-1366.png)
+
 ## API
 
 | | | |
@@ -95,5 +103,7 @@ candidates from the one algorithm.
 | POST | `/api/axes/{axis}/backups/import` | `{path}`: read tuning-tab presets in as backups |
 | GET | `/api/axes/{axis}/backups/{id}/preset` | a backup as a tuning-tab preset |
 | POST | `/api/compare` | `{axis, candidates: [backup id or "current"], repeats}` -> candidates with mean metrics, scatter, last trace, `winner`, `clear`, `reason` |
+| POST | `/api/head_to_head` | `{axis, repeats, contenders: [{algorithm, profile?, options?, label?}]}`: tune with each engine from the same start, then compare (see [ENGINES.md](ENGINES.md)) |
 | GET | `/api/algorithms` | `[{id, name, summary}]` |
 | WS | `compare.progress` | `{axis, message, step, of}` while a comparison runs |
+| WS | `h2h.progress` | `{axis, message, step, of}` while a head to head runs |

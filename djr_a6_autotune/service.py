@@ -411,6 +411,8 @@ class AutotuneService:
         self._rt: Dict[str, _AxisRuntime] = {}
         self._tune = _TuneState()
         self._readout_axis = ""  # axis of a rigidity readout in progress
+        self._h2h_owner = 0  # thread id running an engine head to head, 0 when none
+        self._h2h_cancel = threading.Event()
         self._readout_cancel = threading.Event()
         self._readout_settle_s = 0.05
         self._t0 = time.monotonic()
@@ -1055,6 +1057,12 @@ class AutotuneService:
     def _no_tune(self) -> None:
         if self._tune.running:
             raise ServiceError("a tuning run is in progress: cancel it first")
+        self._no_head_to_head()
+
+    def _no_head_to_head(self) -> None:
+        owner = self._h2h_owner
+        if owner and owner != threading.get_ident():
+            raise ServiceError("an engine head to head is running: stop it first")
 
     def _no_readout(self) -> None:
         if self._readout_axis:
@@ -1211,6 +1219,7 @@ class AutotuneService:
     def stop(self) -> None:
         self._tune.cancel.set()
         self._readout_cancel.set()
+        self._h2h_cancel.set()
         if self._connected and self._bus is not None:
             self._bus.stop_all("user stop")
             self._log("warn", "stop: motion halted, drives hold position")
@@ -1460,6 +1469,65 @@ class AutotuneService:
         self._log("info", f"axis {axis}: compare finished. {result['reason']}")
         return jsonable(result)
 
+    def head_to_head(self, axis: str, contenders: Any, repeats: int = 3) -> Dict[str, Any]:
+        """Tune with each engine from the same start, then Compare. See headtohead.py."""
+        from .engine.algorithms import available  # noqa: PLC0415
+        from .headtohead import check_contenders, run_head_to_head  # noqa: PLC0415
+
+        try:
+            cands = check_contenders(contenders, [a["id"] for a in available()])
+        except ValueError as exc:
+            raise BadRequest(str(exc)) from None
+        if not 1 <= int(repeats) <= 10:
+            raise BadRequest("repeats must be between 1 and 10")
+        with self._lock:
+            self._no_tune()
+            self._no_readout()
+            for c in cands:
+                self._check_tunable(TuneRequest(axes=[axis], profile=c["profile"],
+                                                options={**c["options"], "algorithm": c["algorithm"]}))
+            self._h2h_owner = threading.get_ident()
+            self._h2h_cancel.clear()
+
+        def tune(c: Dict[str, Any]) -> Dict[str, Any]:
+            run_id = self.start_tune(TuneRequest(axes=[axis], profile=c["profile"],
+                                                 options={**c["options"], "algorithm": c["algorithm"]}))
+            while not self.wait_tune(1.0):
+                pass
+            run = self.get_run(run_id)
+            res = (run.get("summary") or {}).get(axis) or {}
+            return {"run_id": run_id, "status": res.get("status") or run.get("status", ""),
+                    "message": res.get("reason") or run.get("error", "")}
+
+        def progress(label: str, step: int, of: int) -> None:
+            self._emit({"type": "h2h.progress", "axis": axis, "message": label, "step": step, "of": of, "t": self._now()})
+
+        self._log("info", f"axis {axis}: head to head of {', '.join(c['label'] for c in cands)}")
+        try:
+            result = run_head_to_head(
+                axis, cands, int(repeats),
+                snapshot=lambda label: self._save_backup(axis, label, "engine head to head"),
+                restore=lambda bid: self.restore_backup(axis, bid, _backup=False),
+                tune=tune,
+                judge=lambda ids, n: self.compare(axis, ids, n),
+                cancelled=self._h2h_cancel.is_set,
+                progress=progress,
+            )
+        except RuntimeError as exc:
+            raise ServiceError(str(exc)) from None
+        finally:
+            self._h2h_owner = 0
+            self._emit({"type": "h2h.progress", "axis": axis, "message": "", "step": 0, "of": 0, "t": self._now()})
+        try:
+            folder = os.path.join(self.paths.data_dir, "head_to_head")
+            name = datetime.now().strftime("%Y%m%d_%H%M%S") + f"_{axis}.json"
+            _write_json(os.path.join(folder, re.sub(r"[^A-Za-z0-9._-]+", "_", name)), jsonable(result))
+        except Exception as exc:  # noqa: BLE001
+            self._log("error", f"could not save the head to head record: {exc}")
+        self._log("info", f"axis {axis}: head to head finished. "
+                  + (result["error"] or (f"Best: {result['winner']}." if result["winner"] else "No clear winner.")))
+        return jsonable(result)
+
     # ------------------------------------------------- rigidity preset readout
 
     def rigidity_readout(self, axis: str) -> Dict[str, Any]:
@@ -1665,6 +1733,7 @@ class AutotuneService:
     def start_tune(self, req: TuneRequest) -> str:
         req = tune_request_from(req)
         self._no_readout()
+        self._no_head_to_head()
         with self._lock:
             if self._tune.running:
                 raise ServiceError("a tuning run is already in progress")
@@ -1704,6 +1773,7 @@ class AutotuneService:
         return run_id
 
     def cancel_tune(self) -> None:
+        self._h2h_cancel.set()
         self._tune.cancel.set()
 
     def wait_tune(self, timeout: Optional[float] = None) -> bool:

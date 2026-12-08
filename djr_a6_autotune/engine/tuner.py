@@ -892,9 +892,17 @@ class OneClickTuner:
         for step in range(1, cfg.max_steps_per_phase + 1):
             self._check_cancel()
             cur = self._current[key]
-            cand = min(cap, max(cur * cfg.speed_step_ratio, cur + 2.0))
+            limit = min(cap, self._notch_speed_cap())
+            cand = min(limit, max(cur * cfg.speed_step_ratio, cur + 2.0))
             if cand <= cur + 0.05:
-                self.journal.event("speed", "done", "reached cap")
+                self.journal.event(
+                    "speed",
+                    "done",
+                    "reached cap"
+                    if limit >= cap
+                    else f"reached {limit:.1f} Hz: the notch must stay above "
+                    f"{cfg.notch_speed_ratio:g} x the speed gain",
+                )
                 break
             self._progress(
                 "speed", f"step {step}: trying {cand:.1f} Hz (was {cur:.1f})"
@@ -1889,12 +1897,33 @@ class OneClickTuner:
         self._restore_campaign_values("verify", self._best_values)
         return True
 
+    def _notch_speed_cap(self) -> float:
+        """Speed gain allowed by a notch that is in (notch_speed_ratio)."""
+        ratio = self.cfg.notch_speed_ratio
+        freq = self._current.get("notch_freq_hz", self._notch_off)
+        if ratio <= 0 or freq >= self._notch_off - 0.5:
+            return math.inf
+        return freq / ratio
+
     def _try_notch(self, phase: str, m: Measurement) -> bool:
         """Write the 3rd manual notch at the dominant FFT peak, if sensible."""
         cfg = self.cfg
         if not cfg.allow_notch or self._notch_attempted:
             return False
         if m.dominant_hz is None or not (cfg.notch_min_hz <= m.dominant_hz <= cfg.notch_max_hz):
+            return False
+        ringing_gain = self._current.get("speed_gain_hz", 0.0)
+        if cfg.notch_speed_ratio > 0 and (
+            m.dominant_hz / cfg.notch_speed_ratio <= cfg.margin_ratio * ringing_gain
+        ):
+            self._notch_attempted = True
+            self.journal.event(
+                phase,
+                "notch-skip",
+                f"a notch at {m.dominant_hz:.0f} Hz would hold the speed gain under "
+                f"{m.dominant_hz / cfg.notch_speed_ratio:.1f} Hz, lower than backing off "
+                f"to {cfg.margin_ratio:g} x {ringing_gain:g} Hz - not placed",
+            )
             return False
         current_freq = self._current.get("notch_freq_hz", self._notch_off)
         if current_freq < self._notch_off - 0.5:

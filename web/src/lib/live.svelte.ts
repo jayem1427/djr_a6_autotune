@@ -48,6 +48,7 @@ class Live {
   stopError = $state('');
   compare = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
   rigidity = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
+  h2h = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
   stopping = $state(false);
 
   // High-rate data stays out of the reactive graph; charts poll these.
@@ -190,6 +191,9 @@ class Live {
         break;
       case 'compare.progress':
         this.compare = ev.of ? { axis: ev.axis, message: ev.message, step: ev.step, of: ev.of } : null;
+        break;
+      case 'h2h.progress':
+        this.h2h = ev.of ? { axis: ev.axis, message: ev.message, step: ev.step, of: ev.of } : null;
         break;
       case 'rigidity.progress':
         this.rigidity = ev.of ? { axis: ev.axis, message: ev.message, step: ev.step, of: ev.of } : null;

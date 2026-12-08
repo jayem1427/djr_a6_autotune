@@ -1,5 +1,5 @@
 // Work in progress that should survive moving between screens.
-import type { CompareResult, MachineSetup, Slave, TuneRequest } from './types';
+import type { CompareResult, HeadToHeadResult, MachineSetup, Slave, TuneRequest } from './types';
 
 class SetupDraft {
   draft = $state<MachineSetup | null>(null);
@@ -71,7 +71,11 @@ class CompareState {
   picked = $state<string[]>(['current']);
   repeats = $state(3);
   result = $state.raw<CompareResult | null>(null);
+  /** 'sets': judge saved gain sets. 'engines': tune with each engine from the same start, then judge. */
+  mode = $state<'sets' | 'engines'>('sets');
+  engines = $state<string[]>(['ladder']);
+  h2h = $state.raw<HeadToHeadResult | null>(null);
   /** Come from a finished tune: compare what it found with what was there before. */
-  preset(axis: string, ids: string[]) { this.axis = axis; this.picked = ids; this.result = null; }
+  preset(axis: string, ids: string[]) { this.axis = axis; this.picked = ids; this.result = null; this.mode = 'sets'; }
 }
 export const compareState = new CompareState();

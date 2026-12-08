@@ -6,7 +6,7 @@
   import { METRIC_ROWS, VERDICT_TEXT, dateTime, errUnit, gainLabel, gainValue, trim, unitLabel } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
   import TracePlot from '../components/TracePlot.svelte';
-  import type { Backup, CompareRow } from '../lib/types';
+  import type { Backup, CompareRow, Contender } from '../lib/types';
 
   const _props: { arg?: string } = $props();
   const MAX = 4;
@@ -93,15 +93,43 @@
       : cs.picked.length < 2 ? 'Choose at least two gain sets.'
       : '',
   );
-  const moves = $derived(cs.picked.length * 2 * (cs.repeats + 1));
+  // engine against engine: tune with each from the same start, then compare the results
+  const MAX_ENGINES = MAX - 1;
+  let algos = $state<{ id: string; name: string; summary: string }[]>([]);
+  $effect(() => { if (live.connected && !algos.length) api.algorithms().then((a) => (algos = a)).catch(() => {}); });
+  function toggleEngine(id: string) {
+    cs.engines = cs.engines.includes(id) ? cs.engines.filter((x) => x !== id) : cs.engines.length < MAX_ENGINES ? [...cs.engines, id] : cs.engines;
+  }
+  const engineName = (id: string) => algos.find((a) => a.id === id)?.name ?? id;
+  const engines = $derived(cs.mode === 'engines');
+  const blocker2 = $derived(blocker && !(engines && /^Choose at least two/.test(blocker)) ? blocker
+    : engines && cs.engines.length < 1 ? 'Choose at least one engine.' : '');
+  const moves = $derived(engines ? (cs.engines.length + 1) * 2 * (cs.repeats + 1) : cs.picked.length * 2 * (cs.repeats + 1));
   async function run() {
     if (!axis) return;
-    confirmOpen = false; running = true; runError = ''; cs.result = null;
+    confirmOpen = false; running = true; runError = ''; cs.result = null; cs.h2h = null;
     try {
-      cs.result = await api.compare(axis.name, [...cs.picked], cs.repeats);
+      if (engines) {
+        const out = await api.headToHead(axis.name, cs.engines.map((id) => ({ algorithm: id, label: engineName(id) })), cs.repeats);
+        cs.h2h = out;
+        cs.result = out.compare;
+        if (out.error && !out.compare) runError = `Head to head stopped: ${out.error}. The starting gains are back on the drive.`;
+      } else {
+        cs.result = await api.compare(axis.name, [...cs.picked], cs.repeats);
+      }
       await load();
     } catch (e) { runError = msg(e); } finally { running = false; }
   }
+  const tuneStep = $derived.by(() => {
+    const p = axis && live.tune && !live.tune.finished ? live.tune.progress[axis.name] : undefined;
+    return p ? `${p.phase}: ${p.message}` : '';
+  });
+  const h2h = $derived(cs.h2h && cs.h2h.axis === axis?.name ? cs.h2h : null);
+  const STATUS_TEXT: Record<string, string> = {
+    improved: 'tuned', margin_limited: 'tuned, stopped at its safety margin', no_change: 'kept the start',
+    reverted: 'gave up and went back to the start', failed: 'failed', cancelled: 'stopped', 'not run': 'not run',
+  };
+  const contenderOf = (c: CompareRow): Contender | undefined => h2h?.contenders.find((x) => x.backup_id === c.backup_id);
 
   const res = $derived(cs.result && cs.result.axis === axis?.name ? cs.result : null);
   const first = $derived(res?.candidates[0]);
@@ -145,7 +173,11 @@
 <div class="page">
   <div class="page-head">
     <h1>Compare</h1>
-    <p>The same test move on each saved set of gains, back to back, scored the same way. The drive ends on the gains it started with.</p>
+    <p>{engines ? 'Each engine tunes the axis from the same start, then every result is judged on the same test move.' : 'The same test move on each saved set of gains, back to back, scored the same way.'} The drive ends on the gains it started with.</p>
+  </div>
+  <div class="seg mode" role="group" aria-label="What to compare">
+    <button aria-pressed={!engines} onclick={() => (cs.mode = 'sets')} disabled={running}>Saved gain sets</button>
+    <button aria-pressed={engines} onclick={() => (cs.mode = 'engines')} disabled={running}>Tuning engines, head to head</button>
   </div>
 
   {#if !live.connected}
@@ -156,7 +188,7 @@
     <div class="cfg">
       <section class="section">
         <div class="section-head">
-          <h2>Gain sets for</h2>
+          <h2>{engines ? 'Engines for' : 'Gain sets for'}</h2>
           <div class="seg" role="group" aria-label="Axis">
             {#each axes as a}<button aria-pressed={a.name === axis.name} onclick={() => pickAxis(a.name)} disabled={running}>{a.name}</button>{/each}
           </div>
@@ -167,6 +199,19 @@
         {#if armError}<p class="note error">{armError}</p>{/if}
         {#if listError}<p class="note error">{listError}</p>{/if}
 
+        {#if engines}
+        <div class="sets tall">
+          {#each algos as a (a.id)}
+            <label class="set" class:on={cs.engines.includes(a.id)}>
+              <input type="checkbox" class="ck" checked={cs.engines.includes(a.id)} onchange={() => toggleEngine(a.id)}
+                disabled={running || (!cs.engines.includes(a.id) && cs.engines.length >= MAX_ENGINES)} />
+              <span class="lb"><strong>{a.name}</strong><span class="wrap">{a.summary}</span></span>
+              <code class="small muted">{a.id}</code>
+            </label>
+          {/each}
+        </div>
+        <p class="small muted">Each engine runs a full normal tune of {axis.name}, starting from what is on the drive now. Then the start and every result are compared on the same test move. Choose up to {MAX_ENGINES}. Every engine's result is kept as a backup.</p>
+        {:else}
         <div class="sets">
           <label class="set" class:on={cs.picked.includes('current')}>
             <input type="checkbox" class="ck" checked={cs.picked.includes('current')} onchange={() => toggle('current')} disabled={running} />
@@ -192,10 +237,19 @@
           <button class="link" onclick={() => { importError = ''; importOpen = true; }}>Import presets from a LinuxCNC tuning tab…</button>
         </div>
         <p class="small muted">Every tune run saves the gains from before it and the gains it found, so both turn up here. Choose up to {MAX}.</p>
+        {/if}
       </section>
 
       <section class="ready">
-        {#if running}
+        {#if running && engines}
+          <h2>Head to head on {axis.name}</h2>
+          <p>{live.compare?.message || live.h2h?.message || 'Starting.'}</p>
+          {#if !live.compare && tuneStep}<p class="small muted">{tuneStep}</p>{/if}
+          <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={live.h2h?.of ?? 1} aria-valuenow={live.h2h?.step ?? 0}>
+            <i style="width: {live.h2h?.of ? (100 * live.h2h.step) / live.h2h.of : 0}%"></i>
+          </div>
+          <p class="small muted">Stop or Esc halts the move and ends the head to head. The starting gains are put back either way.</p>
+        {:else if running}
           <h2>Comparing on {axis.name}</h2>
           <p>{live.compare?.message || 'Starting.'}</p>
           <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={live.compare?.of ?? 1} aria-valuenow={live.compare?.step ?? 0}>
@@ -203,8 +257,13 @@
           </div>
           <p class="small muted">Stop or Esc halts the move. The starting gains are put back either way.</p>
         {:else}
-          <h2>{blocker ? 'Not ready yet' : `Ready to compare ${cs.picked.length} on ${axis.name}`}</h2>
-          {#if blocker}<p>{blocker}</p>
+          <h2>{blocker2 ? 'Not ready yet' : engines ? `Ready: ${cs.engines.length} ${cs.engines.length === 1 ? 'engine' : 'engines'} on ${axis.name}` : `Ready to compare ${cs.picked.length} on ${axis.name}`}</h2>
+          {#if blocker2}<p>{blocker2}</p>
+          {:else if engines}
+            <ul>
+              <li><strong>A</strong> The start (on the drive now)</li>
+              {#each cs.engines as id, i}<li><strong>{String.fromCharCode(66 + i)}</strong> {engineName(id)}</li>{/each}
+            </ul>
           {:else}
             <ul>
               {#each cs.picked as id, i}<li><strong>{String.fromCharCode(65 + i)}</strong> {labelOf(id)}</li>{/each}
@@ -213,8 +272,8 @@
           <label class="field rep"><span>Scored moves for each, per pass</span>
             <select class="input num" bind:value={cs.repeats}>{#each [1, 2, 3, 5, 8] as n}<option value={n}>{n}</option>{/each}</select>
           </label>
-          <button class="btn primary big" onclick={() => { atMachine = false; confirmOpen = true; }} disabled={!!blocker}>Run comparison</button>
-          <p class="small muted">Two passes, in opposite order, so a warming machine does not favour whichever went first. {blocker ? '' : `${moves} moves in all.`}</p>
+          <button class="btn primary big" onclick={() => { atMachine = false; confirmOpen = true; }} disabled={!!blocker2}>{engines ? 'Run head to head' : 'Run comparison'}</button>
+          <p class="small muted">{engines ? `${cs.engines.length} full ${cs.engines.length === 1 ? 'tune' : 'tunes'}, then two` : 'Two'} passes, in opposite order, so a warming machine does not favour whichever went first. {blocker2 ? '' : `${moves} judging moves${engines ? ' after the tunes' : ''}.`}</p>
         {/if}
         {#if runError}<p class="note error">{runError}</p>{/if}
       </section>
@@ -230,6 +289,12 @@
           </h2>
           <span class="muted">{res.reason}</span>
         </div>
+        {#if h2h}
+          <p class="note">Each engine tuned {res.axis} from the same start:
+            {#each h2h.contenders as k, i}{i ? '; ' : ' '}<strong>{k.label}</strong> {STATUS_TEXT[k.status] ?? k.status}{#if k.status === 'failed' && k.message} ({k.message}){/if}{/each}.
+            Each tune's full run is in History.</p>
+          {#if h2h.error}<p class="note warn">{h2h.error}</p>{/if}
+        {/if}
         {#if res.error}<p class="note warn">The comparison stopped early: {res.error} The starting gains are back on the drive.</p>{/if}
         <div class="cards" style="--n: {res.candidates.length}">
           {#each res.candidates as c, i (c.id)}
@@ -237,7 +302,7 @@
               <header>
                 <span class="letter">{String.fromCharCode(65 + i)}</span>
                 <div class="who">
-                  <strong>{c.label}</strong>
+                  <strong>{c.label}</strong>{#if contenderOf(c)}<span class="small muted">{contenderOf(c)?.profile}, {STATUS_TEXT[contenderOf(c)?.status ?? ''] ?? contenderOf(c)?.status}</span>{/if}
                   <span>
                     {#if isOnDrive(c)}<span class="tag info">on the drive</span>{/if}
                     {#if res.clear && res.winner === c.id}<span class="tag ok">best</span>{/if}
@@ -279,6 +344,10 @@
 </div>
 
 <Dialog bind:open={confirmOpen} title="{axis?.name} is about to move">
+  {#if engines}
+  <p>{axis?.name} is tuned {cs.engines.length} {cs.engines.length === 1 ? 'time' : 'times'}, once by each engine, each time starting from the gains on the drive now. Each tune moves the axis like a normal tune run and writes gains as it goes.</p>
+  <p>Then:</p>
+  {/if}
   <p>{axis?.name} makes its test move{#if stim?.stroke} (+{trim(stim.stroke, 3)} {unitLabel(unit)} and back){/if} {moves} times, from where it is armed now, staying within its travel window.</p>
   <ul class="facts">
     <li>Each gain set is written to the drive in turn, measured, and replaced by the next.</li>
@@ -340,6 +409,9 @@
   .ready ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
   .ready li strong { display: inline-block; width: 22px; font-size: 18px; }
   .ready .btn.big { height: 52px; font-size: 20px; }
+  .mode { margin: 0 0 14px; }
+  .sets.tall { max-height: none; }
+  .wrap { white-space: normal; }
   .rep { display: flex; align-items: center; gap: 10px; }
   .rep select { width: 70px; }
   .bar { height: 10px; background: var(--panel); border: 1px solid var(--edge); border-radius: 5px; overflow: hidden; }

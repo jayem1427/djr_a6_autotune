@@ -460,6 +460,10 @@ class ReplayService(DemoService):
         raise RuntimeError("No back-to-back comparison was recorded on the mill, so there is nothing to replay here. "
                            "Try Compare on the simulator.")
 
+    def head_to_head(self, axis: str, contenders: Any, repeats: int = 3) -> Dict[str, Any]:
+        raise RuntimeError("No engine head to head was recorded on the mill, so there is nothing to replay here. "
+                           "Try it on the simulator.")
+
     # -- history: every recorded run -----------------------------------------------
 
     def _seed_runs(self) -> None:
