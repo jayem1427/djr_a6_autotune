@@ -157,7 +157,7 @@ core library needs Npcap's `wpcap.dll` to load. More in
 |---|---|
 | Installer: "the core did not build" | Read the last lines it printed, or `~/.local/lib/djr_a6_autotune/build.log`. With no internet the SOEM download fails: use `--sim-only` |
 | Installer: "Missing packages" | Run the one command it prints, then the installer again |
-| Connect fails with a permissions message | Step 1 above was skipped, or the environment was recreated since. `getcap ~/.local/lib/djr_a6_autotune/venv/bin/python3` should show `cap_net_raw=ep` |
+| Connect fails with a permissions message | Step 1 above was skipped, or the environment was recreated since. `/usr/sbin/getcap ~/.local/lib/djr_a6_autotune/venv/bin/python3` should show `cap_net_admin,cap_net_raw=ep` (both: with only `cap_net_raw` the message is the same) |
 | `setcap` says "Operation not supported" | Your home folder is on a filesystem mounted `nosuid` or without extended attributes. Install elsewhere: `DJR_A6_AUTOTUNE_PREFIX=/opt/djr_a6_autotune` (a folder you own) |
 | The EtherCAT port is not in the list | Another master owns it. Close LinuxCNC and stop the IgH master (step 3) |
 | Jitter in the top bar is in the hundreds of µs | Step 2 was skipped, or you have not logged out and in since. `ulimit -r` should print 90 |

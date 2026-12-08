@@ -65,6 +65,13 @@ running, and says so.
 - To use the app: close LinuxCNC, then press **Take the bus** on the Connect
   screen.
 - To go back: press **Give back to LinuxCNC**, start LinuxCNC, home.
+- Closing the app does **not** give the bus back. Until you press Give (or
+  run `djr_a6_autotune bus give`), LinuxCNC will not start. A reboot gives it
+  back by itself when the `ethercat` service is enabled at boot (the usual
+  setup): nothing Take changes survives a restart.
+- Checked on a real machine (2026-12-08, IgH 1.6.8 with the native
+  `ec_e1000e` driver, four A6-EC drives): Take, scan and a run. Give has only
+  been run against a test setup so far.
 
 The buttons need the handover helper, installed once with two `sudo`
 commands the installer prints. Without it the same two steps are
