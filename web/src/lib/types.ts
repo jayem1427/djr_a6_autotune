@@ -40,6 +40,13 @@ export interface BusState {
   realtime?: boolean; // false when the cycle loop could not get real-time scheduling
 }
 
+/** Who holds the EtherCAT port on a PC that also runs LinuxCNC (GET /api/bus). */
+export interface BusHandover {
+  supported: boolean; relevant: boolean; installed: boolean;
+  holder: 'linuxcnc' | 'master' | 'free' | 'app';
+  linuxcnc?: string[]; master_running?: boolean; setup_hint?: string;
+}
+
 export interface StateEvent {
   type: 'state'; t: number; connected: boolean; sim: boolean; demo?: boolean; replay?: boolean; interface: string;
   backend?: string; fallback?: boolean; fallback_reason?: string;

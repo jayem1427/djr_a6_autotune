@@ -48,6 +48,7 @@ from .tuner import (
     OneClickTuner,
     RestRequest,
     StimulusRequest,
+    SweepRequest,
 )
 
 CouplingFn = Callable[[Dict[str, Any]], None]
@@ -125,6 +126,13 @@ class SimultaneousCoordinator:
                 for track in movers:
                     self._serve_move(track)
                 continue
+            sweepers = [t for t in active if isinstance(t.pending, SweepRequest)]
+            if sweepers:
+                # One axis at a time: a travel check that finds a stop must
+                # point at one axis, and the others are not moving yet.
+                for track in sweepers:
+                    self._serve_sweep(track)
+                continue
             resting = [t for t in active if isinstance(t.pending, RestRequest)]
             if resting:
                 self._serve_rest(resting)
@@ -172,6 +180,17 @@ class SimultaneousCoordinator:
             self._advance(track, exc=exc)
             return
         self._advance(track, None)
+
+    def _serve_sweep(self, track: _Track) -> None:
+        request: SweepRequest = track.pending
+        try:
+            answer = track.member.io.sweep(
+                request.stroke, request.feed, request.ferr_limit, self.cancel
+            )
+        except Exception as exc:  # noqa: BLE001 - the engine decides
+            self._advance(track, exc=exc)
+            return
+        self._advance(track, answer)
 
     def _serve_rest(self, resting: List[_Track]) -> None:
         seconds = max(max(t.pending.seconds for t in resting), 0.2)

@@ -192,6 +192,162 @@ static void limit_reason(char *buf, size_t len, const rd_slave *s, int k)
     rd_sb_str(&sb, ")");
 }
 
+/* ---- stall ("obstruction") detector ------------------------------------- */
+
+static void rt_stall_reset(rd_slave *s)
+{
+    s->stall_n = 0;
+    s->stall_run = 0;
+    s->stall_tracked = 0;
+}
+
+static void rt_stall_push(rd_slave *s)
+{
+    s->stall_cmd[s->stall_i] = s->cmd;
+    s->stall_pos[s->stall_i] = s->pos;
+    s->stall_tq[s->stall_i] = s->tq;
+    s->stall_i = (s->stall_i + 1) % RD_STALL_HIST;
+    if (s->stall_n < RD_STALL_HIST) s->stall_n++;
+}
+
+/* Displacement of the command (dc) and of the measured position (da) over
+ * the last n cycles, and whether the torque looks like an axis pushing
+ * against something: one sign over the whole stretch and not falling. An
+ * oscillating axis reverses its torque inside the window. Returns 0 when
+ * the history is shorter than n. Works on displacements, so it does not
+ * depend on the drive's velocity units or on the sign of 0x60F4. */
+static int rt_stall_window(const rd_slave *s, int n, double *dc, double *da, int *pushing)
+{
+    int i0 = (s->stall_i - 1 + RD_STALL_HIST) % RD_STALL_HIST;
+    int iw = (i0 - n + RD_STALL_HIST) % RD_STALL_HIST;
+    *dc = *da = 0.0;
+    *pushing = 1;
+    if (s->stall_n <= n) return 0;
+    *dc = s->stall_cmd[i0] - s->stall_cmd[iw];
+    *da = (double)(int32_t)((uint32_t)s->stall_pos[i0] - (uint32_t)s->stall_pos[iw]);
+    if (s->lay.tq >= 0) {
+        int pos = 0, neg = 0, now = s->stall_tq[i0], old = s->stall_tq[iw], k;
+        for (k = 0; k <= n; k++) {
+            int t = s->stall_tq[(i0 - k + RD_STALL_HIST) % RD_STALL_HIST];
+            if (t > s->stall_tq_floor) pos = 1;
+            if (t < -s->stall_tq_floor) neg = 1;
+        }
+        if (now < 0) now = -now;
+        if (old < 0) old = -old;
+        if ((pos && neg) || now <= s->stall_tq_floor || now * 10 < old * 9) *pushing = 0;
+    }
+    return 1;
+}
+
+/* One sample per cycle while a trajectory plays. Updates stall_run (cycles
+ * the axis has now been stalled) and stall_tracked. */
+static void rt_stall_sample(rd_slave *s, double *dc_out, double *da_out)
+{
+    double dc, da, adc;
+    int pushing;
+    rt_stall_push(s);
+    if (!rt_stall_window(s, s->stall_w, &dc, &da, &pushing)) {
+        s->stall_run = 0;
+        *dc_out = *da_out = 0.0;
+        return;
+    }
+    adc = fabs(dc);
+    *dc_out = dc;
+    *da_out = da;
+    if (adc < s->stall_min_move) {
+        /* The command is (nearly) at rest: a new stretch of motion starts
+         * after this, and the axis has to show again that it follows. */
+        s->stall_run = 0;
+        s->stall_tracked = 0;
+        return;
+    }
+    if (da * dc > 0.0 && fabs(da) >= 0.5 * adc) s->stall_tracked = 1;
+    s->stall_run = (fabs(da) <= 0.25 * adc && pushing) ? s->stall_run + 1 : 0;
+}
+
+/* At the moment the following-error trip fires: did the axis stop dead in
+ * the last few milliseconds? The full window is too slow for a fast move
+ * into a stop, where the trip comes within one window of the contact. */
+static int rt_stall_at_trip(const rd_slave *s, double *dc, double *da)
+{
+    int n = s->stall_w / 4, pushing;
+    if (n < 3) n = 3;
+    if (!s->stall_tracked) return 0;
+    if (s->stall_run >= 3) return rt_stall_window(s, s->stall_w, dc, da, &pushing);
+    if (!rt_stall_window(s, n, dc, da, &pushing)) return 0;
+    return fabs(*dc) >= s->stall_min_move * (double)n / (double)s->stall_w && fabs(*da) <= 0.25 * fabs(*dc) && pushing;
+}
+
+/* After a stop, while the drive holds position: an axis that still sits away
+ * from its command, does not close the gap and keeps pushing is held by
+ * something. Returns 1 once that has lasted five windows (100 ms). This is
+ * what catches a crash that the following-error trip stopped before the
+ * detector above could tell. */
+static int rt_stuck_after_stop(rd_slave *s, double *gap_out)
+{
+    double dc, da, gap = s->cmd - (double)s->pos, need;
+    int pushing;
+    need = s->ferr_trip > 0.0 ? 0.5 * s->ferr_trip : 8.0 * s->stall_min_move;
+    if (need < s->stall_min_move) need = s->stall_min_move;
+    *gap_out = gap;
+    if (fabs(gap) < need) {
+        rt_stall_reset(s);
+        return 0;
+    }
+    rt_stall_push(s);
+    if (!rt_stall_window(s, s->stall_w, &dc, &da, &pushing)) return 0;
+    s->stall_run = (fabs(dc) < 1.0 && fabs(da) <= 0.1 * fabs(gap) && pushing) ? s->stall_run + 1 : 0;
+    return s->stall_run >= 5 * s->stall_w;
+}
+
+/* Latch the obstruction stop. The blocked drive is disabled straight away:
+ * its command is ahead of where the axis can go, and holding it would keep
+ * the motor pushing at its torque limit. The other drives ramp down. */
+static void rt_obstruction(rd_bus *b, rd_slave *s, double dc, double da, int with_ferr, int after_stop)
+{
+    char msg[RD_REASON_LEN];
+    rd_sb sb;
+    rd_sb_init(&sb, msg, sizeof msg);
+    rd_sb_str(&sb, "obstruction slave ");
+    rd_sb_int(&sb, s->position);
+    if (after_stop) {
+        rd_sb_str(&sb, ": the axis is held ");
+        rd_sb_int(&sb, (int64_t)llrint(dc));
+        rd_sb_str(&sb, " counts short of its command after the stop");
+    } else {
+        rd_sb_str(&sb, ": the axis stopped moving (the command went ");
+        rd_sb_int(&sb, (int64_t)llrint(dc));
+        rd_sb_str(&sb, " counts while it moved ");
+        rd_sb_int(&sb, (int64_t)llrint(da));
+    }
+    if (s->lay.tq >= 0) {
+        rd_sb_str(&sb, ", torque ");
+        rd_sb_int(&sb, s->tq);
+    }
+    if (with_ferr) {
+        rd_sb_str(&sb, ", following error ");
+        rd_sb_int(&sb, s->ferr);
+    }
+    if (!after_stop) rd_sb_str(&sb, ")");
+    slave_error(s, msg);
+    if (b->stop_latched && b->stop_code == RD_STOP_FERR) {
+        /* The following-error stop was this crash: say so, also in the
+         * capture that is still being written. */
+        b->stop_code = RD_STOP_OBSTRUCTION;
+        rd_sb_init(&sb, b->stop_reason, sizeof b->stop_reason);
+        rd_sb_str(&sb, msg);
+        if (b->play && b->play->aborted) {
+            rd_sb_init(&sb, b->play->reason, sizeof b->play->reason);
+            rd_sb_str(&sb, msg);
+        }
+    }
+    rt_latch(b, RD_STOP_OBSTRUCTION, msg, 0);
+    s->mode = RD_MODE_HOLD;
+    s->vel = 0.0;
+    s->want_enable = 0;
+    rt_stall_reset(s);
+}
+
 /* ---- CiA402 ------------------------------------------------------------ */
 static void rt_cia402(rd_bus *b, rd_slave *s)
 {
@@ -543,6 +699,7 @@ static void rt_play_start(rd_bus *b, rd_cmd *c)
         s->mode = RD_MODE_PLAY;
         s->vel = 0.0;
         s->play_a_max = p->a_max[i];
+        rt_stall_reset(s);
     }
     p->phase = RD_PH_PRE;
     p->phase_i = 0;
@@ -654,6 +811,12 @@ static void rt_handle_cmd(rd_bus *b, rd_cmd *c)
     case RD_CMD_SET_CREEP:
         s->creep_step = c->d[0];
         s->creep_dist = c->d[1];
+        break;
+    case RD_CMD_SET_STALL:
+        if (c->i[0] > 0) s->stall_w = c->i[0];
+        if (c->i[1] > 0) s->stall_hold = c->i[1];
+        s->stall_min_move = c->d[0];
+        rt_stall_reset(s);
         break;
     case RD_CMD_PLAY_START: rt_play_start(b, c); break;
     case RD_CMD_PLAY_ABORT:
@@ -884,6 +1047,30 @@ static void rt_cycle(rd_bus *b, int64_t now)
             if (e > 2147483647.0) e = 2147483647.0;
             if (e < -2147483647.0) e = -2147483647.0;
             s->ferr = (int32_t)lrint(e);
+        }
+        if (in_op && s->op && s->cw == 0x000F && s->stall_min_move > 0.0) {
+            double dc = 0.0, da = 0.0;
+            int over = s->ferr_trip > 0.0 && fabs((double)s->ferr) > s->ferr_trip;
+            if (s->mode == RD_MODE_PLAY) {
+                rt_stall_sample(s, &dc, &da);
+                /* Stalled for the hold time, or stopped dead at the moment
+                 * the following-error trip fires: a blocked axis, not a
+                 * tuning result. */
+                if ((s->stall_tracked && s->stall_run >= s->stall_hold) || (over && rt_stall_at_trip(s, &dc, &da))) {
+                    rt_obstruction(b, s, dc, da, over, 0);
+                    continue;
+                }
+            } else if (s->mode == RD_MODE_HOLD && b->stop_latched && b->stop_code != RD_STOP_OBSTRUCTION &&
+                       b->stop_code != RD_STOP_HEARTBEAT) {
+                if (rt_stuck_after_stop(s, &dc)) {
+                    rt_obstruction(b, s, dc, 0.0, 0, 1);
+                    continue;
+                }
+            } else if (s->stall_n) {
+                rt_stall_reset(s);
+            }
+        } else if (s->stall_n) {
+            rt_stall_reset(s);
         }
         if (in_op && s->op && s->cw == 0x000F && s->ferr_trip > 0.0 && fabs((double)s->ferr) > s->ferr_trip) {
             rd_sb_init(&sb, msg, sizeof msg);

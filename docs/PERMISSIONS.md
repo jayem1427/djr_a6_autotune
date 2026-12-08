@@ -7,30 +7,80 @@ root and should not.
 
 ## Before anything else: one master at a time
 
-DJR A6 Autotune is its own EtherCAT master. It cannot share the port with LinuxCNC.
+DJR A6 Autotune is its own EtherCAT master. It cannot share the port with
+LinuxCNC. Close LinuxCNC, hand the port over, tune, hand it back.
+
+### With the handover helper (buttons, no terminal)
+
+Install it once (the installer's sudo steps print these with your paths):
+
+```sh
+sudo install -m 755 -o root -g root djr_a6_autotune/packaging/djr_a6_autotune-bus /usr/local/sbin/
+sudo visudo -cf djr_a6_autotune/packaging/djr_a6_autotune-bus.sudoers && \
+  sudo install -m 440 -o root -g root djr_a6_autotune/packaging/djr_a6_autotune-bus.sudoers /etc/sudoers.d/djr_a6_autotune-bus
+```
+
+After that:
+
+1. Close LinuxCNC. The app never does this for you, and it refuses to take
+   the bus while LinuxCNC runs.
+2. On the Connect screen press **Take the bus** (or `djr_a6_autotune bus take`).
+   It stops the IgH master, waits for the network port to come back, tells
+   NetworkManager to leave it alone and looks for the drives.
+3. When you are done press **Give back to LinuxCNC** (or
+   `djr_a6_autotune bus give`). It disconnects, then starts the IgH master.
+   It refuses while an axis is armed or a run is going.
+4. Start LinuxCNC and home.
+
+`djr_a6_autotune bus status` says who has the port.
+
+What the helper is, so you can judge it:
+
+- One bash script, root-owned, in `/usr/local/sbin`. The sudoers rule lets
+  members of the `realtime` group run it as root without a password, with
+  one of three fixed words: `status`, `take`, `give`.
+- It reads the port (MAC address) and the driver from `/etc/ethercat.conf`.
+  The caller cannot name an interface, a module or a command.
+- `take`: `systemctl stop ethercat`; if the port is still missing (a native
+  driver such as `ec_e1000e` whose stock driver did not come back), `modprobe`
+  of the stock driver named in `DEVICE_MODULES`; `nmcli device set <port>
+  managed no`; `ip link set <port> up`.
+- `give`: `rmmod` of a stock driver only if `take` loaded it, then
+  `systemctl start ethercat`. Stop and start, never `restart`.
+- The trade-off: anyone in the `realtime` group can stop and start the
+  EtherCAT master without a password. On a machine PC that is the person at
+  the machine. `take` refuses while LinuxCNC is running, so it cannot pull
+  the bus out from under a running job.
+- Re-run the first `install` line after updating the app; the installer says
+  when the installed copy is out of date.
+
+The script is tested against a fake `/etc`, `/sys` and stub commands
+(`tests/service/test_handover.py`). **It has not run on a real PC yet.**
+
+### By hand
 
 1. Close LinuxCNC.
 2. Stop the IgH master: `sudo systemctl stop ethercat` (or `sudo ethercatctl stop`).
 3. If the IgH master uses a **native** driver (this mill does: `ec_e1000e`),
    the port is not a normal network interface while that driver is loaded, and
-   DJR A6 Autotune will not see it. Stopping the service unloads it. If the port is
-   still missing afterwards, load the stock driver for the session:
+   DJR A6 Autotune will not see it. Stopping the service unloads it and loads
+   the stock driver again. If the port is still missing afterwards, load the
+   stock driver for the session:
 
    ```sh
    sudo modprobe e1000e
    ```
 
-   Going back: `sudo rmmod e1000e`, then `sudo systemctl start ethercat`. Use
-   stop → rmmod → start, not `restart` (see the repo's `docs/SETUP.md`).
+   Going back: `sudo rmmod e1000e` (only if you loaded it), then
+   `sudo systemctl start ethercat`. Use stop → rmmod → start, not `restart`
+   (see the repo's `docs/SETUP.md`).
 4. Tell NetworkManager to leave the port alone, or it will send DHCP and IPv6
    frames onto the EtherCAT wire:
    `nmcli device set <ifname> managed no`
 
-These commands need `sudo` and are yours to run; DJR A6 Autotune never tries.
-
 DJR A6 Autotune checks this itself. Scanning or connecting while the IgH master is
-loaded is refused with a message that names what it found and the command
-above. To ask without connecting:
+loaded is refused with a message that names what it found and what to
+press or type. To ask without connecting:
 
 ```sh
 ~/.local/lib/djr_a6_autotune/venv/bin/python3 -m djr_a6_autotune.bus.rt conflict <ifname>
@@ -44,6 +94,7 @@ through a bus check that cannot enable a drive, before anything moves.
 | Need | Why | Without it |
 |---|---|---|
 | `CAP_NET_RAW` | Open a raw packet socket on the EtherCAT port | Connect fails with a message that points here |
+| `CAP_NET_ADMIN` | Switch the EtherCAT port to promiscuous mode (the EtherCAT library, SOEM, does this when it opens the port and treats a refusal as a failure) | Connect fails with the same message |
 | `CAP_SYS_NICE` or an `rtprio` limit | `SCHED_FIFO` for the cyclic thread | Runs with normal scheduling; jitter is worse and the status shows "not real-time" |
 | `CAP_IPC_LOCK` or a `memlock` limit | `mlockall`, no page faults in the cyclic thread | Runs unlocked; the status says so |
 | Write access to `/dev/cpu_dma_latency` | Keep the CPU out of deep sleep states while connected | Skipped silently; on this PC the `performance` governor already helps |
@@ -73,18 +124,18 @@ inside the project's virtual environment, never to `/usr/bin/python3`:
 ```sh
 python3 -m venv --copies ~/djr_a6_autotune-venv        # --copies: a real file, not a symlink
 ~/djr_a6_autotune-venv/bin/pip install -e djr_a6_autotune
-sudo setcap cap_net_raw+ep ~/djr_a6_autotune-venv/bin/python3
+sudo setcap cap_net_raw,cap_net_admin+ep ~/djr_a6_autotune-venv/bin/python3
 getcap ~/djr_a6_autotune-venv/bin/python3              # check
 ```
 
 If you skip the limits file, add the other two to the same command:
-`sudo setcap cap_net_raw,cap_sys_nice,cap_ipc_lock+ep ~/djr_a6_autotune-venv/bin/python3`.
+`sudo setcap cap_net_raw,cap_net_admin,cap_sys_nice,cap_ipc_lock+ep ~/djr_a6_autotune-venv/bin/python3`.
 
 Trade-offs you should know about:
 
 - **Anything run with that interpreter gets the capability**, not just
   DJR A6 Autotune. `CAP_NET_RAW` lets a program sniff and forge packets on every
-  interface. Keep the venv owned by you, don't use it for other projects, and
+  interface, and `CAP_NET_ADMIN` lets it reconfigure them. Keep the venv owned by you, don't use it for other projects, and
   don't make it world-writable.
 - A binary with file capabilities runs in "secure execution" mode: the loader
   **ignores `LD_LIBRARY_PATH` and `LD_PRELOAD`**. DJR A6 Autotune loads its library by
@@ -100,8 +151,8 @@ Trade-offs you should know about:
 | Approach | Good | Bad |
 |---|---|---|
 | `sudo djr_a6_autotune` | Nothing to set up | The web server, the browser-facing code and every dependency run as root. Not recommended |
-| `systemd` unit with `AmbientCapabilities=CAP_NET_RAW CAP_SYS_NICE CAP_IPC_LOCK`, `User=you`, `LimitRTPRIO=90`, `LimitMEMLOCK=infinity` | No capability on any file; easy to switch on and off; clean logs | Needs a unit file; started with `systemctl`, not from a terminal |
-| One-off: `sudo capsh --caps='cap_net_raw,cap_sys_nice,cap_ipc_lock+eip cap_setpcap,cap_setuid,cap_setgid+ep' --keep=1 --user=$USER --addamb=cap_net_raw,cap_sys_nice,cap_ipc_lock -- -c 'djr_a6_autotune'` | No permanent change | Long command, needs `sudo` each time |
+| `systemd` unit with `AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN CAP_SYS_NICE CAP_IPC_LOCK`, `User=you`, `LimitRTPRIO=90`, `LimitMEMLOCK=infinity` | No capability on any file; easy to switch on and off; clean logs | Needs a unit file; started with `systemctl`, not from a terminal |
+| One-off: `sudo capsh --caps='cap_net_raw,cap_net_admin,cap_sys_nice,cap_ipc_lock+eip cap_setpcap,cap_setuid,cap_setgid+ep' --keep=1 --user=$USER --addamb=cap_net_raw,cap_net_admin,cap_sys_nice,cap_ipc_lock -- -c 'djr_a6_autotune'` | No permanent change | Long command, needs `sudo` each time |
 | A small separate helper binary that holds the capability | The capability is on a tiny program, not on Python | Not built: the core is a library loaded into the Python process today |
 
 If DJR A6 Autotune is later packaged for other people, the systemd unit is the one to

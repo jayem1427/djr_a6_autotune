@@ -1,4 +1,4 @@
-import type { Backup, CompareResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, TuneRequest } from './types';
+import type { Backup, BusHandover, CompareResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, TuneRequest } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -30,6 +30,9 @@ export const api = {
   connect: (setup?: MachineSetup) => call<StateEvent>('POST', '/api/connect', setup),
   disconnect: () => call<StateEvent>('POST', '/api/disconnect'),
   status: () => call<StateEvent>('GET', '/api/status'),
+  busHandover: () => call<BusHandover>('GET', '/api/bus'),
+  busTake: () => call<{ interface: string; handover: BusHandover }>('POST', '/api/bus/take'),
+  busGive: () => call<{ handover: BusHandover }>('POST', '/api/bus/give'),
   getSetup: () => call<MachineSetup>('GET', '/api/setup'),
   putSetup: (s: MachineSetup) => call<{ setup: MachineSetup; warnings: string[] }>('PUT', '/api/setup', s),
   importLinuxcnc: (ini_path: string) => call<MachineSetup>('POST', '/api/import/linuxcnc', { ini_path }),

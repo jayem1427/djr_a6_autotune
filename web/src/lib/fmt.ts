@@ -93,9 +93,9 @@ export const VERDICT_TEXT: Record<string, string> = {
   stable: 'Stable', ringing: 'Ringing', hf: 'High-frequency noise', fault: 'Fault',
 };
 
-export const PHASES = ['preflight', 'baseline', 'speed_ff', 'speed', 'notch', 'position', 'integral', 'feedforward', 'verify', 'finalize'];
+export const PHASES = ['preflight', 'baseline', 'sweep', 'speed_ff', 'speed', 'notch', 'position', 'integral', 'feedforward', 'verify', 'finalize'];
 export const PHASE_TEXT: Record<string, string> = {
-  preflight: 'Preflight', baseline: 'Baseline', rescue: 'Rescue', speed_ff: 'Speed feedforward', speed: 'Speed gain', notch: 'Notch',
+  preflight: 'Preflight', baseline: 'Baseline', sweep: 'Travel check', rescue: 'Rescue', speed_ff: 'Speed feedforward', speed: 'Speed gain', notch: 'Notch',
   position: 'Position gain', integral: 'Integral', feedforward: 'Feedforward', verify: 'Verify', finalize: 'Finalize',
 };
 
@@ -138,6 +138,8 @@ export function stopReason(r: string | undefined): string {
   const m = (r ?? '').match(/^limit (\S+) (neg|pos)$/);
   if (m) return `${m[1]} ${m[2] === 'neg' ? 'negative' : 'positive'} limit input tripped`;
   if (/^user/.test(r ?? '')) return 'Stop pressed';
+  const o = (r ?? '').match(/^obstruction slave (\d+)/);
+  if (o) return `the drive at position ${o[1]} ran into something and was switched off. Check its travel window against the real end stops`;
   return r || 'no reason given';
 }
 

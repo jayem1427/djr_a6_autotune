@@ -158,7 +158,7 @@ static int soem_sdo_read(rd_transport *tr, int pos, uint16_t idx, uint8_t sub, v
 static int soem_open_nic(soem_t *T, const char *ifname)
 {
     if (ecx_init(T->ctx, ifname) <= 0) {
-        rd_set_error("could not open network interface '%s' for EtherCAT. On Linux this needs CAP_NET_RAW "
+        rd_set_error("could not open network interface '%s' for EtherCAT. On Linux this needs CAP_NET_RAW and CAP_NET_ADMIN "
                      "(see docs/PERMISSIONS.md); on Windows it needs Npcap",
                      ifname);
         return RD_ERR_IO;

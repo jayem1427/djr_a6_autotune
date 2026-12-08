@@ -40,7 +40,9 @@ Nothing from LinuxCNC. The list is:
    from where it sits, and which drive input each limit switch is on. An
    existing LinuxCNC INI fills these in; without one you type them.
 6. **Room to move and a working E-stop.** Each axis needs its test stroke
-   clear on the positive side of where you arm it. There is no homing.
+   clear on the positive side of where you arm it. There is no homing. A run
+   starts by creeping the test stroke once (the travel check), so a window
+   that reaches an end stop is found slowly, but give it real room anyway.
 7. **LinuxCNC and the IgH master stopped** while the app is connected (next
    section). Only if the PC runs them at all.
 
@@ -60,11 +62,22 @@ One EtherCAT master per network port. The app refuses to scan or connect
 while `/dev/EtherCAT0` exists or a `linuxcnc` / `rtapi_app` process is
 running, and says so.
 
-- To use the app: close LinuxCNC, `sudo systemctl stop ethercat`.
-- To go back: Disconnect in the app, `sudo systemctl start ethercat`, start
-  LinuxCNC, home.
+- To use the app: close LinuxCNC, then press **Take the bus** on the Connect
+  screen.
+- To go back: press **Give back to LinuxCNC**, start LinuxCNC, home.
+- Closing the app does **not** give the bus back. Until you press Give (or
+  run `djr_a6_autotune bus give`), LinuxCNC will not start. A reboot gives it
+  back by itself when the `ethercat` service is enabled at boot (the usual
+  setup): nothing Take changes survives a restart.
+- Checked on a real machine (2026-12-08, IgH 1.6.8 with the native
+  `ec_e1000e` driver, four A6-EC drives): Take, scan and a run. Give has only
+  been run against a test setup so far.
 
-The exact commands, including the native-driver case, are in
+The buttons need the handover helper, installed once with two `sudo`
+commands the installer prints. Without it the same two steps are
+`sudo systemctl stop ethercat` and `sudo systemctl start ethercat` in a
+terminal. The app never closes LinuxCNC, and it will not take the bus while
+LinuxCNC is running. Details, including the native-driver case:
 [PERMISSIONS.md](PERMISSIONS.md) and [FIRST_RUN.md](FIRST_RUN.md).
 
 ## Who owns which setting

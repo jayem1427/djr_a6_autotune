@@ -60,6 +60,7 @@ from .config import (
     SCORE_RMS_WEIGHT,
     TOUCHABLE_KEYS,
     OneClickConfig,
+    sweep_feed_for,
 )
 from .frf import SensitivityReport, sensitivity
 from .journal import EventHook, TuneJournal
@@ -110,6 +111,16 @@ class MoveRequest:
 
     target: float
     feed: float
+
+
+@dataclass
+class SweepRequest:
+    """Creep the whole test stroke out and back once. Answer: the dict of
+    ``StandaloneTuneIO.sweep`` (``ok``, ``reason``, ``obstruction``, ...)."""
+
+    stroke: float  # signed, axis units from the current position
+    feed: float  # axis units per minute
+    ferr_limit: float  # axis units
 
 
 MeasureGen = Generator[Any, Any, "Measurement"]
@@ -379,6 +390,8 @@ class OneClickTuner:
             return self.io.capture_rest(request.seconds)
         if isinstance(request, MoveRequest):
             return self.io.move_to(request.target, request.feed)
+        if isinstance(request, SweepRequest):
+            return self.io.sweep(request.stroke, request.feed, request.ferr_limit, self._cancel)
         raise OneClickError(f"unknown engine request {request!r}")
 
     def steps(self) -> Generator[Any, Any, OneClickResult]:
@@ -402,6 +415,9 @@ class OneClickTuner:
                 k: self._baseline[k] for k in TOUCHABLE_KEYS if k in self._baseline
             }
             result.backup_name = self._save_backup_preset()
+
+            # Before anything is written or moves fast: is the stroke free?
+            yield from self._phase_sweep()
 
             if not self.cfg.dry_run:
                 prior_ferr, window = self.io.relax_ferr_window(self.cfg.ferr_window_tuning)
@@ -641,6 +657,77 @@ class OneClickTuner:
             direction=direction,
             spec=stim.describe(),
         )
+
+    def _phase_sweep(self) -> Generator[Any, Any, None]:
+        """Travel check: creep the test stroke out and back once.
+
+        A user who set the travel window past a real end stop finds out here,
+        at a few mm/s with a tight following-error stop, instead of at full
+        test speed. Whatever stops the sweep ends the run: nothing has been
+        written yet, and a fast move would hit the same thing harder.
+        """
+        cfg = self.cfg
+        if not cfg.sweep_enabled or not hasattr(self.io, "sweep"):
+            return
+        feed = sweep_feed_for(cfg)
+        # Lag of the position loop alone, v / Kp. Speed feedforward removes
+        # it at steady speed but not while a soft speed loop is still
+        # picking up the move, so it is not taken off here. The stall
+        # detector is what finds a stop; this limit is the backstop.
+        kp = float(self._baseline.get("pos_gain_rad_s") or 0.0)
+        lag = (feed / 60.0) / kp if kp > 0 else 0.0
+        limit = cfg.sweep_ferr if cfg.sweep_ferr > 0 else max(3.0 * lag + 0.02, 0.05)
+        limit = min(limit, self._abort_ferr)
+        stroke = self._signed_stroke
+        self._progress(
+            "sweep",
+            f"travel check: {stroke:+g} {self.unit} and back at F{feed:g} "
+            f"(stops at {limit:.3f} {self.unit} of following error)",
+        )
+        self._check_cancel()
+        answer = yield SweepRequest(stroke, feed, limit)
+        answer = answer or {}
+        if answer.get("cancelled") or self._cancel.is_set():
+            raise OneClickCancelled()
+        fs = float(answer.get("fs_hz") or 1000.0)
+        columns = {k: answer.get(k) for k in ("ferr", "torque_pct", "pos")}
+        if all(v is not None and len(v) for v in columns.values()):
+            self.journal.record_samples("sweep" if answer.get("ok") else "sweep_STOPPED", columns, fs)
+        legs = answer.get("legs") or {}
+        if answer.get("ok"):
+            self.journal.event(
+                "sweep",
+                "ok",
+                "travel check passed: the test stroke is free"
+                + "".join(
+                    f"; {leg} torque {v['torque_mean_pct']:+.1f}% mean, {v['torque_peak_pct']:.1f}% peak"
+                    for leg, v in legs.items()
+                ),
+                feed=feed,
+                ferr_limit=limit,
+                legs=legs,
+            )
+            return
+        where = answer.get("stopped_at")
+        at = f" at {where:+.3f} {self.unit} from the start" if where is not None else ""
+        why = str(answer.get("reason") or "the move was stopped")
+        if answer.get("obstruction"):
+            text = (
+                f"travel check stopped{at}: the axis hit something inside its test stroke "
+                f"({why}). Nothing was changed. Shorten the travel window or move the axis "
+                "away from the end stop, then clear the stop and arm it again"
+            )
+        else:
+            text = (
+                f"travel check stopped{at} on the {answer.get('leg') or 'first'} leg: {why}. "
+                "Nothing was changed. The axis could not follow a slow move over its test "
+                "stroke: look for a limit switch, a tight spot or a brake before tuning"
+            )
+        self.journal.event(
+            "sweep", "stopped", text, feed=feed, ferr_limit=limit, legs=legs,
+            obstruction=bool(answer.get("obstruction")), stopped_at=where,
+        )
+        raise OneClickError(text)
 
     def _read_baseline(self) -> None:
         values, failed = self.io.read_params()

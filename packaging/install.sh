@@ -62,13 +62,13 @@ print_steps() {
   note "the others make the timing good. Details: docs/PERMISSIONS.md"
   echo
 
-  if command -v getcap >/dev/null 2>&1 && [ -e "$py" ]; then caps=$(getcap "$py" 2>/dev/null || true); fi
-  if [[ "$caps" == *cap_net_raw* ]]; then
-    note "[done] raw-socket capability is on $py"
+  if [ -e "$py" ]; then caps=$(PATH=$PATH:/usr/sbin:/sbin getcap "$py" 2>/dev/null || true); fi
+  if [[ "$caps" == *cap_net_raw* && "$caps" == *cap_net_admin* ]]; then
+    note "[done] network capabilities are on $py"
   else
-    note "$n. Let DJR A6 Autotune's own Python open the EtherCAT port (raw socket):"
+    note "$n. Let DJR A6 Autotune's own Python open the EtherCAT port (raw socket, promiscuous mode):"
     echo
-    echo "       sudo setcap cap_net_raw+ep $py"
+    echo "       sudo setcap cap_net_raw,cap_net_admin+ep $py"
     echo
     note "   It is a private copy inside the install folder, not /usr/bin/python3."
     note "   Re-run this after any reinstall that recreates the venv."
@@ -89,25 +89,34 @@ print_steps() {
   fi
 
   if [ -e /etc/ethercat.conf ] || [ -e /dev/EtherCAT0 ] || command -v ethercat >/dev/null 2>&1; then
-    local native=""
-    native=$(lsmod 2>/dev/null | awk '$1 ~ /^ec_/ && $1 != "ec_master" && $1 != "ec_generic" {print $1; exit}')
-    note "$n. Each time, before connecting to real drives: this PC has the IgH EtherCAT"
-    note "   master (LinuxCNC). Only one master can own the port, so close LinuxCNC, then:"
-    echo
-    echo "       sudo systemctl stop ethercat"
-    if [ -n "$native" ]; then
-      local stock=${native#ec_}
-      echo "       sudo rmmod $native ec_master     # native driver hides the port"
-      echo "       sudo modprobe $stock"
-    fi
-    echo "       nmcli device set <port> managed no    # keep NetworkManager off the wire"
-    echo
-    if [ -n "$native" ]; then
-      note "   Going back to LinuxCNC: sudo rmmod ${native#ec_} ; sudo systemctl start ethercat"
+    local helper=/usr/local/sbin/djr_a6_autotune-bus rule=/etc/sudoers.d/djr_a6_autotune-bus
+    if [ -x "$helper" ] && [ -e "$rule" ] && cmp -s "$here/djr_a6_autotune-bus" "$helper"; then
+      note "[done] bus handover helper installed: the app's \"Take the bus\" and"
+      note "       \"Give back to LinuxCNC\" buttons work without a terminal"
     else
-      note "   Going back to LinuxCNC: sudo systemctl start ethercat"
+      note "$n. This PC has the IgH EtherCAT master (LinuxCNC). Only one master can own the"
+      note "   port. Install the handover helper once, and the app stops and starts the"
+      note "   master itself (buttons on the Connect screen, or: djr_a6_autotune bus take / give):"
+      echo
+      echo "       sudo install -m 755 -o root -g root $here/djr_a6_autotune-bus /usr/local/sbin/"
+      echo "       sudo visudo -cf $here/djr_a6_autotune-bus.sudoers && \\"
+      echo "         sudo install -m 440 -o root -g root $here/djr_a6_autotune-bus.sudoers $rule"
+      echo
+      note "   It lets members of the realtime group run that one script as root. The script"
+      note "   stops and starts the ethercat service (and the port's own network driver if"
+      note "   the service leaves it unloaded), and refuses while LinuxCNC is running."
+      note "   Re-run the first line after updating the app. Details: docs/PERMISSIONS.md"
+      n=$((n + 1))
+      echo
+      note "   Without it, each time before connecting to real drives: close LinuxCNC, then"
+      echo
+      echo "       sudo systemctl stop ethercat"
+      echo "       nmcli device set <port> managed no    # keep NetworkManager off the wire"
+      echo
+      note "   and to go back to LinuxCNC: sudo systemctl start ethercat"
+      note "   (Stopping the service puts a native driver's port back by itself. If the port"
+      note "   is still missing, see docs/PERMISSIONS.md.)"
     fi
-    note "   (If the master uses a native driver such as ec_e1000e, see docs/PERMISSIONS.md.)"
   fi
   echo
 }
@@ -175,6 +184,19 @@ else
   "$python" -m venv --copies "$venv"
   note "created"
 fi
+# One interpreter file. "venv --copies" writes python, python3 and python3.X
+# as three separate files, and a file capability (setcap cap_net_raw) sits on
+# one file only. Keep python3, make the others links to it. A copy that
+# already carries the capability becomes python3 (a rename keeps it).
+for f in "$venv"/bin/python "$venv"/bin/python3.*; do
+  [ -e "$f" ] && [ ! -L "$f" ] || continue
+  if [[ "$(PATH=$PATH:/usr/sbin:/sbin getcap "$f" 2>/dev/null || true)" == *cap_net_raw* ]] &&
+     [[ "$(PATH=$PATH:/usr/sbin:/sbin getcap "$venv/bin/python3" 2>/dev/null || true)" != *cap_net_raw* ]]; then
+    mv -f "$f" "$venv/bin/python3"
+  fi
+  ln -sfn python3 "$f"
+done
+
 pip() { "$venv/bin/python3" -m pip --disable-pip-version-check -q "$@"; }
 pip install --upgrade pip
 

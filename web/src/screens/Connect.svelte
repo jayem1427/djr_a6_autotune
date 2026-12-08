@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { api, msg } from '../lib/api';
   import { live } from '../lib/live.svelte';
   import { AXIS_NAMES, blankAxis, scanCache } from '../lib/draft.svelte';
   import { hex, num, revision, trim } from '../lib/fmt';
-  import type { MachineSetup, NetInterface, Slave } from '../lib/types';
+  import type { BusHandover, MachineSetup, NetInterface, Slave } from '../lib/types';
 
   const _props: { arg?: string } = $props();
 
@@ -21,7 +21,50 @@
   const bus = $derived(live.status?.bus);
   const connectedHere = $derived(live.connected && live.status?.interface === selected);
 
+  // On a PC that also runs LinuxCNC: who has the EtherCAT port right now.
+  let handover = $state<BusHandover | null>(null);
+  let handing = $state('');
+  let handoverError = $state('');
+  let givenBack = $state(false);
+  let poll: ReturnType<typeof setInterval> | undefined;
+  const shared = $derived(!!handover?.supported && !!handover?.relevant);
+  const blocked = $derived(shared && (handover?.holder === 'linuxcnc' || handover?.holder === 'master'));
+
+  async function refreshHandover() {
+    try { handover = await api.busHandover(); } catch { /* an older server: no handover */ }
+  }
+
+  async function takeBus() {
+    handing = 'take'; handoverError = ''; givenBack = false;
+    try {
+      const out = await api.busTake();
+      handover = out.handover;
+      interfaces = await api.interfaces();
+      await live.loadSetup();
+      if (out.interface && interfaces.some((i) => i.name === out.interface)) {
+        selected = out.interface;
+        await scan();
+      } else {
+        await find();
+      }
+    } catch (e) { handoverError = msg(e); await refreshHandover(); } finally { handing = ''; }
+  }
+
+  async function giveBus() {
+    handing = 'give'; handoverError = '';
+    try {
+      const out = await api.busGive();
+      handover = out.handover;
+      scanCache.slaves = null; tried = []; scanError = '';
+      givenBack = true;
+    } catch (e) { handoverError = msg(e); await refreshHandover(); } finally { handing = ''; }
+  }
+
+  onDestroy(() => clearInterval(poll));
+
   onMount(async () => {
+    refreshHandover();
+    poll = setInterval(() => { if (!handing && !live.connected) refreshHandover(); }, 3000);
     try {
       interfaces = await api.interfaces();
       selected = live.status?.interface || scanCache.iface || live.setup?.interface
@@ -129,14 +172,40 @@
         <path d="M184 33 H200" stroke-dasharray="3 4" /><text x="24" y="38" text-anchor="middle">PC</text>
       </svg>
       <h1>Find your drives</h1>
-      <p class="lede">Run the EtherCAT cable from this PC to the first drive and switch the drives on. If LinuxCNC is running on this PC, close it first.</p>
-      <div class="row center">
-        <button class="btn primary big" onclick={find} disabled={scanning || !interfaces.length}>
-          {scanning ? `Looking on ${looking}…` : tried.length || scanError ? 'Look again' : 'Find drives'}
-        </button>
-      </div>
+      {#if blocked && handover?.holder === 'linuxcnc'}
+        <p class="lede">LinuxCNC is running on this PC and is using the drives. Only one program can talk to them at a time.</p>
+        <p class="note warn left"><strong>Close LinuxCNC first.</strong> This app never closes it for you. This page notices when it is gone.</p>
+      {:else if blocked}
+        <p class="lede">LinuxCNC is closed, but its EtherCAT master still holds the network port the drives are on.</p>
+        {#if handover?.installed}
+          <div class="row center">
+            <button class="btn primary big" onclick={takeBus} disabled={!!handing || scanning}>
+              {handing === 'take' ? 'Taking the bus…' : 'Take the bus'}
+            </button>
+          </div>
+          <p class="small muted">Stops LinuxCNC's EtherCAT master and looks for the drives. Nothing moves. Give it back from this page before you start LinuxCNC again.</p>
+        {:else}
+          <p class="note warn left">{handover?.setup_hint} Until then, stop the master in a terminal: <span class="num">sudo systemctl stop ethercat</span></p>
+        {/if}
+      {:else}
+        <p class="lede">Run the EtherCAT cable from this PC to the first drive and switch the drives on.{#if !shared} If LinuxCNC is running on this PC, close it first.{/if}</p>
+        <div class="row center">
+          <button class="btn primary big" onclick={find} disabled={scanning || !interfaces.length || !!handing}>
+            {scanning ? `Looking on ${looking}…` : tried.length || scanError ? 'Look again' : 'Find drives'}
+          </button>
+        </div>
+      {/if}
+      {#if handoverError}<p class="note error left">{handoverError}</p>{/if}
+      {#if givenBack && handover?.holder !== 'free'}
+        <p class="note ok left">The bus is back with LinuxCNC's EtherCAT master. Start LinuxCNC and home before you trust positions.</p>
+      {/if}
       {#if sim && real.length}
         <button class="link" onclick={useSim} disabled={scanning}>No hardware here? Try it on the simulator</button>
+      {/if}
+      {#if shared && handover?.holder === 'free' && handover?.installed}
+        <button class="link" onclick={giveBus} disabled={!!handing || scanning}>
+          {handing === 'give' ? 'Giving the bus back…' : 'Done here? Give the bus back to LinuxCNC'}
+        </button>
       {/if}
 
       {#if slaves && !slaves.length && !tried.length}
@@ -187,9 +256,18 @@
       </div>
       <span class="spacer"></span>
       {#if live.connected}
+        {#if shared && handover?.installed && !live.status?.sim}
+          <button class="btn" onclick={giveBus} disabled={working || live.tuning || !!handing || live.axes.some((a) => a.armed)}
+            title={live.axes.some((a) => a.armed) ? 'Disarm every axis first' : "Disconnects, then starts LinuxCNC's EtherCAT master again"}>
+            {handing === 'give' ? 'Giving back…' : 'Give back to LinuxCNC'}
+          </button>
+        {/if}
         <button class="btn" onclick={disconnect} disabled={working || live.tuning} title="Disables every drive and lets go of the network card">Disconnect</button>
         <a class="btn primary big" href="#/setup">Continue to set up</a>
       {:else}
+        {#if shared && handover?.installed && handover?.holder === 'free' && !interfaces.find((i) => i.name === selected)?.is_sim}
+          <button class="btn" onclick={giveBus} disabled={working || !!handing}>{handing === 'give' ? 'Giving back…' : 'Give back to LinuxCNC'}</button>
+        {/if}
         <button class="btn" onclick={startOver} disabled={working}>Look somewhere else</button>
         <button class="btn primary big" onclick={connect} disabled={working || !selected || (slaves !== null && !drives.length)}>
           {working ? 'Connecting…' : 'Connect'}
@@ -197,6 +275,7 @@
       {/if}
     </div>
     {#if connectError}<p class="note error gap">{connectError}</p>{/if}
+    {#if handoverError}<p class="note error gap">{handoverError}</p>{/if}
     {#if !live.connected}
       <p class="small muted gap">Connecting makes this app the EtherCAT master on that card. It does not enable a drive or change a setting.</p>
     {/if}

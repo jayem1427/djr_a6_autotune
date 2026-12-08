@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 import numpy as np
 
-from ..contracts import AxisSetup, AxisSnapshot, BusSnapshot, Capture, MotionBus
+from ..contracts import AxisSetup, AxisSnapshot, BusSnapshot, Capture, MotionBus, is_obstruction
 from ..drives.base import DriveProfile
 from .config import OneClickConfig, StimulusSpec
 from .trajectory import build_stimulus, scurve_move
@@ -34,6 +34,9 @@ BackupFn = Callable[[str, str], str]  # (label, notes) -> backup id
 
 PRE_S = 0.05  # captured before the first trajectory sample
 POST_S = 0.05  # captured after the last (the stimulus has its own settle)
+# After a following-error stop the core watches whether the axis is held
+# short of its command (docs/CORE.md, "Obstruction"). That takes about 0.15 s.
+OBSTRUCTION_WAIT_S = 0.35
 # Start-point drift (fraction of the stroke) tolerated before a stimulus.
 START_TOLERANCE = 0.01
 
@@ -404,6 +407,11 @@ class StandaloneTuneIO:
         )
         capture = self._play_blocking({self.slave: traj})
         if capture.aborted:
+            blocked = self.obstruction(capture, abort_ferr)
+            if blocked:
+                raise TuneIOError(
+                    f"axis {self.axis.name} is blocked on the way back to its start point: {blocked}"
+                )
             if abort_ferr is not None and self.tripped(capture, abort_ferr) is not None:
                 raise StartPointAbort(capture)
             raise TuneIOError(
@@ -422,6 +430,40 @@ class StandaloneTuneIO:
         if over.size == 0:
             return None
         return float(self.counts_to_units(capture.ferr[self.slave][over[0]]))
+
+    def obstruction(self, capture: Capture, abort_ferr: Optional[float] = None) -> str:
+        """The bus's obstruction message if this aborted move was a blocked
+        axis (a hard stop, a crash), else "".
+
+        The core says so in the abort reason when it can tell during the
+        move. A fast move into a stop trips the following-error limit first;
+        the core then renames the stop once it has seen the axis held short
+        of its command, so after such a trip this waits for that verdict.
+        """
+        if not capture.aborted:
+            return ""
+        if is_obstruction(capture.abort_reason):
+            return str(capture.abort_reason)
+        if getattr(self.bus, "is_fake", False):
+            return ""
+        deadline = time.monotonic() + OBSTRUCTION_WAIT_S
+        while True:
+            try:
+                bus_snap, snap = axis_snapshot(self.bus, self.slave)
+            except Exception:  # noqa: BLE001 - no verdict is not a verdict
+                return ""
+            if is_obstruction(bus_snap.stop_reason):
+                return str(bus_snap.stop_reason)
+            if is_obstruction(snap.last_error):
+                return str(snap.last_error)
+            if not bus_snap.stop_latched or not snap.enabled or snap.fault:
+                return ""
+            gap = abs(float(snap.cmd_counts) - float(snap.pos_counts))
+            if abort_ferr is not None and gap < 0.25 * abs(abort_ferr) * self.cpu:
+                return ""  # it caught up with the command: nothing holds it
+            if time.monotonic() >= deadline:
+                return ""
+            time.sleep(0.01)
 
     def extract(
         self,
@@ -462,7 +504,18 @@ class StandaloneTuneIO:
             self._no_motion = True
             meta.update(aborted=True, abort_reason="cancelled")
             return samples, meta
+        blocked = self.obstruction(capture, abort_ferr)
         _, snap = axis_snapshot(self.bus, self.slave)
+        if blocked:
+            # Never a tuning outcome: retrying would drive into it again.
+            meta["machine_fault"] = True
+            meta["obstruction"] = True
+            meta["abort_reason"] = blocked
+            meta["machine_state"] = (
+                f"{blocked}. The axis hit something inside its test stroke: check the "
+                "travel window against the real end stops"
+            )
+            return samples, meta
         if capture.aborted:
             trip = self.tripped(capture, abort_ferr)
             if trip is not None:
@@ -538,6 +591,89 @@ class StandaloneTuneIO:
         meta["during"] = "return to start"
         self.recover(meta)
         return samples, meta
+
+    # -- slow sweep of the test stroke ---------------------------------------
+
+    def sweep(
+        self,
+        signed_stroke: float,
+        feed: float,
+        ferr_limit: float,
+        cancel: Optional[threading.Event] = None,
+    ) -> Dict[str, Any]:
+        """Creep the whole test stroke out and back once, with a tight
+        following-error stop, before anything moves fast.
+
+        Returns ``{"ok", "reason", "obstruction", "cancelled", "leg",
+        "stopped_at", "ferr", "torque_pct", "pos", "fs_hz", "legs"}``.
+        ``pos`` is the measured position in axis units from the start point,
+        ``stopped_at`` where the command was when a leg was cut short.
+        ``legs`` has the mean and peak torque of each direction. A failed
+        sweep leaves the bus stop latched and moves nothing more.
+        """
+        _, snap = axis_snapshot(self.bus, self.slave)
+        start = float(snap.cmd_counts)
+        far = start + float(self.units_to_counts(signed_stroke))
+        speed = max(abs(feed) / 60.0, 1e-6)
+        speed = min(speed, self.axis.max_vel)
+        accel = min(self.axis.max_accel, speed / 0.05)  # at least 50 ms to reach the creep speed
+        out: Dict[str, Any] = {
+            "ok": False, "reason": "", "obstruction": False, "cancelled": False, "leg": "",
+            "stopped_at": None, "fs_hz": 1.0 / self.dt(), "legs": {},
+        }
+        ferr_parts, torque_parts, pos_parts = [], [], []
+        self.arm_measure(ferr_limit)
+        try:
+            for leg, a, b in (("out", start, far), ("back", far, start)):
+                if cancel is not None and cancel.is_set():
+                    self._no_motion = True
+                    out.update(cancelled=True, reason="cancelled", leg=leg)
+                    return out
+                traj = scurve_move(
+                    a, b, speed * self.cpu, accel * self.cpu, self.axis.max_jerk * self.cpu, self.dt()
+                )
+                if traj.size < 2:
+                    continue
+                capture = self._play_blocking({self.slave: traj}, cancel)
+                ferr = self.counts_to_units(np.asarray(capture.ferr[self.slave], dtype=float))
+                torque = self.sign * np.asarray(
+                    self.profile.torque_pct(np.asarray(capture.torque[self.slave], dtype=float))
+                )
+                pos = self.counts_to_units(np.asarray(capture.pos[self.slave], dtype=float) - start)
+                ferr_parts.append(ferr)
+                torque_parts.append(torque)
+                pos_parts.append(pos)
+                if torque.size:
+                    out["legs"][leg] = {
+                        "torque_mean_pct": float(np.mean(torque)),
+                        "torque_peak_pct": float(np.max(np.abs(torque))),
+                        "ferr_peak": float(np.max(np.abs(ferr))) if ferr.size else 0.0,
+                    }
+                if cancel is not None and cancel.is_set():
+                    self._no_motion = True
+                    out.update(cancelled=True, reason="cancelled", leg=leg)
+                    return out
+                if capture.aborted:
+                    blocked = self.obstruction(capture, ferr_limit)
+                    cmd = np.asarray(capture.cmd[self.slave], dtype=float)
+                    out.update(
+                        leg=leg,
+                        obstruction=bool(blocked),
+                        reason=blocked or str(capture.abort_reason or "the bus stopped the move"),
+                        stopped_at=float(self.counts_to_units(cmd[-1] - start)) if cmd.size else None,
+                    )
+                    return out
+            out["ok"] = True
+            self._home_counts = start  # every stimulus starts here
+            return out
+        finally:
+            out["ferr"] = np.concatenate(ferr_parts) if ferr_parts else np.zeros(0)
+            out["torque_pct"] = np.concatenate(torque_parts) if torque_parts else np.zeros(0)
+            out["pos"] = np.concatenate(pos_parts) if pos_parts else np.zeros(0)
+            try:
+                self.bus.set_ferr_trip(self.slave, float(self.axis.ferr_trip) * self.cpu)
+            except Exception:  # noqa: BLE001 - the next move sets its own trip
+                pass
 
     def rest_from_capture(self, capture: Capture) -> Dict[str, Any]:
         t = np.asarray(capture.t, dtype=float)

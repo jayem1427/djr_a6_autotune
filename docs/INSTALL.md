@@ -74,7 +74,7 @@ and marks the ones already done. `install.sh --steps` prints them again.
    Required.
 
    ```sh
-   sudo setcap cap_net_raw+ep ~/.local/lib/djr_a6_autotune/venv/bin/python3
+   sudo setcap cap_net_raw,cap_net_admin+ep ~/.local/lib/djr_a6_autotune/venv/bin/python3
    ```
 
 2. **Real-time priority and locked memory.** Recommended; without it the app
@@ -86,11 +86,20 @@ and marks the ones already done. `install.sh --steps` prints them again.
    sudo usermod -aG realtime $USER      # then log out and in again
    ```
 
-3. **Free the port, each time.** Only if the PC also runs LinuxCNC with the
-   IgH EtherCAT master: close LinuxCNC and `sudo systemctl stop ethercat`
-   before connecting. If the master uses a native driver (`ec_e1000e` and
-   similar), the port is hidden until the stock driver is loaded; the
-   installer detects this and prints the `rmmod` / `modprobe` pair.
+3. **Bus handover helper.** Only if the PC also runs LinuxCNC with the IgH
+   EtherCAT master. Lets the app stop and start that master itself, with the
+   **Take the bus** and **Give back to LinuxCNC** buttons, so nobody needs a
+   terminal after this. Recommended; what it is and what it may do is in
+   [PERMISSIONS.md](PERMISSIONS.md).
+
+   ```sh
+   sudo install -m 755 -o root -g root djr_a6_autotune/packaging/djr_a6_autotune-bus /usr/local/sbin/
+   sudo visudo -cf djr_a6_autotune/packaging/djr_a6_autotune-bus.sudoers && \
+     sudo install -m 440 -o root -g root djr_a6_autotune/packaging/djr_a6_autotune-bus.sudoers /etc/sudoers.d/djr_a6_autotune-bus
+   ```
+
+   Without it: close LinuxCNC and `sudo systemctl stop ethercat` before
+   connecting, `sudo systemctl start ethercat` afterwards.
 
 ### 5. Run it on real drives
 
@@ -117,6 +126,7 @@ place. Your setup, backups and run history live in `~/.config/djr_a6_autotune` a
 ```sh
 djr_a6_autotune/packaging/install.sh --uninstall
 sudo rm /etc/security/limits.d/99-djr_a6_autotune.conf     # if you installed it
+sudo rm /etc/sudoers.d/djr_a6_autotune-bus /usr/local/sbin/djr_a6_autotune-bus   # the handover helper
 ```
 
 ## Windows
@@ -147,7 +157,7 @@ core library needs Npcap's `wpcap.dll` to load. More in
 |---|---|
 | Installer: "the core did not build" | Read the last lines it printed, or `~/.local/lib/djr_a6_autotune/build.log`. With no internet the SOEM download fails: use `--sim-only` |
 | Installer: "Missing packages" | Run the one command it prints, then the installer again |
-| Connect fails with a permissions message | Step 1 above was skipped, or the environment was recreated since. `getcap ~/.local/lib/djr_a6_autotune/venv/bin/python3` should show `cap_net_raw=ep` |
+| Connect fails with a permissions message | Step 1 above was skipped, or the environment was recreated since. `/usr/sbin/getcap ~/.local/lib/djr_a6_autotune/venv/bin/python3` should show `cap_net_admin,cap_net_raw=ep` (both: with only `cap_net_raw` the message is the same) |
 | `setcap` says "Operation not supported" | Your home folder is on a filesystem mounted `nosuid` or without extended attributes. Install elsewhere: `DJR_A6_AUTOTUNE_PREFIX=/opt/djr_a6_autotune` (a folder you own) |
 | The EtherCAT port is not in the list | Another master owns it. Close LinuxCNC and stop the IgH master (step 3) |
 | Jitter in the top bar is in the hundreds of µs | Step 2 was skipped, or you have not logged out and in since. `ulimit -r` should print 90 |

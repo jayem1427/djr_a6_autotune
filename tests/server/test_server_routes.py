@@ -420,3 +420,14 @@ def test_rigidity_readout_route_reads_presets_and_changes_nothing():
             await h.post("/api/axes/X/arm")
             await h.post("/api/axes/X/rigidity", expect=409)
     run(go())
+
+
+def test_bus_handover_routes_on_a_server_with_no_real_bus():
+    async def go():
+        async with Harness() as h:
+            state = await h.get("/api/bus")
+            assert state["supported"] is False and state["holder"] == "free"
+            err = await h.post("/api/bus/take", {}, expect=400)
+            assert "no real bus" in err["error"]
+            await h.post("/api/bus/give", {}, expect=400)
+    run(go())

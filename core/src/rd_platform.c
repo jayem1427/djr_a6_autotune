@@ -323,6 +323,9 @@ int rd_find_master_conflict(const char *ifname, char *msg, size_t len)
         struct dirent *e;
         while ((e = readdir(d)) != NULL) {
             if (strncmp(e->d_name, "ec_", 3) != 0) continue;
+            /* ec_sys is the kernel's ACPI embedded-controller debug module
+             * (built in on Debian), nothing to do with EtherCAT. */
+            if (strcmp(e->d_name, "ec_sys") == 0) continue;
             if (strcmp(e->d_name, "ec_master") == 0) {
                 master = 1;
             } else if (!native[0]) {

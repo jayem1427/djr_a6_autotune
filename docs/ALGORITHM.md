@@ -41,6 +41,7 @@ chapters of the drive manuals [5] [6] [8].
 
 | Step | What it does | Number | Basis |
 |---|---|---|---|
+| Travel check | Creep the whole test stroke out and back once, before anything is written | `sweep_feed`: a tenth of the test speed, at most 300 units/min | Ours. See "Travel check" |
 | Baseline | 1 warm-up move, then 3 scored moves. Their spread sets the smallest change that counts | `noise_k` 2 × spread, at least 3 % | Ours. Plain repeat-measurement practice |
 | Score | peak + 2 × RMS of following error over the move | `SCORE_RMS_WEIGHT` 2 | Ours. See "The score" |
 | Speed feedforward, first pass | Step toward zero lag at steady speed | 25 points per step, limit 100 % | Physics of the loop [2]; start at 100 % [7]; overshoot [3] |
@@ -54,6 +55,44 @@ chapters of the drive manuals [5] [6] [8].
 | Torque feedforward | × 1.15 up, else down, only if the drive has it on | `ff_step_ratio` 1.15 | Acceleration feedforward [3] [10]. Step size is ours |
 | Verify | Final move plus 1 s at rest. Back off 25 % once, else restore | `backoff_ratio` 0.75 | Ours |
 | Sensitivity peak Ms | Measured on every move, reported, not used to decide | `ms_max` 0 (off) | Ms 1.2 to 2.0 [11] [12]. See the warning under "Ms" |
+
+## Travel check
+
+The app does not home, so it only knows the travel window the user typed in.
+If that window reaches past a real end stop, the first fast test move would
+be the one to find out. So before the baseline, and before a single
+parameter is written, the tuner creeps the whole test stroke out and back
+once.
+
+- **Speed:** a tenth of the test speed, at most 300 units/min (`sweep_feed`
+  sets it). On the mill's default 8 mm stroke that is 4.7 mm/s and about 4 s.
+- **What stops it:** the core's stall detector (`CORE.md`, "Obstruction"),
+  which on the simulator finds a hard stop with the command less than 0.3 mm
+  past it, and a following-error limit of three times the position-loop lag
+  at that speed (v / Kp) plus 0.02, at least 0.05 (`sweep_ferr`). The limit
+  is a backstop; it is loose on purpose so that a soft, untuned loop passes.
+- **If anything stops it, the run ends.** The message says where
+  ("travel check stopped at +3.98 mm from the start") and whether the axis
+  hit something or just could not follow. Nothing has been changed, and the
+  blocked drive has been switched off so it is not left pushing.
+- The trace is saved with the run (`NN_sweep.csv`: following error, torque
+  and position), and the journal has the mean and peak torque of each
+  direction. That is the friction and gravity along the stroke, measured
+  for free.
+
+`sweep_enabled` false skips it. Do that only for a stroke you have just
+checked another way.
+
+After the travel check, a move that hits something is still caught: the
+core latches an obstruction, and the tuner treats that as a machine fault,
+not as a tuning step. It puts the starting values back and stops. It never
+retries a move that ended in an obstruction. (Before this, a crash that
+tripped the following-error limit counted as "this gain was unstable", and
+the ladder would have tried the same stroke again with a lower gain.)
+
+The verify points of `verify_offsets` are outside the checked stroke and are
+not swept. All of this is ours; the tests are
+`tests/core/test_travel_check.py`.
 
 ## Speed feedforward
 
@@ -298,6 +337,9 @@ It trades efficiency for being easy to follow in a log and easy to stop.
 ## Honest list of what has no source
 
 - Step sizes: 1.25, 1.2, 0.7, 1.15, 25 points.
+- The travel check speed and its following-error limit, and every threshold
+  of the stall detector (20 ms window, a quarter of the commanded travel,
+  10 ms hold).
 - The score, and its weight of 2.
 - The ringing thresholds (peak 4 × floor, 35 % high-frequency energy).
 - Notch width 5 % and depth 10 %.

@@ -107,7 +107,8 @@ _ERROR_CLASS = {
 # C structs (must match core/include/djr_a6_autotune_rt.h; checked with rd_sizeof)
 # --------------------------------------------------------------------------
 
-RD_ABI_VERSION = 2
+RD_ABI_VERSION = 3
+STOP_OBSTRUCTION = 10  # rd_stop_code: the axis stopped moving while the command went on
 RD_MAX_SLAVES = 16
 RD_MAX_PDO_ENTRIES = 24
 RD_MAX_LIMIT_INPUTS = 8
@@ -369,6 +370,7 @@ def _declare(lib: C.CDLL) -> None:
         "rd_set_max_step": (C.c_int, [p, C.c_int, C.c_double]),
         "rd_set_stop_decel": (C.c_int, [p, C.c_int, C.c_double]),
         "rd_set_limit_creep": (C.c_int, [p, C.c_int, C.c_double, C.c_double]),
+        "rd_set_stall": (C.c_int, [p, C.c_int, C.c_int, C.c_int, C.c_double]),
         "rd_play": (
             C.c_int,
             [p, i32p, C.POINTER(dp), C.POINTER(C.c_int64), C.c_int, C.c_double, C.c_double, i32p, C.c_int,
@@ -923,6 +925,20 @@ class RtBus:
         """Allow a slow move off an active ``both`` limit input (see docs/CORE.md)."""
         with self._use() as h:
             self._check(self._lib.rd_set_limit_creep(h, int(slave), float(step_counts), float(max_distance_counts)))
+
+    def set_stall(
+        self, slave: int, min_move_counts: float, window_us: int = 0, hold_us: int = 0
+    ) -> None:
+        """Stall ("obstruction") detector of one drive (see docs/CORE.md).
+
+        ``min_move_counts`` is how far the command has to go per window before
+        the axis is judged at all; 0 switches the detector off. ``window_us``
+        and ``hold_us`` of 0 keep the core's defaults (20 ms and 10 ms).
+        """
+        with self._use() as h:
+            self._check(
+                self._lib.rd_set_stall(h, int(slave), int(window_us), int(hold_us), float(min_move_counts))
+            )
 
     # -- motion + capture -----------------------------------------------------
 

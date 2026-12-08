@@ -53,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: shellcheck
-        run: shellcheck packaging/install.sh core/build.sh
+        run: shellcheck packaging/install.sh packaging/djr_a6_autotune-bus core/build.sh
       - uses: actions/setup-node@v5
         with:
           node-version: 22

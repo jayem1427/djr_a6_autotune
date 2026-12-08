@@ -40,7 +40,14 @@ the names.
 DJR A6 Autotune is its own EtherCAT master. It never shares the port with LinuxCNC.
 
 1. Close LinuxCNC.
-2. Stop the IgH master. These need your password, so run them yourself:
+2. Stop the IgH master. With the handover helper installed (`INSTALL.md`,
+   step 4.3) this is one command, or the **Take the bus** button in the app:
+
+   ```sh
+   djr_a6_autotune bus take
+   ```
+
+   It prints the port it freed. Without the helper, run it yourself:
 
    ```sh
    sudo systemctl stop ethercat
@@ -55,8 +62,10 @@ DJR A6 Autotune is its own EtherCAT master. It never shares the port with LinuxC
 **Pass:** it prints `No other EtherCAT master found: the bus is free.`
 
 If it does not, it prints what it found and the command that fixes it. On this
-mill the IgH master uses the native `ec_e1000e` driver, so after the stop the
-port may be missing from `rd list` altogether. Then:
+mill the IgH master uses the native `ec_e1000e` driver. Stopping the service
+loads the stock driver again; `bus take` also checks that the port came back
+and takes it away from NetworkManager. By hand, if the port is missing from
+`rd list`:
 
 ```sh
 sudo modprobe e1000e
@@ -145,7 +154,8 @@ On the A6-EC the word is PDO `0x2040:05` and DI *n* is bit *n − 1*. This mill:
 | X limit (one input, both ends) | slave 0 DI5 | 4 | X limit, side `both` |
 | Y limit | slave 0 DI1 | 0 | Y limit, side `both`, **source: slave 0** |
 | X home | slave 0 DI2 | 1 | not a limit |
-| Y and Z home (shared bus) | slave 1 DI4 | 3 | not a limit |
+| Y home | slave 1 DI4 | 3 | not a limit |
+| Z home | slave 2 DI2 | 1 | not a limit |
 | Software E-stop (normally closed) | slave 3 DI1 | 0 | optional: a `both` input on every axis, source slave 3 |
 | Z limit | none | | Z has no limit input: rely on soft limits and short moves |
 
@@ -197,9 +207,20 @@ One axis at a time, A first.
    plot shows position following command.
 2. Press Stop during a longer slow move. **Pass:** a smooth ramp to rest, the
    stop is latched and has to be cleared.
-3. Close the browser tab or kill the app during a slow move (heartbeat test).
-   **Pass:** the axis ramps down within about half a second and the drive is
-   disabled.
+3. Close the app during a slow move: Ctrl+C in its terminal, or `kill` its
+   process. **Pass:** the axis ramps down within about half a second and the
+   drive is disabled.
+
+   Closing the browser tab is **not** a stop: the server keeps running and
+   keeps feeding the core's heartbeat, so a move or a tuning run carries on.
+   Use the Stop button. A crash or `kill -9` of the whole process stops the
+   frames with it; the drives then react on their own (bus fault), without
+   the core's ramp. The heartbeat itself covers the case in between, where
+   the process lives but its Python side hangs (`tests/core/test_safety.py`).
+4. Block the axis by hand on a slow jog if you can do it safely (a wooden
+   block against a stop, lowest speed), or skip this and rely on the
+   simulator tests. **Pass:** the move ends with `obstruction slave N`, the
+   drive is switched off, and nothing pushes.
 
 ## Stage 6: limits for real
 
@@ -223,18 +244,30 @@ move is refused for that reason.
 
 ![A run in progress](screenshots/10-tune-running-1920.png)
 
-Only now. Start with A, then X. Keep the first amplitudes small. Z needs a
+Only now. Start with A, then X. Keep the first amplitudes small. Every run
+begins with the travel check: the axis creeps its test stroke out and back
+once before anything fast happens or anything is written. If it stops there,
+read the message: it says where, and whether the axis hit something. Z needs a
 listener: the tuner cannot hear a whine above 500 Hz in 1 ms data, and Z's
 last automatic tune whined. Keep Z's backup preset at hand.
 
 ## Giving the bus back to LinuxCNC
 
-1. Disconnect in the app (the drives are disabled and the bus goes to INIT).
-2. ```sh
-   sudo rmmod e1000e                       # only if you loaded it in stage 0
-   sudo systemctl start ethercat
-   ```
-3. Start LinuxCNC as usual. Home before trusting positions.
+Press **Give back to LinuxCNC** on the Connect screen, or:
+
+```sh
+djr_a6_autotune bus give
+```
+
+It disconnects (the drives are disabled and the bus goes to INIT) and starts
+the IgH master. Then start LinuxCNC as usual. Home before trusting positions.
+
+By hand, without the helper: Disconnect in the app, then
+
+```sh
+sudo rmmod e1000e                       # only if you loaded it in stage 0
+sudo systemctl start ethercat
+```
 
 Use stop, then start. Never `restart` (see the repo's `docs/SETUP.md`).
 
