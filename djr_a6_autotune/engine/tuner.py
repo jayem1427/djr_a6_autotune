@@ -10,11 +10,17 @@ run on the machine on 2026-11-27) with the LinuxCNC parts replaced by a
                 for the run, one unscored warm-up move, then N repeats whose
                 spread sets the smallest improvement that counts
     RESCUE      if the baseline already rings: notch or soften until stable
+    SPEED FF    first pass: raise speed feedforward until the velocity lag
+                v/Kp is gone or the axis starts to run past the target. Done
+                before the ladders because that lag otherwise hides what
+                they measure.
     SPEED       climb the speed loop gain until the stability gate trips or
                 improvement stalls; on a ring, settle at margin_ratio x the
                 first ringing gain. A clear resonance gets one notch attempt.
     POSITION    climb the position loop gain toward ~2x the speed gain
     INTEGRAL    tighten the speed integral while RMS improves
+    SPEED FF    second pass: trim speed feedforward against the final gains,
+                then try its filter one step either way
     FEEDFORWARD hill-climb torque FF (only if the drive already has it on)
     VERIFY      re-measure (plus a standstill noise check); back off once,
                 salvage the best stable step, or restore the baseline
@@ -41,7 +47,7 @@ from __future__ import annotations
 import math
 import re
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Callable, Dict, Generator, List, Optional, Tuple
 
@@ -57,6 +63,7 @@ from .config import (
 )
 from .frf import SensitivityReport, sensitivity
 from .journal import EventHook, TuneJournal
+from .tracking import TrackingMetrics, tracking_metrics
 from .resonance import ResonanceReport, analyze_ferr_resonance, suggest_manual_notch
 
 ProgressFn = Callable[[str, str, Optional[int], Optional[int]], None]
@@ -132,6 +139,7 @@ class Measurement:
     ms: Optional[float] = None  # sensitivity peak
     f_ms_hz: Optional[float] = None
     gains: Dict[str, float] = field(default_factory=dict)
+    tracking: Optional[TrackingMetrics] = None  # during the move / after the stop
 
     def summary(self) -> str:
         gate = "UNSTABLE" if self.unstable else "stable"
@@ -140,6 +148,11 @@ class Measurement:
         return (
             f"{self.label}: peak={self.peak:.5f} rms={self.rms:.5f} "
             f"score={self.score:.5f} {gate}{dom}{tq}"
+            + (
+                f" lag={self.tracking.cruise_lag:+.5f} over={self.tracking.overshoot:.5f}"
+                if self.tracking is not None
+                else ""
+            )
             + (f" [{self.unstable_why}]" if self.unstable else "")
         )
 
@@ -155,13 +168,18 @@ class Measurement:
         return "ringing"
 
     def metrics(self) -> Dict[str, Any]:
-        return {
+        out: Dict[str, Any] = {
             "ferr_rms": self.rms,
             "ferr_peak": self.peak,
             "torque_peak_pct": self.torque_peak_pct,
             "ms": self.ms,
             "score": self.score,
         }
+        if self.tracking is not None:
+            out["cruise_lag"] = self.tracking.cruise_lag
+            out["move_rms"] = self.tracking.move_rms
+            out["overshoot"] = self.tracking.overshoot
+        return out
 
 
 def report_to_dict(report: Optional[ResonanceReport]) -> Dict[str, Any]:
@@ -305,6 +323,8 @@ class OneClickTuner:
         self._torque_guard: float = config.torque_guard_pct
         self._first_unstable: Dict[str, float] = {}
         self._rest_baseline: Optional[Dict[str, float]] = None
+        self._sff_overshoot_limit: Optional[float] = None
+        self._sff_gave_up = False  # first pass found nothing to gain
         self._vertical = False
         self._notch_off: float = float(getattr(io, "notch_disabled_hz", 8000.0))
         self._last: Optional[Measurement] = None  # most recent own measurement
@@ -399,6 +419,8 @@ class OneClickTuner:
                     abort_ferr=self._abort_ferr,
                 )
 
+            self._limit_feed_for_lag()
+
             self.io.begin_session()
             session_open = True
 
@@ -426,9 +448,11 @@ class OneClickTuner:
             if baseline_unstable:
                 ref = yield from self._phase_rescue(base_m)
 
+            ref = yield from self._phase_speed_ff(ref, trim=False)
             ref = yield from self._phase_speed(ref)
             ref = yield from self._phase_position(ref)
             ref = yield from self._phase_integral(ref)
+            ref = yield from self._phase_speed_ff(ref, trim=True)
             ref = yield from self._phase_feedforward(ref)
             final_m, verify_outcome = yield from self._phase_verify(ref)
             if verify_outcome in ("pass", "keep_best") and self.cfg.verify_offsets:
@@ -934,6 +958,10 @@ class OneClickTuner:
         key = "integral_ms"
         cur = self._current[key]
         floor = max(cfg.integral_min_ms, self._pmin(key))
+        fv = self._current.get("speed_gain_hz", 0.0)
+        if cfg.integral_floor_k > 0 and fv > 0:
+            # Vendor rule: Ti >= k / (2 pi fv). See docs/ALGORITHM.md.
+            floor = max(floor, cfg.integral_floor_k * 1000.0 / (2.0 * math.pi * fv))
         if (
             self._baseline_score is not None
             and self._best_score < math.inf
@@ -1011,6 +1039,284 @@ class OneClickTuner:
                     f"{cur:.2f} ms",
                 )
                 self._write_values("integral", {key: cur})
+                break
+        return ref
+
+    # -- speed feedforward ------------------------------------------------------
+
+    def _limit_feed_for_lag(self) -> None:
+        """Lower the stimulus speed when the expected velocity lag v/Kp would
+        come close to the following-error abort limit.
+
+        Without speed feedforward a P position loop trails the command by
+        v/Kp. A drive that has it off (the factory setting) would otherwise
+        trip the abort on the very first move.
+        """
+        cfg = self.cfg
+        stim = cfg.stimulus
+        kp = self._baseline.get("pos_gain_rad_s")
+        if cfg.lag_feed_ratio <= 0 or stim is None or not kp or kp <= 0:
+            return
+        if "speed_ff_source" in self._baseline and "speed_ff_pct" in self._baseline:
+            ff = self._baseline["speed_ff_pct"] if self._baseline["speed_ff_source"] else 0.0
+        else:
+            return  # the drive profile does not say: nothing to predict from
+        v = stim.feed / 60.0
+        lag = v / kp * max(0.0, 1.0 - ff / 100.0)
+        limit = cfg.lag_feed_ratio * self._abort_ferr
+        if lag <= limit or lag <= 0:
+            return
+        feed = stim.feed * limit / lag
+        cfg.stimulus = replace(stim, feed=feed)
+        self.journal.event(
+            "baseline",
+            "stimulus",
+            f"speed feedforward is {ff:g}%: at F{stim.feed:g} the axis would trail "
+            f"by about {lag:.3f} {self.unit} (speed / position gain), too close to "
+            f"the {self._abort_ferr:g} {self.unit} abort limit. Test speed lowered "
+            f"to F{feed:g} for this run",
+            expected_lag=lag,
+            feed_before=stim.feed,
+            feed=feed,
+        )
+
+    def _speed_ff_target(
+        self, points: List[Tuple[float, float]], tr: TrackingMetrics
+    ) -> float:
+        """Speed FF % at which the cruise lag should be zero.
+
+        lag(ff) = v (1 - ff/100) / Kp + c is a straight line in ff. With two
+        measured points the line is taken from them (secant); with one, its
+        slope -v / (100 Kp) comes from the model.
+        """
+        ff1, lag1 = points[-1]
+        if len(points) >= 2:
+            ff0, lag0 = points[-2]
+            if abs(ff1 - ff0) >= 0.5 and (lag0 - lag1) * (ff1 - ff0) > 0:
+                return ff1 + (ff1 - ff0) * lag1 / (lag0 - lag1)
+        kp = self._current.get("pos_gain_rad_s", 0.0)
+        if kp <= 0 or tr.v_cruise <= 0:
+            return ff1
+        return ff1 + 100.0 * lag1 * kp / tr.v_cruise
+
+    def _speed_ff_verdict(
+        self, m: Measurement, ref: Measurement, allowed_overshoot: float
+    ) -> Tuple[str, str]:
+        """("accept" | "overshoot" | "stall" | "unstable", text)."""
+        cfg = self.cfg
+        if m.unstable or m.tracking is None or ref.tracking is None:
+            return "unstable", m.unstable_why or "no usable move in the capture"
+        mt, rt = m.tracking, ref.tracking
+        gain = (
+            (rt.move_score - mt.move_score) / rt.move_score * 100.0
+            if rt.move_score > 0
+            else 0.0
+        )
+        text = (
+            f"error while moving {gain:+.1f}%, lag {mt.cruise_lag:+.5f}, "
+            f"past target {mt.overshoot:.5f} (allowed {allowed_overshoot:.5f})"
+        )
+        if mt.overshoot > allowed_overshoot:
+            return "overshoot", text
+        if gain >= max(cfg.speed_ff_improve_min_pct, self._improve_pct):
+            return "accept", text
+        return "stall", text
+
+    def _phase_speed_ff(self, ref: Measurement, trim: bool) -> MeasureGen:
+        """Speed feedforward, in two passes.
+
+        First pass (before the gain ladders): step toward zero cruise lag.
+        The loops are still soft, so the axis may run a little past the
+        target at the end of a move; that is allowed up to a fraction of the
+        lag being removed, because the ladders cannot see the speed loop
+        through a position loop that is busy with v/Kp of lag.
+
+        Trim (after the ladders): the strict overshoot limit applies. Too
+        much overshoot takes feedforward back down; otherwise it is stepped
+        to zero lag again, and the filter gets one try either way.
+        """
+        cfg = self.cfg
+        # The trim shares the "feedforward" step with torque FF (one step on
+        # the UI's timeline, after the ladders).
+        phase = "feedforward" if trim else "speed_ff"
+        key, fkey, skey = "speed_ff_pct", "speed_ff_filter_hz", "speed_ff_source"
+        if not cfg.speed_ff_enabled or self._sff_gave_up:
+            return ref
+        if not self._writable([key]) or skey not in self._current:
+            if not trim:
+                self.journal.event(
+                    phase, "skip", "this drive profile maps no speed feedforward"
+                )
+            return ref
+        if ref.tracking is None:
+            self.journal.event(phase, "skip", "no usable move in the last capture")
+            return ref
+
+        if not self._current.get(skey):
+            if not cfg.speed_ff_switch_on or not self._writable([skey]):
+                if not trim:
+                    self.journal.event(
+                        phase,
+                        "skip",
+                        "speed FF is switched off on the drive and "
+                        "speed_ff_switch_on is false - left alone",
+                    )
+                return ref
+            on = float(getattr(self.io, "speed_ff_source_on", 1.0))
+            # 0 % first: switching on must not change how the axis moves.
+            self._write_values(phase, {key: 0.0, skey: on})
+            self.journal.event(
+                phase,
+                "switch-on",
+                f"speed FF was off: source set to {on:g} at 0% (no effect yet)",
+            )
+
+        lo = max(0.0, self._pmin(key))
+        hi = min(cfg.speed_ff_max_pct, self._pmax(key))
+        if self._sff_overshoot_limit is None:
+            # Strict limit: what the axis did before any feedforward change,
+            # plus the allowance.
+            self._sff_overshoot_limit = ref.tracking.overshoot + cfg.speed_ff_overshoot_max
+        strict = self._sff_overshoot_limit
+        allowed = strict
+        if not trim:
+            allowed += cfg.speed_ff_first_pass_overshoot * abs(ref.tracking.cruise_lag)
+        self.journal.event(
+            phase,
+            "start",
+            f"speed FF {'trim' if trim else 'first pass'} from {self._current[key]:g}% "
+            f"(lag {ref.tracking.cruise_lag:+.5f} {self.unit} at "
+            f"{ref.tracking.v_cruise:g} {self.unit}/s, limit {hi:g}%, may end a move "
+            f"{allowed:.5f} {self.unit} past the target)",
+        )
+
+        reduced = False
+        if trim:
+            down = max(1.0, cfg.speed_ff_step_pct / 2.5)
+            for step in range(1, cfg.max_steps_per_phase + 1):
+                cur = self._current[key]
+                if ref.tracking is None or ref.tracking.overshoot <= allowed or cur <= lo + 0.5:
+                    break
+                self._check_cancel()
+                cand = round(max(lo, cur - down), 1)
+                self._progress(phase, f"step {step}: speed FF {cand:g}% (was {cur:g})")
+                self._write_values(phase, {key: cand})
+                m = yield from self._measure(f"sff_{cand:g}pct")
+                if (
+                    m.unstable
+                    or m.tracking is None
+                    or m.tracking.overshoot >= ref.tracking.overshoot
+                ):
+                    self.journal.event(
+                        phase,
+                        "stall",
+                        f"{cand:g}% did not shorten the overshoot "
+                        f"({m.summary()}) - back to {cur:g}%",
+                    )
+                    self._write_values(phase, {key: cur})
+                    break
+                self.journal.event(
+                    phase,
+                    "reduce",
+                    f"{cand:g}%: past target {m.tracking.overshoot:.5f} "
+                    f"(was {ref.tracking.overshoot:.5f}, allowed {allowed:.5f})",
+                )
+                ref = m
+                reduced = True
+                # The higher feedforward scored better and overshot: it must
+                # not come back as "best step".
+                self._best_score = math.inf
+                self._best_values = {}
+                self._update_best(m)
+
+        points: List[Tuple[float, float]] = [(self._current[key], ref.tracking.cruise_lag)]
+        bisected = False
+        for step in range(1, cfg.max_steps_per_phase + 1):
+            if reduced:
+                break
+            self._check_cancel()
+            cur = self._current[key]
+            target = self._speed_ff_target(points, ref.tracking)
+            cand = min(cur + cfg.speed_ff_step_pct, max(cur - cfg.speed_ff_step_pct, target))
+            cand = round(min(hi, max(lo, cand)), 1)
+            if abs(cand - cur) < 0.5:
+                self.journal.event(phase, "done", f"speed FF settled at {cur:g}%")
+                break
+            while True:
+                self._progress(phase, f"step {step}: speed FF {cand:g}% (was {cur:g})")
+                self._write_values(phase, {key: cand})
+                m = yield from self._measure(f"sff_{cand:g}pct")
+                verdict, text = self._speed_ff_verdict(m, ref, allowed)
+                if verdict == "overshoot" and not bisected and abs(cand - cur) >= 2.0:
+                    # Half the step, once: the limit is somewhere in between.
+                    bisected = True
+                    self.journal.event(
+                        phase, "overshoot", f"{cand:g}%: {text} - trying half the step"
+                    )
+                    cand = round((cur + cand) / 2.0, 1)
+                    continue
+                break
+            if verdict == "accept":
+                self.journal.event(phase, "accept", f"{cand:g}% accepted: {text}")
+                points.append((cand, m.tracking.cruise_lag))  # type: ignore[union-attr]
+                ref = m
+                self._update_best(m)
+                if bisected:
+                    break
+                continue
+            self.journal.event(
+                phase,
+                "backoff" if verdict in ("unstable", "overshoot") else "stall",
+                f"{cand:g}%: {text} - back to {cur:g}%",
+            )
+            self._write_values(phase, {key: cur})
+            break
+
+        if self._current[key] <= 0.05 and not self._baseline.get(skey):
+            # Nothing gained: leave the drive's switch as it was found.
+            self._write_values(phase, {skey: self._baseline[skey], key: self._baseline[key]})
+            self.journal.event(phase, "switch-off", "no speed FF kept: source switched off again")
+            self._sff_gave_up = True
+            return ref
+        if trim and cfg.speed_ff_filter_tune and self._writable([fkey]):
+            ref = yield from self._speed_ff_filter(phase, ref, allowed)
+        return ref
+
+    def _speed_ff_filter(self, phase: str, ref: Measurement, allowed: float) -> MeasureGen:
+        """One-knob hill climb on the speed FF filter cutoff: up, else down."""
+        cfg = self.cfg
+        key = "speed_ff_filter_hz"
+        lo = max(cfg.speed_ff_filter_min_hz, self._pmin(key))
+        hi = min(cfg.speed_ff_filter_max_hz, self._pmax(key))
+        if not lo <= self._current[key] <= hi:
+            return ref  # outside the search range: somebody chose it on purpose
+        ratio = max(cfg.speed_ff_filter_step_ratio, 1.05)
+        for r in (ratio, 1.0 / ratio):
+            moved = False
+            for _ in range(3):
+                self._check_cancel()
+                cur = self._current[key]
+                cand = float(round(min(hi, max(lo, cur * r))))
+                if abs(cand - cur) < 1.0:
+                    break
+                self._progress(phase, f"speed FF filter {cand:g} Hz (was {cur:g})")
+                self._write_values(phase, {key: cand})
+                m = yield from self._measure(f"sff_filter_{cand:g}hz")
+                verdict, text = self._speed_ff_verdict(m, ref, allowed)
+                if verdict == "accept":
+                    self.journal.event(phase, "accept", f"filter {cand:g} Hz accepted: {text}")
+                    ref = m
+                    self._update_best(m)
+                    moved = True
+                    continue
+                self.journal.event(
+                    phase,
+                    "backoff" if verdict in ("unstable", "overshoot") else "stall",
+                    f"filter {cand:g} Hz: {text} - back to {cur:g} Hz",
+                )
+                self._write_values(phase, {key: cur})
+                break
+            if moved:
                 break
         return ref
 
@@ -1765,8 +2071,15 @@ class OneClickTuner:
             ms=sens.ms if sens is not None else None,
             f_ms_hz=sens.f_ms_hz if sens is not None else None,
             gains=self.current_gains(),
+            tracking=(
+                tracking_metrics(pos_cmd, samples, fs, SCORE_RMS_WEIGHT)
+                if pos_cmd is not None
+                else None
+            ),
         )
         fft_info = report_to_dict(report)
+        if m.tracking is not None:
+            fft_info["tracking"] = m.tracking.to_dict()
         fft_info["gate_min_hz"] = gate_min_hz
         fft_info["fs_hz"] = fs
         if sens is not None:

@@ -95,6 +95,7 @@ class StandaloneTuneIO:
         tuning = profile.tuning
         self.notch_disabled_hz = tuning.notch_disabled_hz if tuning else 8000.0
         self.manual_mode_value = tuning.manual_mode_value if tuning else 0.0
+        self.speed_ff_source_on = tuning.speed_ff_source_on if tuning else 1.0
         # canonical role -> profile parameter key
         self._roles: Dict[str, str] = dict(tuning.as_dict()) if tuning else {}
         if profile.ferr_window_key in profile.param_by_key:

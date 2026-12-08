@@ -41,7 +41,7 @@ def test_ws_tune_event_sequence():
             assert tune[0]["request"]["axes"] == ["Z"] and tune[0]["estimate_s"] > 0
             phases = [e["phase"] for e in tune if e["type"] == "tune.progress"]
             order = [p for i, p in enumerate(phases) if i == 0 or phases[i - 1] != p]
-            assert order[:3] == ["preflight", "baseline", "speed"] and order[-2:] == ["verify", "finalize"]
+            assert order[:4] == ["preflight", "baseline", "speed_ff", "speed"] and order[-2:] == ["verify", "finalize"]
             meas = [e for e in tune if e["type"] == "tune.measurement"]
             assert all(e["run_id"] == run_id and e["axis"] == "Z" for e in meas)
             assert any(e["verdict"] == "hf" and e["resonance"] for e in meas)

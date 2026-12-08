@@ -39,7 +39,7 @@ def test_tune_converges_and_improves(rig, tmp_path):
     assert result.final_values["speed_gain_hz"] == pytest.approx(r.gain("X", "speed_gain_hz"))
     # phases in the documented order
     seen = list(dict.fromkeys(p for p, _, _ in progress))
-    assert seen == ["preflight", "baseline", "speed", "position", "integral", "verify", "done"]
+    assert seen == ["preflight", "baseline", "speed_ff", "speed", "position", "integral", "verify", "done"]
     assert any(step == 3 and of == engine.cfg.max_steps_per_phase for _, step, of in progress)
     names = labels(engine)
     assert names[:4] == ["warmup_1", "baseline_1", "baseline_2", "baseline_3"]

@@ -77,7 +77,10 @@ once.
 
 Algorithms are plug-ins: `djr_a6_autotune/engine/algorithms.py` holds a
 registry, and Tune > Advanced has an Algorithm choice that lists it. Today
-there is one, the gain ladder. A new one is a class with the same
+there is the gain ladder and two variants of it made for comparing: one that
+leaves speed feedforward alone, and one that holds the speed integral to the
+vendors' rule ([ALGORITHM.md](ALGORITHM.md) says why each is worth a look).
+A new one is a class with the same
 constructor and `run()` as `OneClickTuner`; it gets the same safety checks,
 backup, run record and Undo for free, and its result is judged here on the
 same moves as everything else. The three profiles and the Advanced options

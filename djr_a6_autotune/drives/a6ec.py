@@ -125,6 +125,10 @@ class A6EC(DriveProfile):
         notch_disabled_hz=NOTCH_DISABLED_HZ,
         torque_ff_pct="torque_ff_pct",
         torque_ff_source="torque_ff_source",
+        speed_ff_pct="speed_ff_pct",
+        speed_ff_filter_hz="speed_ff_filter_hz",
+        speed_ff_source="speed_ff_source",
+        speed_ff_source_on=1.0,
     )
 
     di_inputs = tuple(DiInput(i, f"DI{i + 1}") for i in range(5))

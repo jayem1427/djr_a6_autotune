@@ -13,7 +13,7 @@
     picked?: { axis: string; label: string } | null; aside?: Snippet; asideTitle?: string;
   } = $props();
 
-  const LADDERS = ['speed', 'position', 'integral', 'feedforward'];
+  const LADDERS = ['speed_ff', 'speed', 'position', 'integral', 'feedforward'];
   const ladderOf = (m: Measurement) => {
     const p = m.phase ?? phaseOfLabel(m.label);
     return p === 'notch' || p === 'rescue' ? 'speed' : p;

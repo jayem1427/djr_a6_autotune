@@ -534,7 +534,7 @@ def test_tuning_algorithms_are_pluggable(harness):
 
     h = harness().connect()
     h.svc.arm("X")
-    assert [a["id"] for a in h.svc.algorithms()] == ["ladder"]
+    assert [a["id"] for a in h.svc.algorithms()][0] == "ladder"
     with pytest.raises(Exception, match="unknown tuning algorithm"):
         h.svc.start_tune(TuneRequest(axes=["X"], dry_run=True, options={"algorithm": "nope"}))
 

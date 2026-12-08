@@ -140,6 +140,15 @@ class TuningMap:
     notch_disabled_hz: float = 8000.0
     torque_ff_pct: str = ""
     torque_ff_source: str = ""  # nonzero = FF active; engine never turns it on
+    # Speed feedforward: gain in % of the commanded speed, its low-pass
+    # filter as a cutoff in Hz, and the switch that selects where the
+    # feedforward comes from (0 = off). ``speed_ff_source_on`` is the value
+    # that means "computed inside the drive from the position command": the
+    # only one the engine ever writes, and only when the source was 0.
+    speed_ff_pct: str = ""
+    speed_ff_filter_hz: str = ""
+    speed_ff_source: str = ""
+    speed_ff_source_on: float = 1.0
 
     def as_dict(self) -> Dict[str, str]:
         """Canonical role -> profile key, skipping unmapped roles."""
@@ -154,6 +163,9 @@ class TuningMap:
             "notch_depth_pct",
             "torque_ff_pct",
             "torque_ff_source",
+            "speed_ff_pct",
+            "speed_ff_filter_hz",
+            "speed_ff_source",
         )
         return {r: getattr(self, r) for r in roles if getattr(self, r)}
 

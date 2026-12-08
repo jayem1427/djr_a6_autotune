@@ -1,0 +1,390 @@
+# The tuning algorithm, and where it comes from
+
+What the gain ladder does in each step, the number behind each step, and the
+book, paper or drive manual that number rests on. Where a number is our own
+rule of thumb with nothing behind it, this page says so.
+
+Read this first:
+
+- Everything here has run on the two simulators only. The ladder itself is a
+  port of the tuner that tuned the Lemontart mill's X and Y on 2026-11-27;
+  the speed feedforward steps are new and have not touched a real drive.
+- The method is a careful version of what a person does by hand with a drive
+  manual open: raise a gain until the axis rings, back off, move to the next
+  loop. That procedure is in every servo vendor's manual and in Ellis's book.
+  It is not a new control method and nothing here is claimed to be optimal.
+- The code is `djr_a6_autotune/engine/tuner.py`; the numbers are fields of
+  `OneClickConfig` in `engine/config.py`. Field names are given in `code`.
+
+## The loop being tuned
+
+The A6-EC (like every drive of its kind) is a cascade: a proportional
+position loop outside a proportional-integral speed loop outside the current
+loop, with two feedforward paths taken from the position command.
+
+```
+                      speed FF (C01.14 %, filter C01.15)
+                ┌──────────── d/dt ─────────────┐
+                │                               ▼
+command ──┬──► (+) ─► Kp ──────────────────► (+) ─► speed PI ─► notch, filter ─► motor
+          │     ▲ −   C01.00 rad/s               ▲ −   C01.01 Hz, C01.02 ms
+          │     │                                │
+          │   position                         speed
+          └──► d²/dt² ─► torque FF (C01.17 %) ─────────────────────► (added to torque)
+```
+
+This structure, and tuning it from the inside out (speed loop first, then
+position loop), is the subject of Ellis [1] and of the manual-tuning
+chapters of the drive manuals [5] [6] [8].
+
+## The steps at a glance
+
+| Step | What it does | Number | Basis |
+|---|---|---|---|
+| Baseline | 1 warm-up move, then 3 scored moves. Their spread sets the smallest change that counts | `noise_k` 2 × spread, at least 3 % | Ours. Plain repeat-measurement practice |
+| Score | peak + 2 × RMS of following error over the move | `SCORE_RMS_WEIGHT` 2 | Ours. See "The score" |
+| Speed feedforward, first pass | Step toward zero lag at steady speed | 25 points per step, limit 100 % | Physics of the loop [2]; start at 100 % [7]; overshoot [3] |
+| Speed gain ladder | × 1.25 per step until the axis rings | `speed_step_ratio` 1.25 | Raise-until-it-rings is standard [1] [4] [5]. The step size is ours |
+| Margin | Settle at 0.55 × the first ringing gain | `margin_ratio` 0.55 (5.2 dB) | Ziegler and Nichols: 0.5 and 0.45 of the ultimate gain [9] |
+| Speed gain cap | At most a quarter of the torque filter cutoff | `speed_vs_filter_cap` 0.25 | Vendor rule [5] |
+| Notch | One notch on a clear resonance, then try the ringing gain again | 40 to 500 Hz, width 5 %, depth 10 % | Notches for resonance are standard [1] [5]. The width and depth are ours |
+| Position gain ladder | × 1.2 per step toward 2 × the speed gain, never past 2.4 × | `pos_to_speed_ratio` 2.0 | Vendor rule is 1.57 × [5]. Ours is above it. See "Position gain" |
+| Integral ladder | Integral time × 0.7 per step while RMS improves, floor 3 ms | `integral_step_ratio` 0.7, `integral_min_ms` | Lower-until-it-stops-helping is standard [4] [5]. The fixed floor is ours and is the weakest number here |
+| Speed feedforward, trim | Strict overshoot limit, then the filter one step either way | 3 µm past the target | Overshoot is the known cost of speed feedforward [3] |
+| Torque feedforward | × 1.15 up, else down, only if the drive has it on | `ff_step_ratio` 1.15 | Acceleration feedforward [3] [10]. Step size is ours |
+| Verify | Final move plus 1 s at rest. Back off 25 % once, else restore | `backoff_ratio` 0.75 | Ours |
+| Sensitivity peak Ms | Measured on every move, reported, not used to decide | `ms_max` 0 (off) | Ms 1.2 to 2.0 [11] [12]. See the warning under "Ms" |
+
+## Speed feedforward
+
+### Why it comes first
+
+A proportional position loop can only make the motor move by being behind.
+At a steady speed *v* it trails the command by
+
+    lag = v / Kp
+
+which is the textbook steady-state error of a type 1 system following a ramp
+[2]. With the A6's factory position gain of 30 rad/s, an axis moving at
+30 mm/s is 1 mm behind. Speed feedforward adds the commanded speed straight
+to the speed loop's input, so the position loop no longer has to ask for it:
+
+    lag = v × (1 − FF/100) / Kp
+
+At 100 % the steady-speed lag is zero. The same formula is printed in
+Panasonic's manual for its own speed feedforward gain [6].
+
+That lag does more than spoil the tracking number. It hides the speed loop.
+On the simulated factory drive (speed feedforward off), raising the speed
+gain from 20 Hz to 119 Hz changed the score by 0.5 %: the following error is
+all lag, and the lag depends on Kp only. The old ladder took one step, saw
+no improvement, and left the speed gain at 20 Hz. With feedforward at 100 %
+the same change improved the score 5.3 times. So the tuner brings speed
+feedforward up before it starts on the gains. (The mill never showed this
+because its drives were already at 100 %.)
+
+| Simulated factory A6, same plant | Speed gain found | Score vs baseline |
+|---|---|---|
+| Ladder without the speed feedforward steps | 20 Hz (unchanged) | 37 % better |
+| Ladder with them | 119 Hz | 99.8 % better |
+
+These two runs are `tests/core/test_tune_speed_ff.py`.
+
+### What the first pass does
+
+1. If the drive has speed feedforward off (C01.13 = 0), switch it on at 0 %,
+   so the switch itself changes nothing. `speed_ff_switch_on` false forbids
+   this, and then a drive that has it off is left alone.
+2. Measure the lag at steady speed (`cruise_lag`: mean following error over
+   the constant-speed part of each leg).
+3. Work out the feedforward at which that lag would be zero. The lag is a
+   straight line in FF, so one measured point and the slope −v/(100 Kp)
+   give the answer; from the second step on the line comes from the last two
+   measured points (the secant method). The step is limited to 25 points
+   (`speed_ff_step_pct`) and the value to 100 % (`speed_ff_max_pct`).
+4. Keep the step if the error while moving improved by more than the noise
+   bar and the axis is stable. Otherwise put the previous value back and
+   stop.
+
+Kollmorgen's procedure starts velocity feedforward at unity ("Set Velocity
+feed forward to unity") and tunes the rest around it [7]. We arrive at the
+same place in steps because every write is stored in the drive and every
+move is on a real machine.
+
+### Overshoot, and why there are two passes
+
+Ellis on velocity feedforward: "The primary shortcoming, however, is that it
+induces overshoot" [3]. The speed loop cannot follow its input instantly, so
+at the end of a move the feedforward has already asked for speed that the
+position loop then has to take back. How much depends on the speed loop: on
+the simulated drive, 100 % feedforward overshot 0.145 mm with the speed gain
+at 20 Hz and 0.0004 mm once the gains were tuned.
+
+So the limit is applied in two stages:
+
+- **First pass**, loops still soft: the axis may end a move past the target
+  by up to 25 % of the lag the pass started with
+  (`speed_ff_first_pass_overshoot`), on top of the strict limit. This is a
+  test move in free air inside the travel the user set; the ladders that
+  follow are what remove the overshoot.
+- **Trim**, after the ladders: the strict limit applies. The axis may end a
+  move at most 0.003 units (3 µm on a mm axis, `speed_ff_overshoot_max`)
+  further past the target than it did before the tuner touched feedforward.
+  If it does, feedforward comes down 10 points at a time until it does not.
+  If there is still lag, it goes up again by the same secant rule. A step
+  that overshoots is tried once more at half size.
+
+Overshoot is measured for 0.3 s after the command stops, on every leg
+(`engine/tracking.py`).
+
+The trim also tries the feedforward filter (C01.15, a low-pass cutoff in
+Hz): one step of × 2 up, and if that does not help, one step down, within
+100 to 1250 Hz. A higher cutoff delays the feedforward less. The vendor
+manuals describe the filter as the cure for noise and overshoot from the
+feedforward and give no rule for its value [5] [6]; the search and its
+bounds are ours.
+
+What the literature would add: Ellis pairs velocity feedforward with
+acceleration feedforward, which "eliminates the overshoot caused by velocity
+feed forward without reducing loop gains" [3], and the motion-control
+literature builds feedforward from acceleration, velocity and jerk terms
+together [10] [13]. The A6's torque feedforward is the acceleration term.
+The tuner adjusts it only when it is already on. Switching it on needs a
+correct inertia ratio (C00.06), which this app cannot yet measure. That is
+the next step worth taking.
+
+### Lower test speed on a drive with no feedforward
+
+With feedforward off, the lag itself can reach the following-error stop. The
+tuner predicts v/Kp before the first move and lowers the test speed until
+the lag is at most 60 % of the abort limit (`lag_feed_ratio`). The journal
+says so. A drive that already has feedforward keeps the full speed.
+
+## Speed gain: the ladder and the margin
+
+Raising the speed loop gain until the axis rings, then backing off, is the
+procedure in the manuals and in Ellis: the gain goes "as high as possible
+without causing overshoot", then "reduce the gain slightly" [4]. StepperOnline
+support's version for this drive, as passed on by a user: raise C01.01
+"until slight noise or vibration occurs, then back it off by 15–20%" [8].
+
+The tuner's version:
+
+- **× 1.25 per step** (1.9 dB). Ours. Smaller steps find the edge more
+  finely and cost more moves.
+- **Ringing** is decided from the spectrum of the following error: a peak
+  four times above the noise floor, or 35 % of the energy at high frequency,
+  or a decaying oscillation. All thresholds are ours, tuned on the mill.
+- **0.55 × the first gain that rang** (5.2 dB below it). The profiles use
+  0.5 (6 dB), 0.55 and 0.65 (3.7 dB).
+
+Where 0.55 sits: Ziegler and Nichols set a proportional controller at 0.5 of
+the ultimate gain (the gain of steady oscillation) and a PI controller at
+0.45 [9]. Åström and Hägglund showed that those rules are on the aggressive
+side: they "give too aggressive tuning, which does not give robust
+closed-loop systems" [11]. Two things make our number more cautious than it
+looks and one makes it less:
+
+- More cautious: we stop at the first sign of ringing, which comes before
+  steady oscillation, so our "first ringing gain" is below the ultimate
+  gain.
+- Less cautious: the ladder only tests every 1.25 ×. The real edge is
+  somewhere between the last quiet step and the ringing one, so the margin
+  to the real edge is between 3.3 and 5.2 dB.
+- More cautious than hand tuning: the manuals' 15 to 20 % back-off is 1.4 to
+  1.9 dB.
+
+The cap at a quarter of the torque filter cutoff is the vendors' rule that
+the torque filter should sit at least four times above the speed loop [5].
+
+Something better exists. Åström and Hägglund's relay method finds the
+ultimate gain and frequency from a small controlled oscillation, with no
+ladder and no ringing at full gain [14]. It needs a way to inject a
+switching torque, which on this drive means mapping the torque offset object
+0x60B2. That is planned, not built.
+
+## Notch
+
+When a ladder step rings with one clear peak between 40 and 500 Hz, the
+tuner places one notch on it (notch 3: the drive's adaptive notch owns 1 and
+2), retries the same gain, and removes the notch again if it did not help.
+Notch filters for mechanical resonance are standard practice [1] [5]. The
+fixed width (5 %) and depth (10 %) are ours.
+
+## Position gain
+
+The ladder climbs × 1.2 per step toward 2 × the speed gain in Hz, and never
+past 2.4 ×, with the same ring test and margin.
+
+The rule in Yaskawa's manual is Kp ≤ 2π Kv / 4, which is 1.57 × the speed
+gain in Hz: the position loop a quarter as fast as the speed loop [5]. The
+A6's own factory values follow it: 30 rad/s with 20 Hz, and 56 with 35
+(ratios 1.5 and 1.6). Our target of 2.0 is a third as fast, and the cap of
+2.4 is above the vendor rule by half. The mill's X and Y both ended at 2.4.
+
+This is a heuristic that runs hotter than its source. What protects it is
+that each step must be stable and must improve the score. A change worth
+testing: with speed feedforward at 100 % the position gain no longer has to
+carry the tracking, so a ratio of 1.57 should cost little and buy margin.
+Set `pos_to_speed_ratio` to 1.3 (the cap is 1.2 × that) and judge it on the
+Compare screen.
+
+## Speed integral
+
+Integral time is shortened × 0.7 per step while the RMS error improves by
+0.5 % and the peak does not get more than 10 % worse, down to a floor of
+3 ms (1 ms for the Aggressive profile).
+
+Shortening the integral until it stops helping is the manual procedure [4]
+[5]. The floor is where this algorithm is weakest. Yaskawa's stable-gain
+rule ties the integral to the speed gain: Ti ≥ 4 / (2π Kv) [5]. The A6's
+factory values are exactly that rule: 31.84 ms = 4 / (2π × 20 Hz), and the
+second gain set's 22.74 ms = 5 / (2π × 35 Hz). Against it:
+
+| Axis (mill, 2026-11-27) | Speed gain | Integral found | Vendor rule says at least |
+|---|---|---|---|
+| X | 150 Hz | 3 ms | 4.2 ms |
+| Y | 37.5 Hz | 3 ms | 17 ms |
+
+Y's integral is nearly six times stronger than the rule allows. An integral
+that strong costs phase margin and shows as low-frequency hunting or
+overshoot under cutting load, which the unloaded test move cannot see. It
+may still be fine: the "Hz" of C01.01 is only the true bandwidth when the
+inertia ratio is right. But it is the first thing to check on the machine.
+
+The rule is available now as an option, off by default so that the default
+is still what ran on the mill: `integral_floor_k` 4 holds the integral time
+at or above 4 / (2π × speed gain). It is also a ready-made variant on the
+Tune screen ("Gain ladder, integral held to the vendor rule") so the two
+results can be put side by side on the Compare screen.
+
+## The score
+
+    score = peak |following error| + 2 × RMS following error
+
+over the whole test move, lower is better. Ours. The control literature
+scores a response with one integral of the error (IAE, ISE, ITAE) [11]; we
+mix the worst case and the average because both matter on a machine tool,
+and the weight of 2 has no source. Scores are only compared within one run,
+on the same move.
+
+The feedforward steps use two extra numbers from the same capture: the error
+while the command is moving, and the overshoot after it stops.
+
+## Ms (sensitivity peak)
+
+Every move also yields |error / command| against frequency, and its peak is
+shown as Ms. For a loop with feedback only, that ratio is the sensitivity
+function, and its peak bounds both margins at once: gain margin ≥ Ms/(Ms−1)
+and phase margin ≥ 2 asin(1/(2 Ms)), so Ms = 2 guarantees 6 dB and 29° [12].
+Åström and Hägglund recommend 1.2 to 2.0 and design for 1.4 [11].
+
+Warning: as soon as feedforward is on, error / command is no longer the
+sensitivity function. Feedforward shrinks the error without changing the
+loop, so the number drops (0.13 on the tuned simulator; a real sensitivity
+peak is never below 1) while the margins stay what they were. That is why
+`ms_max` is 0 and the number is reported only. Do not set a bound on it for
+a drive that uses feedforward. A true Ms needs a disturbance injected inside
+the loop (torque offset 0x60B2 again).
+
+## Is the whole approach in the literature?
+
+Tuning from repeated closed-loop experiments, with no model of the machine,
+is an established field: iterative feedback tuning [15] does it with
+gradients of a cost estimated from special experiments. The ladder is a much
+simpler relative: one parameter at a time, a fixed step, accept or reject.
+It trades efficiency for being easy to follow in a log and easy to stop.
+
+## Honest list of what has no source
+
+- Step sizes: 1.25, 1.2, 0.7, 1.15, 25 points.
+- The score, and its weight of 2.
+- The ringing thresholds (peak 4 × floor, 35 % high-frequency energy).
+- Notch width 5 % and depth 10 %.
+- Position gain target 2.0 and cap 2.4 (the source says 1.57).
+- The fixed 3 ms integral floor (the source ties it to the speed gain).
+- Overshoot limits: 3 µm, and 25 % of the lag during the first pass.
+- Feedforward filter search range, 100 to 1250 Hz.
+- Verify back-off of 25 %.
+
+## Changes this page argues for
+
+| Change | Why | State |
+|---|---|---|
+| Speed feedforward before the ladders | Without it the speed ladder is blind | Done |
+| Integral floor from the speed gain | Vendor rule; the mill's Y is far past it | Option and Compare variant, off by default |
+| Position ratio 1.57 instead of 2.0 | Vendor rule | Try `pos_to_speed_ratio` 1.3 on Compare |
+| Halve the last ladder step once | Margin to the real edge is 3.3 to 5.2 dB, not 5.2 | Not built |
+| Switch torque feedforward on | Removes the overshoot speed feedforward causes [3] | Needs an inertia measurement |
+| Relay test for the ultimate gain | Finds the edge without ringing at full gain [14] | Needs 0x60B2 |
+| True Ms from an injected disturbance | The present number is wrong with feedforward on | Needs 0x60B2 |
+
+## Sources
+
+Marked **read** when the passage was read for this page (December 2026) and
+**not re-read** when the document is cited for something it is known for but
+the page could not be opened from here. Check those before quoting them
+onward.
+
+1. G. Ellis, *Control System Design Guide*, 4th ed., Butterworth-Heinemann,
+   2012, ISBN 978-0-12-385920-4. Chapters on tuning, feed-forward,
+   resonance and position loops. Not re-read; the articles [3] and [4] are
+   the same author's short versions.
+2. G. F. Franklin, J. D. Powell, A. Emami-Naeini, *Feedback Control of
+   Dynamic Systems*, Pearson. Steady-state error and system type: a type 1
+   loop follows a ramp with error v / Kv. Not re-read; the result is checked
+   against the simulator in `tests/core/test_sim_plant.py`.
+3. G. Ellis, "20 Minute tune-up: Forward march", *Motion System Design*,
+   2 November 2010.
+   https://www.machinedesign.com/technologies/20-minute-tune-forward-march
+   Read. Source of the overshoot and acceleration feedforward quotes, and of
+   "as little as 50% velocity feed forward" cutting following error.
+4. G. Ellis, "20 Minute tune-up: Zoning in on position loops", *Motion
+   System Design*, 1 July 2000.
+   https://www.machinedesign.com/automation-iiot/article/21826706/20-minute-tuneup-zoning-in-on-position-loops
+   Read. Tune the highest-frequency zone first; speed proportional gain "as
+   high as possible without causing overshoot"; integral next; position gain
+   "until just before the response starts to overshoot".
+5. Yaskawa, *Σ-7-Series AC Servo Drive Σ-7S SERVOPACK Product Manual*
+   (SIEP S800001 28; the FT/EX edition SIEP S800001 90 has the same
+   chapter), section "Manual Tuning: Tuning the Servo Gains". Stable-gain
+   guidelines Kp ≤ 2π Kv / 4, Ti ≥ 4 / (2π Kv), torque filter at least four
+   times above Kv; feedforward Pn109 and its filter Pn10A; notch filters.
+   Table of contents read; formulas not re-read.
+6. Panasonic, *MINAS A6 Operating Instructions* and *MINAS A6BL Technical
+   Reference* (SX-DSV03306), section 5-2-8 "Feed forward function". Lag at
+   constant speed = command speed / position loop gain × (100 − velocity
+   feed forward gain) / 100. Table of contents read; formula not re-read.
+7. Kollmorgen, *AKD User Guide*, "Determining Feed Forwards".
+   https://webhelp.kollmorgen.com/akd/english/Content/Tuning/Determining-FeedForwards.htm
+   Read. "Set Velocity feed forward to unity"; "too much feed forward can be
+   worse than too little".
+8. LinuxCNC forum, "Tuning Steperonline A6 Servos", EtherCAT board.
+   https://www.forum.linuxcnc.org/ethercat/58679-tuning-steperonline-a6-servos?start=10
+   Read. A user's account of the manual procedure for C01.00 to C01.02. A
+   forum post, not the manual. The A6-EC manual itself could not be opened
+   for this page; the object numbers for C01.13 to C01.15 (0x2001:14 to :16)
+   are from the parameter table that has run on the mill's four drives.
+9. J. G. Ziegler, N. B. Nichols, "Optimum settings for automatic
+   controllers", *Transactions of the ASME* 64 (1942), 759–768. Gains as
+   listed at https://en.wikipedia.org/wiki/Ziegler%E2%80%93Nichols_method
+   (read): P 0.5 Ku, PI 0.45 Ku, PID 0.6 Ku.
+10. P. Lambrechts, M. Boerlage, M. Steinbuch, "Trajectory planning and
+    feedforward design for electromechanical motion systems", *Control
+    Engineering Practice* 13 (2005), 145–157. Not re-read.
+11. K. J. Åström, T. Hägglund, *Advanced PID Control*, ISA, 2006. Chapter 7,
+    "A Ziegler-Nichols Replacement": read (design for M = 1.4; the quoted
+    criticism of Ziegler-Nichols). The 1.2 to 2.0 range is from the same
+    book's chapter on robustness: not re-read.
+12. S. Skogestad, I. Postlethwaite, *Multivariable Feedback Control:
+    Analysis and Design*, 2nd ed., Wiley, 2005. Section on maximum peak
+    criteria: GM ≥ Ms/(Ms−1), PM ≥ 2 arcsin(1/(2Ms)). Not re-read.
+13. M. Boerlage, R. Tousain, M. Steinbuch, "Jerk derivative feedforward
+    control for motion systems", *Proc. American Control Conference*, 2004,
+    4843–4848. Abstract read.
+14. K. J. Åström, T. Hägglund, "Automatic tuning of simple regulators with
+    specifications on phase and amplitude margins", *Automatica* 20 (1984),
+    645–651. https://doi.org/10.1016/0005-1098(84)90014-1 Abstract read.
+15. H. Hjalmarsson, M. Gevers, S. Gunnarsson, O. Lequin, "Iterative feedback
+    tuning: theory and applications", *IEEE Control Systems Magazine* 18(4)
+    (1998), 26–41. Not re-read.

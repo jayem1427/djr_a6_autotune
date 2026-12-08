@@ -1057,6 +1057,10 @@ class DemoService:
                 gains[key] = best
             return best, ring_at, ring_meas
 
+        # speed feedforward: the demo drive is modelled with it already at 100 %
+        if use_ff:
+            yield progress("speed_ff", "Speed feedforward is already at 100 % on this drive: nothing to do", 0, 0)
+
         # speed
         best, ring_at, ring_meas = yield from ladder("speed", "speed_gain_hz", prof["step"], prof["speed_cap"])
         if ring_at is not None and use_notch and ring_meas["resonance"] and 40 <= ring_meas["resonance"]["freq_hz"] <= 500 \

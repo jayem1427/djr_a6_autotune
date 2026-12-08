@@ -124,6 +124,7 @@ other units**:
 | `manual_mode`, `manual_mode_value` | - | optional. Written once so the drive's own auto-tuner does not fight the engine |
 | `notch_freq_hz`, `notch_width_pct`, `notch_depth_pct` | Hz, %, % (lower = deeper) | optional. `notch_disabled_hz` is the frequency value that means "off" |
 | `torque_ff_pct`, `torque_ff_source` | %, nonzero = on | optional. The engine only adjusts the amount when the source is already on |
+| `speed_ff_pct`, `speed_ff_filter_hz`, `speed_ff_source`, `speed_ff_source_on` | %, Hz (low-pass cutoff), nonzero = on | optional. Speed feedforward: 100 % = the whole commanded speed is fed forward. If the drive gives the filter as a time constant, map it only if a `scale` can turn it into Hz; otherwise leave the filter role out. `speed_ff_source_on` is the switch value that means "taken from the position command inside the drive" (default 1); the engine writes it only when the switch was 0, at 0 %. See [ALGORITHM.md](ALGORITHM.md) |
 
 Roles you leave out are simply not tuned. A profile with `tuning = None` is
 monitor-and-jog only.

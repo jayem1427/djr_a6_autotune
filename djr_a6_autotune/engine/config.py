@@ -8,6 +8,7 @@ instead of a per-machine table.
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, fields
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -18,7 +19,8 @@ from .trajectory import plan_scurve
 CORE_GAIN_KEYS = ("speed_gain_hz", "pos_gain_rad_s", "integral_ms")
 NOTCH_KEYS = ("notch_freq_hz", "notch_width_pct", "notch_depth_pct")
 MODE_KEY = "manual_mode"
-FF_KEYS = ("torque_ff_pct",)
+SPEED_FF_KEYS = ("speed_ff_pct", "speed_ff_filter_hz", "speed_ff_source")
+FF_KEYS = ("torque_ff_pct",) + SPEED_FF_KEYS
 TOUCHABLE_KEYS = CORE_GAIN_KEYS + NOTCH_KEYS + FF_KEYS + (MODE_KEY,)
 
 # Score = peak + SCORE_RMS_WEIGHT * rms, both in axis units. Lower is better.
@@ -119,6 +121,10 @@ class OneClickConfig:
     pos_gain_max_rad_s: float = 400.0
     integral_step_ratio: float = 0.7
     integral_min_ms: float = 2.0
+    # Optional floor that follows the speed gain: Ti >= k / (2 pi fv). 4 is
+    # the servo vendors' "stable gain" rule (docs/ALGORITHM.md). 0 = off: the
+    # fixed integral_min_ms is the only floor, as on the mill.
+    integral_floor_k: float = 0.0
     max_steps_per_phase: int = 8
     max_stall_steps: int = 2
     backoff_ratio: float = 0.75  # verify backoff / rescue softening step
@@ -150,6 +156,35 @@ class OneClickConfig:
     ff_min_pct: float = 50.0
     ff_max_pct: float = 200.0
     ff_improve_min_pct: float = 3.0
+    # Speed feedforward phase (docs/ALGORITHM.md, "Speed feedforward"). It
+    # runs twice: once before the gain ladders, because the velocity lag
+    # v/Kp otherwise hides what the ladders are trying to measure, and once
+    # after them as a trim. False = leave speed FF exactly as it is.
+    speed_ff_enabled: bool = True
+    # May the tuner switch speed FF on (source 0 -> the profile's "on" value)
+    # when the drive has it off? Off drives start from 0 %, so the switch by
+    # itself changes nothing. False = only adjust a speed FF that is on.
+    speed_ff_switch_on: bool = True
+    speed_ff_step_pct: float = 25.0  # largest change per step, % points
+    # Above 100 % the drive commands more speed than the move has: it leads,
+    # and runs past the target when the move ends.
+    speed_ff_max_pct: float = 100.0
+    # The axis may end a move this far past the target (axis units) beyond
+    # what it did before the phase. More than that and the step is refused.
+    speed_ff_overshoot_max: float = 0.003
+    # First pass only (the loops are still soft): on top of that, a fraction
+    # of the velocity lag the pass started with.
+    speed_ff_first_pass_overshoot: float = 0.25
+    speed_ff_improve_min_pct: float = 3.0
+    # Feedforward filter (trim pass only): try a higher, then a lower cutoff.
+    speed_ff_filter_tune: bool = True
+    speed_ff_filter_step_ratio: float = 2.0
+    speed_ff_filter_min_hz: float = 100.0
+    speed_ff_filter_max_hz: float = 1250.0
+    # With little or no speed FF the axis lags by v/Kp. The stimulus speed is
+    # lowered at the start of a run until that lag is at most this fraction
+    # of the following-error abort limit. 0 = never lower it.
+    lag_feed_ratio: float = 0.6
     # Extra verify points, axis units from the start position. A vertical
     # axis accepts only positive (upward) offsets. Empty = start only.
     verify_offsets: Tuple[float, ...] = ()
@@ -267,7 +302,11 @@ def config_for_axis(
     overrides: Dict[str, Any] = {}
     ignored: List[str] = []
     for key, value in (options or {}).items():
-        if key not in known:
+        if key == "no_ff":  # the UI's "Leave feedforward alone"
+            if value:
+                overrides["ff_enabled"] = False
+                overrides["speed_ff_enabled"] = False
+        elif key not in known:
             ignored.append(key)
         elif key == "verify_offsets":
             overrides[key] = tuple(float(v) for v in value)
@@ -296,6 +335,7 @@ def estimate_campaign_seconds(cfg: OneClickConfig) -> float:
         + (cfg.max_steps_per_phase + 1) * 2  # speed + position (+ notch retry)
         + cfg.max_steps_per_phase  # integral
         + (cfg.max_steps_per_phase if cfg.ff_enabled else 0)
+        + ((math.ceil(100.0 / max(cfg.speed_ff_step_pct, 1.0)) + 5) if cfg.speed_ff_enabled else 0)
         + 2  # verify (+ one backoff re-verify)
         + len(cfg.verify_offsets)
         + (1 if cfg.verify_offsets else 0)

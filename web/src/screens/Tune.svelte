@@ -18,11 +18,12 @@
   const STEPS: [string, string][] = [
     ['Preflight', 'Checks the drive mode and that the stroke fits. Saves a backup of every parameter.'],
     ['Baseline', 'One warm-up move, then three scored moves with the gains as they are.'],
+    ['Speed feedforward', 'Brings speed feedforward up until the axis no longer trails the command at steady speed. Switches it on if the drive has it off.'],
     ['Speed gain', 'Raises the speed loop gain step by step until the axis rings, then settles at the margin below that.'],
     ['Notch', 'If the ringing step shows a clear resonance, puts a notch filter on it and tries again.'],
     ['Position gain', 'Same ladder for the position loop.'],
     ['Integral', 'Tightens the speed integral while it helps.'],
-    ['Feedforward', 'Adjusts torque feedforward, only if the drive already has it switched on.'],
+    ['Feedforward', 'Trims speed feedforward and its filter against the final gains, so the axis does not run past the target. Adjusts torque feedforward only if the drive already has it switched on.'],
     ['Verify', 'Measures the final gains and one second at standstill. Backs off or reverts if it is not clean.'],
   ];
 

@@ -42,7 +42,36 @@ def factory_for(algo_id: str) -> Callable[..., Any]:
 register(
     DEFAULT,
     "Gain ladder",
-    "Raises each loop gain step by step until the axis rings, then settles a margin below. "
-    "Places a notch on a clear resonance.",
+    "Brings speed feedforward up first, then raises each loop gain step by step until the "
+    "axis rings and settles a margin below. Places a notch on a clear resonance.",
     OneClickTuner,
+)
+
+
+def _ladder_without_speed_ff(config: Any, io: Any, **kw: Any) -> OneClickTuner:
+    config.speed_ff_enabled = False
+    return OneClickTuner(config, io, **kw)
+
+
+register(
+    "ladder_no_speed_ff",
+    "Gain ladder, speed feedforward left alone",
+    "The gain ladder without its speed feedforward steps: the drive's speed feedforward "
+    "stays exactly as it is. For judging what speed feedforward adds, on the Compare screen.",
+    _ladder_without_speed_ff,
+)
+
+
+def _ladder_vendor_integral(config: Any, io: Any, **kw: Any) -> OneClickTuner:
+    config.integral_floor_k = 4.0
+    return OneClickTuner(config, io, **kw)
+
+
+register(
+    "ladder_vendor_integral",
+    "Gain ladder, integral held to the vendor rule",
+    "The gain ladder, but the speed integral time is never taken below 4 / (2 pi x speed "
+    "gain), the stable-gain rule in servo vendors' manuals. Softer against load changes, "
+    "more margin. See docs/ALGORITHM.md.",
+    _ladder_vendor_integral,
 )

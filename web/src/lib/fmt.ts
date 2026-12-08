@@ -35,6 +35,9 @@ const GAIN_LABELS: Record<string, [string, string]> = {
   pos_gain_rad_s: ['Position loop gain', 'rad/s'],
   integral_ms: ['Speed integral time', 'ms'],
   torque_ff_pct: ['Torque feedforward', '%'],
+  speed_ff_pct: ['Speed feedforward', '%'],
+  speed_ff_filter_hz: ['Speed feedforward filter', 'Hz'],
+  speed_ff_source: ['Speed feedforward switch', ''],
   notch3_hz: ['Notch 3', 'Hz'],
 };
 
@@ -90,9 +93,9 @@ export const VERDICT_TEXT: Record<string, string> = {
   stable: 'Stable', ringing: 'Ringing', hf: 'High-frequency noise', fault: 'Fault',
 };
 
-export const PHASES = ['preflight', 'baseline', 'speed', 'notch', 'position', 'integral', 'feedforward', 'verify', 'finalize'];
+export const PHASES = ['preflight', 'baseline', 'speed_ff', 'speed', 'notch', 'position', 'integral', 'feedforward', 'verify', 'finalize'];
 export const PHASE_TEXT: Record<string, string> = {
-  preflight: 'Preflight', baseline: 'Baseline', rescue: 'Rescue', speed: 'Speed gain', notch: 'Notch',
+  preflight: 'Preflight', baseline: 'Baseline', rescue: 'Rescue', speed_ff: 'Speed feedforward', speed: 'Speed gain', notch: 'Notch',
   position: 'Position gain', integral: 'Integral', feedforward: 'Feedforward', verify: 'Verify', finalize: 'Finalize',
 };
 

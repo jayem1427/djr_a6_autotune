@@ -77,6 +77,12 @@ class FakePlant:
     # Torque FF: 0 = no effect. >0: tracking error shrinks to 30 % at this
     # FF % and grows again either side of it (only when the FF source is on).
     torque_ff_ideal_pct: float = 0.0
+    # Speed FF: 0 = not modelled (the tracking terms above stand for a drive
+    # whose velocity lag is already dealt with). >0: the position loop is
+    # modelled as it is, de/dt = -Kp e + (ideal - FF) / 100 x speed, so with
+    # FF off the axis trails by speed / Kp, at ``ideal`` % the lag is gone,
+    # and above it the axis leads and ends each move past the target.
+    speed_ff_ideal_pct: float = 0.0
 
 
 @dataclass
@@ -338,6 +344,9 @@ class FakeBus:
             "integral": max(obj(0x03, 0.01), 0.15),
             "ff_source": obj(0x17),
             "ff_pct": obj(0x18, 0.1),
+            "sff_source": obj(0x14),
+            "sff_pct": obj(0x15, 0.1),
+            "sff_filter_hz": obj(0x16),
             "notches": notches,  # type: ignore[dict-item]
         }
 
@@ -734,6 +743,19 @@ class FakeBus:
             ideal = plant.torque_ff_ideal_pct
             miss = min(1.0, abs(g["ff_pct"] - ideal) / ideal)
             track = track * (0.3 + 0.7 * miss)
+        if plant.speed_ff_ideal_pct > 0 and n > 1:
+            ff = g["sff_pct"] if g["sff_source"] else 0.0
+            # The drive low-passes the feedforward: a lower cutoff delays it.
+            alpha = 1.0 - np.exp(-2.0 * np.pi * max(g["sff_filter_hz"], 1.0) * dt)
+            decay = np.exp(-pos_gain * dt)
+            vff, e = 0.0, 0.0
+            lag = np.empty(n)
+            for i in range(n):
+                vff += alpha * (v[i] - vff)
+                drive_term = (plant.speed_ff_ideal_pct * v[i] - ff * vff) / 100.0
+                e = decay * e + (1.0 - decay) / pos_gain * drive_term
+                lag[i] = e
+            track = track + lag
         v_ref = max(float(np.max(np.abs(v_lag))), 1e-9)
         signal = track + plant.offset_per_ms * integral * np.tanh(3.0 * v_lag / v_ref)
 
