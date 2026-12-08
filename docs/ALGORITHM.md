@@ -110,8 +110,10 @@ to the speed loop's input, so the position loop no longer has to ask for it:
 
     lag = v × (1 − FF/100) / Kp
 
-At 100 % the steady-speed lag is zero. The same formula is printed in
-Panasonic's manual for its own speed feedforward gain [6].
+At 100 % the steady-speed lag is zero. Yaskawa prints the first formula
+as the way to work out the position error ("Position Error = Motor Speed /
+Pn102") [16]; Panasonic's manual has the second for its own speed
+feedforward gain [6].
 
 That lag does more than spoil the tracking number. It hides the speed loop.
 On the simulated factory drive (speed feedforward off), raising the speed
@@ -145,6 +147,12 @@ These two runs are `tests/core/test_tune_speed_ff.py`.
    bar and the axis is stable. Otherwise put the previous value back and
    stop.
 
+Yaskawa is more careful than we are about how far to go: "Too high value may
+cause the machine to vibrate. For ordinary machines, set 80% or less" [16].
+The tuner goes to 100 % when the measured overshoot allows it (the mill has
+run at 100 % since July). To follow Yaskawa's advice instead, set
+`speed_ff_max_pct` to 80.
+
 Kollmorgen's procedure starts velocity feedforward at unity ("Set Velocity
 feed forward to unity") and tunes the rest around it [7]. We arrive at the
 same place in steps because every write is stored in the drive and every
@@ -176,6 +184,12 @@ So the limit is applied in two stages:
 Overshoot is measured for 0.3 s after the command stops, on every leg
 (`engine/tracking.py`).
 
+Yaskawa's own guided tuning has the same two stages in the same order:
+raise the feedforward level to shorten the move ("overshooting and
+vibrations will occur if" it goes too far), then raise the feedback level
+because "Overshooting will be reduced if the FB LEVEL is increased", and
+place a notch if vibration appears on the way [16].
+
 The trim also tries the feedforward filter (C01.15, a low-pass cutoff in
 Hz): one step of × 2 up, and if that does not help, one step down, within
 100 to 1250 Hz. A higher cutoff delays the feedforward less. The vendor
@@ -197,7 +211,9 @@ the next step worth taking.
 With feedforward off, the lag itself can reach the following-error stop. The
 tuner predicts v/Kp before the first move and lowers the test speed until
 the lag is at most 60 % of the abort limit (`lag_feed_ratio`). The journal
-says so. A drive that already has feedforward keeps the full speed.
+says so. Yaskawa sizes its position error alarm the same way round: the
+alarm level should be 1.2 to 2 times speed / Kp [16]; 60 % is a factor of
+1.67. A drive that already has feedforward keeps the full speed.
 
 ## Speed gain: the ladder and the margin
 
@@ -234,7 +250,9 @@ looks and one makes it less:
   1.9 dB.
 
 The cap at a quarter of the torque filter cutoff is the vendors' rule that
-the torque filter should sit at least four times above the speed loop [5].
+the torque filter should sit at least four times above the speed loop:
+"Adjusted value for stable control: Pn401 [ms] ≤ 1000 / (2π × Pn100 [Hz] ×
+4)", with "× 1" as the critical value [16].
 
 Something better exists. Åström and Hägglund's relay method finds the
 ultimate gain and frequency from a small controlled oscillation, with no
@@ -247,8 +265,10 @@ switching torque, which on this drive means mapping the torque offset object
 When a ladder step rings with one clear peak between 40 and 500 Hz, the
 tuner places one notch on it (notch 3: the drive's adaptive notch owns 1 and
 2), retries the same gain, and removes the notch again if it did not help.
-Notch filters for mechanical resonance are standard practice [1] [5]. The
-fixed width (5 %) and depth (10 %) are ours.
+Notch filters for mechanical resonance are standard practice [1] [5] [16].
+The fixed width (5 %) and depth (10 %) are ours. The cost of a narrow notch
+is in the manual: "A higher Q value produces a sharper notch and phase
+delay" [16].
 
 ## Position gain
 
@@ -258,7 +278,8 @@ past 2.4 ×, with the same ring test and margin.
 The rule in Yaskawa's manual is Kp ≤ 2π Kv / 4, which is 1.57 × the speed
 gain in Hz: the position loop a quarter as fast as the speed loop [5]. The
 A6's own factory values follow it: 30 rad/s with 20 Hz, and 56 with 35
-(ratios 1.5 and 1.6). Our target of 2.0 is a third as fast, and the cap of
+(ratios 1.5 and 1.6). Yaskawa ships at a ratio of 1.0 (40 /s with 40 Hz)
+[16]. Our target of 2.0 is a third as fast, and the cap of
 2.4 is above the vendor rule by half. The mill's X and Y both ended at 2.4.
 
 This is a heuristic that runs hotter than its source. What protects it is
@@ -278,7 +299,8 @@ Shortening the integral until it stops helping is the manual procedure [4]
 [5]. The floor is where this algorithm is weakest. Yaskawa's stable-gain
 rule ties the integral to the speed gain: Ti ≥ 4 / (2π Kv) [5]. The A6's
 factory values are exactly that rule: 31.84 ms = 4 / (2π × 20 Hz), and the
-second gain set's 22.74 ms = 5 / (2π × 35 Hz). Against it:
+second gain set's 22.74 ms = 5 / (2π × 35 Hz). Yaskawa's own factory values
+fit it too: 40 Hz with 20 ms is 5 / (2π × 40 Hz) [16]. Against it:
 
 | Axis (mill, 2026-11-27) | Speed gain | Integral found | Vendor rule says at least |
 |---|---|---|---|
@@ -430,3 +452,12 @@ onward.
 15. H. Hjalmarsson, M. Gevers, S. Gunnarsson, O. Lequin, "Iterative feedback
     tuning: theory and applications", *IEEE Control Systems Magazine* 18(4)
     (1998), 26–41. Not re-read.
+16. Yaskawa, *Σ-V Series AC Servo Drives User's Manual, Design and
+    Maintenance, Linear Motor, Command Option Attachable Type* (SIEP S800000
+    66K), chapter 5 "Adjustments". Read (copy supplied by jonathan,
+    2026-12-08): 5.1.4 position error = speed / position loop gain and the
+    1.2 to 2 alarm margin; 5.5 one-parameter tuning, feedforward level then
+    feedback level; 5.9.1 feedforward gain "80% or less" and its filter;
+    5.9.3 torque (force) filter rule and notch Q; parameter list for the
+    factory gains. This manual does not contain the Kp ≤ 2π Kv / 4 and
+    Ti ≥ 4 / (2π Kv) guidelines of [5]: those are still not re-read.
