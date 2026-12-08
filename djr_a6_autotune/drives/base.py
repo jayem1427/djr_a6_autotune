@@ -154,6 +154,9 @@ class TuningMap:
     speed_ff_filter_hz: str = ""
     speed_ff_source: str = ""
     speed_ff_source_on: float = 1.0
+    # Load inertia ratio in % (A6 C00.06). Only the measured-inertia engine
+    # writes it (engine/serval.py).
+    inertia_ratio_pct: str = ""
 
     def as_dict(self) -> Dict[str, str]:
         """Canonical role -> profile key, skipping unmapped roles."""
@@ -171,6 +174,7 @@ class TuningMap:
             "speed_ff_pct",
             "speed_ff_filter_hz",
             "speed_ff_source",
+            "inertia_ratio_pct",
         )
         return {r: getattr(self, r) for r in roles if getattr(self, r)}
 

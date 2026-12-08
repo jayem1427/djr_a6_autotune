@@ -131,6 +131,46 @@ take to the head to head.
   left, so engines that differ only near the edge cannot differ. A longer
   ladder is a candidate engine of its own.
 
+## Two engines from serval
+
+[serval](https://github.com/dderg/serval) (dderg) drives A6-EC servos from a
+3D-printer firmware; its tuning tools are in
+[serval-dashboard](https://github.com/dderg/serval-dashboard). Two of its
+methods are re-written here as engines (`djr_a6_autotune/engine/serval.py`),
+so they can be tested against the ladder the same way as everything else.
+No code is copied.
+
+| Engine | What it does | Differences from serval |
+|---|---|---|
+| `serval_sweep` | Speed feedforward first. Then factory position gain (40 rad/s) and integral (31.84 ms), and the speed gain at 50, 65, 80 and 100 Hz. Keeps the highest step not flagged. A step is flagged when the strongest peak of the following-error spectrum in 20 to 450 Hz is 8 × the mean in 1 to 4 Hz, or the torque hits the guard | The spectrum is over the whole capture, not only the moving parts. The sweep stops at the first flagged step (serval plays them all). The usual verify still runs at the end. serval also streams torque and velocity feedforward from its planner, which this app does not |
+| `ladder_measured_inertia` | Before the ladder, fits the measured torque against acceleration, velocity, the sign of velocity and a constant. Torque per acceleration plus the motor's rated torque and rotor inertia give C00.06. Writes it when it differs by more than 10 %, then runs the normal ladder | serval fits on the command's constant-acceleration plateaus. Our test move is jerk-limited and has none, so the fit uses the measured motion (command minus following error) while the axis accelerates |
+
+The measured-inertia engine needs the motor's datasheet: Set up > axis >
+**Motor datasheet** (rated torque in N·m, rotor inertia in kg·m²). Without
+them it skips the step and runs as the plain ladder.
+
+### What the bench says (simulator, 2026-12-08)
+
+- **The inertia measurement works on the simulator.** It found 111 % where
+  the load is 100 % (the drive said 300 %), 613 % for 600 %, and 167 to
+  169 % for 160 %. On *wrong-inertia* the result scored 2.5 µm with the
+  inertia set right, against 8 to 59 µm for the plain ladder across runs.
+  On *soft-mount* it was 27 % better.
+- **But a correct C00.06 makes the ladder too hot.** Where the drive had
+  understated the load (factory, sticky and vertical: 100 % said, 160 %
+  real), setting it right raises the real loop gain. The ladder then still
+  climbs to its 119 Hz cap, and the result rings in the judge's moves and
+  with twice the load. The ladder's own margin check misses it. A correct
+  inertia ratio and the ladder's step limits need to be tuned together:
+  that is the next engine to try, not a reason to drop the measurement.
+- **serval's sweep loses on its own.** 9 to 164 µm where the ladder gets 2 to
+  5 µm, because it leaves the factory position gain (40 rad/s) and integral
+  (31.84 ms) in place. serval gets away with that because its streamed
+  feedforward does the tracking. Its pick (100 Hz) is close to where the
+  ladder ends (119 Hz), and its resonance rule never fired on these plants.
+  It only wins on *heavy*, where every engine is poor because of the speed
+  feedforward trim weakness above.
+
 ## Limits of the method
 
 - The bench's simulator is one model with invented numbers. It does not
@@ -140,3 +180,7 @@ take to the head to head.
 - A score cannot hear. Listen to the winner before keeping it.
 - Each engine is judged on one profile (balanced) unless the API is asked
   for another.
+- The simulator has noise, so one engine on one plant can end differently
+  from run to run (the plain ladder on *wrong-inertia* scored 8 µm in one
+  run and 59 µm in another). Run the bench more than once before trusting a
+  single row.

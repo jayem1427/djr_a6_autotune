@@ -131,6 +131,7 @@ class A6EC(DriveProfile):
         speed_ff_filter_hz="speed_ff_filter_hz",
         speed_ff_source="speed_ff_source",
         speed_ff_source_on=1.0,
+        inertia_ratio_pct="inertia_ratio_pct",
     )
 
     di_inputs = tuple(DiInput(i, f"DI{i + 1}") for i in range(5))

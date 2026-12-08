@@ -440,6 +440,14 @@
               <p class="small muted">Checked by this PC every cycle, on top of the drive's own window (0x6065).</p>
             </details>
             <details class="set">
+              <summary><span>Motor datasheet</span><span class="val num">{axis.motor_rated_torque_nm && axis.motor_rotor_inertia_kgm2 ? `${fmtv(axis.motor_rated_torque_nm)} N·m, ${axis.motor_rotor_inertia_kgm2} kg·m²` : 'not given'}</span></summary>
+              <div class="g3">
+                <label class="field"><span>Rated torque</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.motor_rated_torque_nm} placeholder="e.g. 2.39" /><span class="unit">N·m</span></div></label>
+                <label class="field"><span>Rotor inertia</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.motor_rotor_inertia_kgm2} placeholder="e.g. 0.000157" /><span class="unit">kg·m²</span></div></label>
+              </div>
+              <p class="small muted">From the motor's nameplate or datasheet. Only the "measure the inertia" engine uses them, to turn measured torque into the load inertia ratio (C00.06).</p>
+            </details>
+            <details class="set">
               <summary><span>Direction</span><span class="val">{axis.direction === -1 ? 'Reversed' : 'Normal'}</span></summary>
               <div class="seg">
                 <button aria-pressed={axis.direction === 1} onclick={() => (axis.direction = 1)}>Normal</button>

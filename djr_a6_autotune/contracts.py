@@ -233,6 +233,9 @@ class AxisSetup:
     limit_inputs: List[LimitInput] = field(default_factory=list)
     ferr_trip: float = 0.5  # unit; host trip, in addition to the drive's 0x6065
     stimulus: Dict[str, float] = field(default_factory=dict)  # stroke, feed, cycles overrides
+    # Motor datasheet, for measuring the load inertia (engine/serval.py); 0 = unknown
+    motor_rated_torque_nm: float = 0.0
+    motor_rotor_inertia_kgm2: float = 0.0
 
 
 @dataclass

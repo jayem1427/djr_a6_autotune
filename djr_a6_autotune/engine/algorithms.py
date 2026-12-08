@@ -113,3 +113,25 @@ register(
     "than four times above the speed gain.",
     _variant(integral_floor_k=1.0, notch_speed_ratio=4.0),
 )
+
+
+# Ideas from dderg/serval (engine/serval.py, docs/ENGINES.md).
+from .serval import make_measured_inertia, make_serval_sweep  # noqa: E402
+
+register(
+    "serval_sweep",
+    "serval's gain sweep",
+    "From dderg/serval: speed feedforward first, factory position gain and integral, then the "
+    "speed gain at 50, 65, 80 and 100 Hz; keeps the highest step whose following-error spectrum "
+    "shows no peak 8 x above the 1-4 Hz level. No margin back-off.",
+    make_serval_sweep,
+)
+
+register(
+    "ladder_measured_inertia",
+    "Gain ladder after measuring the inertia",
+    "From dderg/serval: fits the measured torque against the commanded acceleration and sets "
+    "C00.06 from it before the gain ladder. Needs the motor's rated torque and rotor inertia "
+    "(Advanced options); without them it is the plain ladder.",
+    make_measured_inertia,
+)

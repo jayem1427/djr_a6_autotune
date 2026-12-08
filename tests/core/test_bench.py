@@ -20,3 +20,12 @@ def test_bench_runs_two_engines_on_one_plant_and_judges_both():
     assert report["verdicts"][0]["in_sample"] in ("ladder", "ladder_notch_limit")
     text = bench.to_markdown(report)
     assert "### factory" in text and "ladder_notch_limit" in text
+
+
+def test_measured_inertia_finds_the_real_load_on_the_simulator():
+    # the drive says 300 %, the simulated load is 1 x the motor (100 %)
+    plant = next(p for p in bench.PLANTS if p.name == "wrong-inertia")
+    row = bench.run_one(plant, "ladder_measured_inertia", probes=False)
+    assert "error" not in row
+    machine_ratio = row["gains"].get("inertia_ratio_pct")
+    assert machine_ratio is not None and 80 <= machine_ratio <= 130, machine_ratio

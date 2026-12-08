@@ -407,7 +407,8 @@ It trades efficiency for being easy to follow in a log and easy to stop.
 | Keep the notch above 4 × the speed gain | Vendor critical limit [5] | Engine `ladder_notch_limit`; wins on two simulated plants where the plain ladder notched an aliased peak ([ENGINES.md](ENGINES.md)). Untested on the mill |
 | Position ratio 1.57 instead of 2.0 | Vendor rule | Try `pos_to_speed_ratio` 1.3 on Compare |
 | Halve the last ladder step once | Margin to the real edge is 3.3 to 5.2 dB, not 5.2 | Not built |
-| Switch torque feedforward on | Removes the overshoot speed feedforward causes [3] | Needs an inertia measurement |
+| Measure the load inertia (C00.06) from torque | Every gain in Hz depends on it; idea from dderg/serval | Engine `ladder_measured_inertia`: within 11 % on the simulator, but the ladder then runs too hot where the drive understated the load ([ENGINES.md](ENGINES.md)) |
+| Switch torque feedforward on | Removes the overshoot speed feedforward causes [3] | Needs an inertia measurement (now available, see above) |
 | Relay test for the ultimate gain | Finds the edge without ringing at full gain [14] | Needs 0x60B2 |
 | True Ms from an injected disturbance | The present number is wrong with feedforward on | Needs 0x60B2 |
 

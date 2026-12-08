@@ -97,6 +97,9 @@ DRIVE_FERR_WINDOW = 0.5
 # Command travel per 20 ms below which the core's stall detector does not
 # judge the axis; the same value the app sets when an axis is armed.
 STALL_MIN_MOVE = 0.005
+# The simulated motor's datasheet: the C core's sim gives the bare motor
+# 25 000 rad/s^2 at 100 % torque (acc_rated), so 1 N m over 4e-5 kg m^2.
+SIM_MOTOR = {"motor_rated_torque_nm": 1.0, "motor_rotor_inertia_kgm2": 4.0e-5}
 
 
 def _slave_config(axis: AxisSetup) -> SlaveConfig:
@@ -247,7 +250,7 @@ class Judge:
             self.m.bus.sim_set_param(0, "load_ratio", base)
 
 
-GAIN_KEYS = ("speed_gain_hz", "pos_gain_rad_s", "integral_ms", "speed_ff_pct", "notch_freq_hz")
+GAIN_KEYS = ("speed_gain_hz", "pos_gain_rad_s", "integral_ms", "speed_ff_pct", "notch_freq_hz", "inertia_ratio_pct")
 
 
 def run_one(plant: Plant, algorithm: str, profile: str = "balanced",
@@ -256,7 +259,7 @@ def run_one(plant: Plant, algorithm: str, profile: str = "balanced",
     machine = _Machine(plant)
     try:
         judge = Judge(machine)
-        cfg, _ = config_for_axis(machine.axis, profile, False, {"settle_hold_s": 0.0})
+        cfg, _ = config_for_axis(machine.axis, profile, False, {"settle_hold_s": 0.0, **SIM_MOTOR})
         engine = factory_for(algorithm)(cfg, machine.io(cfg))
         t0 = time.monotonic()
         result = engine.run()
@@ -332,13 +335,13 @@ def to_markdown(report: Dict[str, Any]) -> str:
     for plant in [p["name"] for p in report["plants"]]:
         mine = [r for r in report["rows"] if r["plant"] == plant]
         lines += [f"### {plant}", "", about[plant], ""]
-        lines.append("| Engine | Tune | Speed Hz | Kp | Ti ms | Speed FF % | Notch | "
+        lines.append("| Engine | Tune | Speed Hz | Kp | Ti ms | Speed FF % | Notch | C00.06 % | "
                      "Score µm | Held-out µm | Overshoot µm | Rest torque % | Margin | Load x2 |")
-        lines.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+        lines.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
         for r in mine:
             if "error" in r:
                 err = r["error"].split(" - ")[0].split(". ")[0][:160]
-                lines.append(f"| {r['algorithm']} | stopped: {err} |" + " |" * 11)
+                lines.append(f"| {r['algorithm']} | stopped: {err} |" + " |" * 12)
                 continue
             g = r["gains"]
             notch = g.get("notch_freq_hz")
@@ -348,6 +351,7 @@ def to_markdown(report: Dict[str, Any]) -> str:
                 f"| {_f(g.get('speed_gain_hz'))} | {_f(g.get('pos_gain_rad_s'))} "
                 f"| {_f(g.get('integral_ms'), 2)} | {_f(g.get('speed_ff_pct'), 0)} "
                 f"| {'off' if notch is None or notch >= 7999 else _f(notch, 0)} "
+                f"| {_f(g.get('inertia_ratio_pct'), 0)} "
                 f"| {_f(ins['score'], 1, 1000)}{'' if ins['stable'] else ' RINGS'} "
                 f"| {_f(out['score'], 1, 1000)}{'' if out['stable'] else ' RINGS'} "
                 f"| {_f(ins['overshoot'], 1, 1000)} "

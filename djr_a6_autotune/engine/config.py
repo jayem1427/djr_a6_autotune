@@ -21,7 +21,8 @@ NOTCH_KEYS = ("notch_freq_hz", "notch_width_pct", "notch_depth_pct")
 MODE_KEY = "manual_mode"
 SPEED_FF_KEYS = ("speed_ff_pct", "speed_ff_filter_hz", "speed_ff_source")
 FF_KEYS = ("torque_ff_pct",) + SPEED_FF_KEYS
-TOUCHABLE_KEYS = CORE_GAIN_KEYS + NOTCH_KEYS + FF_KEYS + (MODE_KEY,)
+INERTIA_KEY = "inertia_ratio_pct"
+TOUCHABLE_KEYS = CORE_GAIN_KEYS + NOTCH_KEYS + FF_KEYS + (MODE_KEY, INERTIA_KEY)
 
 # Score = peak + SCORE_RMS_WEIGHT * rms, both in axis units. Lower is better.
 SCORE_RMS_WEIGHT = 2.0
@@ -256,6 +257,19 @@ class OneClickConfig:
     # 4 is Yaskawa's critical limit (docs/ALGORITHM.md). 0 = off.
     notch_speed_ratio: float = 0.0
 
+    # Ideas from dderg/serval, used by the engines in engine/serval.py.
+    # Gain pick: the speed gains tried in turn (Hz); the highest step not
+    # flagged by the PSD resonance rule (or a torque/abort guard) is kept.
+    sweep_speed_gains_hz: Tuple[float, ...] = (50.0, 65.0, 80.0, 100.0)
+    # Measured inertia: the motor's rated torque and rotor inertia from its
+    # datasheet. Both are needed to turn fitted torque per acceleration into
+    # the C00.06 load inertia ratio; 0 = unknown, the step is skipped.
+    motor_rated_torque_nm: float = 0.0
+    motor_rotor_inertia_kgm2: float = 0.0
+    encoder_counts_per_rev: float = 131072.0
+    # Write C00.06 only when the measured value differs by more than this.
+    inertia_change_min_pct: float = 10.0
+
     # Persistence
     save_presets: bool = True
 
@@ -316,6 +330,10 @@ def config_for_axis(
     """
     known = {f.name for f in fields(OneClickConfig)} - _RESERVED
     overrides: Dict[str, Any] = {}
+    for key in ("motor_rated_torque_nm", "motor_rotor_inertia_kgm2"):
+        value = float(getattr(axis, key, 0.0) or 0.0)
+        if value > 0:
+            overrides[key] = value
     ignored: List[str] = []
     for key, value in (options or {}).items():
         if key == "no_ff":  # the UI's "Leave feedforward alone"
@@ -324,7 +342,7 @@ def config_for_axis(
                 overrides["speed_ff_enabled"] = False
         elif key not in known:
             ignored.append(key)
-        elif key == "verify_offsets":
+        elif key in ("verify_offsets", "sweep_speed_gains_hz"):
             overrides[key] = tuple(float(v) for v in value)
         else:
             overrides[key] = value
