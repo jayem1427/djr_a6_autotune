@@ -238,18 +238,87 @@ A both-sided switch blocks every move while it is closed. Getting off it uses
 the creep allowance (small steps, short distance); the app offers it when a
 move is refused for that reason.
 
-## Stage 7: tuning
+## Stage 7: read-only tools (drives disarmed)
+
+Nothing here moves. Do them before the first tune: they give a record of
+what the drives hold now.
+
+1. **Save a backup of every axis** (Compare, pick the axis, "Save a copy",
+   name it "Before DJR"). **Pass:** four backups listed, values match the
+   LinuxCNC tuning tab.
+2. **Import the tuning-tab presets** (Compare, Import presets, the folder
+   `config/tuning/presets/<axis>`). **Pass:** each preset turns up as a gain
+   set, nothing is written.
+3. **Rigidity readout on A** (Drive parameters, Read out the presets; A
+   disarmed). It steps C00.05 through its range and restores the backup.
+   **Pass:** a table per mode, no "not restored" warning at the end, and the
+   drive's values afterwards equal the backup. Then X, Y, Z. Send the table
+   back: it replaces the invented one in `RIGIDITY.md`.
+4. **Minimum cycle time.** Before stage 0, with LinuxCNC's master running,
+   `ethercat upload -p 0 0x1C32 5`. It decides whether 500 or 250 µs is worth
+   trying later.
+
+## Stage 8: first tuning runs
 
 ![Safety confirmation before a run](screenshots/09-tune-confirm-1920.png)
 
 ![A run in progress](screenshots/10-tune-running-1920.png)
 
-Only now. Start with A, then X. Keep the first amplitudes small. Every run
-begins with the travel check: the axis creeps its test stroke out and back
-once before anything fast happens or anything is written. If it stops there,
-read the message: it says where, and whether the axis hit something. Z needs a
-listener: the tuner cannot hear a whine above 500 Hz in 1 ms data, and Z's
-last automatic tune whined. Keep Z's backup preset at hand.
+Start with A, then X. Keep the first amplitudes small. Every run begins with
+the travel check: the axis creeps its test stroke out and back once before
+anything fast happens or anything is written. If it stops there, read the
+message: it says where, and whether the axis hit something.
+
+1. **Dry run on A, then X** (Tune, tick "Dry run"). **Pass:** baseline
+   measured, nothing written, drive values unchanged.
+2. **Real run on A**, default engine (Gain ladder), balanced. **Pass:**
+   finishes, the speed feedforward phase runs first, and the drive's
+   following-error window (0x6065) is back to 0.5 mm (A: 10°) afterwards.
+3. **Real run on X.** Same checks. Listen during the speed ladder.
+4. **Stop in the middle of a run** (Stop button) on A. **Pass:** stop latched,
+   the backup is restored, 0x6065 restored.
+5. **Y**, then **Z last, with someone listening**: the tuner cannot hear a
+   whine above 500 Hz in 1 ms data, and Z's last automatic tune whined. Keep
+   Z's backup at hand.
+
+Things to look at in each run's History page:
+
+- Did a **notch** go in, and at what frequency? Near 233 Hz (or another
+  value with no matching sound) may be a higher resonance folded down by the
+  1 kHz sampling (`ENGINES.md`). Compare with `ladder_notch_limit` in stage 9.
+- The **speed feedforward** percentage it chose. Ours uses the drive-internal
+  source (C01.13 = 1). serval measured that the communication source (5)
+  applies 100 % + C01.14; check that 100 % on source 1 means unity: cruise
+  following error should be near zero, not negative.
+
+## Stage 9: engine against engine
+
+![Two engines head to head](screenshots/16-engines-result-1920.png)
+
+1. **Compare, saved gain sets**, on X: "Before DJR" against the tune from
+   stage 8. **Pass:** both measured in both orders, a verdict, and the drive
+   ends on what it had before.
+2. **Motor datasheet.** Set up, each axis, Motor datasheet, press
+   "StepperOnline A6 400 W" (1.27 N·m, 0.59 × 10⁻⁴ kg·m²; the brake version is
+   0.60). Save the setup.
+3. **Head to head on X** (Compare, Tuning engines): `ladder`,
+   `ladder_notch_limit`, `ladder_measured_inertia`. About 15 to 20 minutes.
+   **Pass:** three tunes in History, a verdict, drive back on its start.
+   Write down the C00.06 that `ladder_measured_inertia` measured: it should
+   be near what the mill has (100 to 160 %).
+4. Same on **Y** (the axis whose 3 ms integral is past Yaskawa's critical
+   limit): add `ladder_critical_integral` as the third engine if you prefer.
+5. Optional: `serval_sweep` once, to see the simulator's verdict (it loses)
+   hold on real iron.
+6. **Keep** the winner only after listening to it.
+
+## Stage 10: hand back and check LinuxCNC
+
+1. Give the bus back (below), start LinuxCNC, home.
+2. **Pass:** LinuxCNC runs as before with the gains you kept; no gain is
+   rewritten at start (the gains live in drive EEPROM, `LINUXCNC.md`).
+3. Run a short known program (G61, a few rapids and an arc) and compare the
+   following error with what it was before.
 
 ## Giving the bus back to LinuxCNC
 

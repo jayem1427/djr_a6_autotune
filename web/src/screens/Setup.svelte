@@ -445,6 +445,10 @@
                 <label class="field"><span>Rated torque</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.motor_rated_torque_nm} placeholder="e.g. 2.39" /><span class="unit">N·m</span></div></label>
                 <label class="field"><span>Rotor inertia</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.motor_rotor_inertia_kgm2} placeholder="e.g. 0.000157" /><span class="unit">kg·m²</span></div></label>
               </div>
+              <div class="row" style="gap: 14px">
+                <button class="link" onclick={() => { axis.motor_rated_torque_nm = 1.27; axis.motor_rotor_inertia_kgm2 = 0.000059; }}>StepperOnline A6 400 W (A6M60-400H2A1)</button>
+                <button class="link" onclick={() => { axis.motor_rated_torque_nm = 1.27; axis.motor_rotor_inertia_kgm2 = 0.00006; }}>same, with brake (H2B1)</button>
+              </div>
               <p class="small muted">From the motor's nameplate or datasheet. Only the "measure the inertia" engine uses them, to turn measured torque into the load inertia ratio (C00.06).</p>
             </details>
             <details class="set">
@@ -624,4 +628,5 @@
     .with-unit { gap: 4px; }
     .with-unit .unit { min-width: 0; font-size: 12.5px; }
   }
+  .link { border: 0; background: none; padding: 0; color: var(--blue); cursor: pointer; font: inherit; font-size: 15px; text-decoration: underline; text-underline-offset: 3px; }
 </style>
