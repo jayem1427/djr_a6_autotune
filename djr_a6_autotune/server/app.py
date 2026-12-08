@@ -414,6 +414,27 @@ async def disconnect(request):
     return _json(await _call(request, svc.status))
 
 
+async def bus_handover(request):
+    fn = getattr(_svc(request), "bus_handover", None)
+    if fn is None:  # demo and replay services have no bus to hand over
+        return _json({"supported": False, "relevant": False, "installed": False, "holder": "free"})
+    return _json(await _call(request, fn))
+
+
+async def bus_take(request):
+    fn = getattr(_svc(request), "take_bus", None)
+    if fn is None:
+        raise BadRequest("this server has no real bus")
+    return _json(await _call(request, fn))
+
+
+async def bus_give(request):
+    fn = getattr(_svc(request), "give_bus", None)
+    if fn is None:
+        raise BadRequest("this server has no real bus")
+    return _json(await _call(request, fn))
+
+
 async def status(request):
     return _json(await _call(request, _svc(request).status))
 
@@ -687,6 +708,9 @@ def create_app(service: Any, host: str = "127.0.0.1", static_dir: Optional[Path]
     r.add_post("/api/connect", connect)
     r.add_post("/api/disconnect", disconnect)
     r.add_get("/api/status", status)
+    r.add_get("/api/bus", bus_handover)
+    r.add_post("/api/bus/take", bus_take)
+    r.add_post("/api/bus/give", bus_give)
     r.add_get("/api/setup", get_setup)
     r.add_put("/api/setup", put_setup)
     r.add_post("/api/import/linuxcnc", import_linuxcnc)

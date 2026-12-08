@@ -63,6 +63,9 @@ BusFactory = Callable[[], MotionBus]
 LINUXCNC_PROCESS_NAMES = ("linuxcnc", "linuxcncsvr", "rtapi_app", "milltask")
 IGH_DEVICE = "/dev/EtherCAT0"
 LIMIT_ESCAPE_DISTANCE = 5.0  # axis units a creep jog may travel with the switch still active
+# Command travel per 20 ms window below which the stall detector does not judge
+# an axis (axis units). 0.005 is 0.25 units/s.
+STALL_MIN_MOVE = 0.005
 
 
 class ServiceError(RuntimeError):
@@ -311,9 +314,10 @@ def coexistence_error(conflicts: Sequence[str]) -> str:
         "DJR A6 Autotune cannot share the network card with LinuxCNC's EtherCAT master "
         "(one master per card). Found: "
         + "; ".join(conflicts)
-        + ". Close LinuxCNC, then stop the master in a terminal: "
-        "`sudo systemctl stop ethercat`. Start it again with "
-        "`sudo systemctl start ethercat` before you launch LinuxCNC. "
+        + ". Close LinuxCNC, then press \"Take the bus\" on the Connect screen "
+        "(or run `djr_a6_autotune bus take`). Without the handover helper, stop the "
+        "master in a terminal: `sudo systemctl stop ethercat`, and start it again "
+        "with `sudo systemctl start ethercat` before you launch LinuxCNC. "
         "(If the card is then missing from the interface list, an IgH native "
         "driver (ec_...) still owns it: stopping the service unloads it.)"
     )
@@ -503,6 +507,94 @@ class AutotuneService:
             row["di_labels"] = profile.di_labels()
             out.append(row)
         return out
+
+    # ------------------------------------------- handover to / from LinuxCNC
+
+    def bus_handover(self) -> Dict[str, Any]:
+        """Who holds the EtherCAT port, and whether the app can change that.
+
+        ``holder`` is ``linuxcnc`` (LinuxCNC is running), ``master`` (LinuxCNC
+        is closed but its EtherCAT master still has the port), ``free`` or
+        ``app`` (connected). Reads only: nothing is run as root for this.
+        """
+        from . import handover  # noqa: PLC0415
+
+        out: Dict[str, Any] = {
+            "supported": handover.supported() and not self._force_sim,
+            "relevant": False,
+            "installed": False,
+            "holder": "free",
+            "linuxcnc": [],
+            "master_running": False,
+            "setup_hint": "",
+        }
+        if not out["supported"]:
+            return out
+        out["installed"] = handover.installed()
+        conflicts = linuxcnc_conflicts()
+        out["master_running"] = any("IgH" in c for c in conflicts)
+        out["linuxcnc"] = [c for c in conflicts if "IgH" not in c]
+        out["relevant"] = handover.igh_configured() or out["master_running"]
+        if self._connected and not self._ifname.startswith(SIM_PREFIX):
+            out["holder"] = "app"
+        elif out["linuxcnc"]:
+            out["holder"] = "linuxcnc"
+        elif out["master_running"]:
+            out["holder"] = "master"
+        if out["relevant"] and not out["installed"]:
+            out["setup_hint"] = handover.SETUP_HINT
+        return out
+
+    def take_bus(self) -> Dict[str, Any]:
+        """Stop LinuxCNC's EtherCAT master so this app can use the port.
+        Refused while LinuxCNC itself runs: closing it is the user's call."""
+        from . import handover  # noqa: PLC0415
+
+        if self._connected:
+            raise ServiceError("already connected: the app has the bus")
+        state = self.bus_handover()
+        if state["linuxcnc"]:
+            raise ServiceError(
+                "LinuxCNC is running (" + "; ".join(state["linuxcnc"]) + "). Close LinuxCNC first: "
+                "this app never closes it for you."
+            )
+        try:
+            result = handover.run("take")
+        except handover.HandoverError as exc:
+            raise ServiceError(str(exc)) from exc
+        interface = result.get("interface", "")
+        with self._lock:
+            # The port can come back under a new name; drop any stale handle.
+            if self._bus is not None and not self._connected:
+                self._bus = None
+        if interface and self._setup.interface != interface and not self._setup.interface.startswith(SIM_PREFIX):
+            setup = dataclasses.replace(self._setup, interface=interface)
+            self.put_setup(setup)
+        self._log(
+            "info",
+            "LinuxCNC's EtherCAT master is stopped: the bus is free"
+            + (f" on {interface}" if interface else ""),
+        )
+        return {"interface": interface, "handover": self.bus_handover()}
+
+    def give_bus(self) -> Dict[str, Any]:
+        """Release the port and start LinuxCNC's EtherCAT master again."""
+        from . import handover  # noqa: PLC0415
+
+        if self._connected:
+            if self._tune.running:
+                raise ServiceError("a tuning run is in progress: cancel it first")
+            if any(rt.armed for rt in self._rt.values()):
+                raise ServiceError("an axis is still armed: disarm every axis first")
+            self.disconnect()
+        with self._lock:
+            self._bus = None  # nothing of this app may keep the port open
+        try:
+            handover.run("give")
+        except handover.HandoverError as exc:
+            raise ServiceError(str(exc)) from exc
+        self._log("info", "the bus is back with LinuxCNC's EtherCAT master: start LinuxCNC and home")
+        return {"handover": self.bus_handover()}
 
     def _check_coexistence(self, interface: str) -> None:
         if interface.startswith(SIM_PREFIX) or not sys.platform.startswith("linux"):
@@ -993,6 +1085,10 @@ class AutotuneService:
         dt = self._setup.cycle_us * 1e-6
         if hasattr(bus, "set_stop_decel"):
             bus.set_stop_decel(setup.slave, setup.max_accel * setup.counts_per_unit)
+        if hasattr(bus, "set_stall"):
+            # Stall ("obstruction") detector: judge the axis whenever the
+            # command moves faster than about 0.25 units/s.
+            bus.set_stall(setup.slave, max(16.0, STALL_MIN_MOVE * setup.counts_per_unit))
         if hasattr(bus, "set_limit_creep"):
             bus.set_limit_creep(
                 setup.slave,

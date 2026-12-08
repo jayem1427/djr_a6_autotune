@@ -7,30 +7,80 @@ root and should not.
 
 ## Before anything else: one master at a time
 
-DJR A6 Autotune is its own EtherCAT master. It cannot share the port with LinuxCNC.
+DJR A6 Autotune is its own EtherCAT master. It cannot share the port with
+LinuxCNC. Close LinuxCNC, hand the port over, tune, hand it back.
+
+### With the handover helper (buttons, no terminal)
+
+Install it once (the installer's sudo steps print these with your paths):
+
+```sh
+sudo install -m 755 -o root -g root djr_a6_autotune/packaging/djr_a6_autotune-bus /usr/local/sbin/
+sudo visudo -cf djr_a6_autotune/packaging/djr_a6_autotune-bus.sudoers && \
+  sudo install -m 440 -o root -g root djr_a6_autotune/packaging/djr_a6_autotune-bus.sudoers /etc/sudoers.d/djr_a6_autotune-bus
+```
+
+After that:
+
+1. Close LinuxCNC. The app never does this for you, and it refuses to take
+   the bus while LinuxCNC runs.
+2. On the Connect screen press **Take the bus** (or `djr_a6_autotune bus take`).
+   It stops the IgH master, waits for the network port to come back, tells
+   NetworkManager to leave it alone and looks for the drives.
+3. When you are done press **Give back to LinuxCNC** (or
+   `djr_a6_autotune bus give`). It disconnects, then starts the IgH master.
+   It refuses while an axis is armed or a run is going.
+4. Start LinuxCNC and home.
+
+`djr_a6_autotune bus status` says who has the port.
+
+What the helper is, so you can judge it:
+
+- One bash script, root-owned, in `/usr/local/sbin`. The sudoers rule lets
+  members of the `realtime` group run it as root without a password, with
+  one of three fixed words: `status`, `take`, `give`.
+- It reads the port (MAC address) and the driver from `/etc/ethercat.conf`.
+  The caller cannot name an interface, a module or a command.
+- `take`: `systemctl stop ethercat`; if the port is still missing (a native
+  driver such as `ec_e1000e` whose stock driver did not come back), `modprobe`
+  of the stock driver named in `DEVICE_MODULES`; `nmcli device set <port>
+  managed no`; `ip link set <port> up`.
+- `give`: `rmmod` of a stock driver only if `take` loaded it, then
+  `systemctl start ethercat`. Stop and start, never `restart`.
+- The trade-off: anyone in the `realtime` group can stop and start the
+  EtherCAT master without a password. On a machine PC that is the person at
+  the machine. `take` refuses while LinuxCNC is running, so it cannot pull
+  the bus out from under a running job.
+- Re-run the first `install` line after updating the app; the installer says
+  when the installed copy is out of date.
+
+The script is tested against a fake `/etc`, `/sys` and stub commands
+(`tests/service/test_handover.py`). **It has not run on a real PC yet.**
+
+### By hand
 
 1. Close LinuxCNC.
 2. Stop the IgH master: `sudo systemctl stop ethercat` (or `sudo ethercatctl stop`).
 3. If the IgH master uses a **native** driver (this mill does: `ec_e1000e`),
    the port is not a normal network interface while that driver is loaded, and
-   DJR A6 Autotune will not see it. Stopping the service unloads it. If the port is
-   still missing afterwards, load the stock driver for the session:
+   DJR A6 Autotune will not see it. Stopping the service unloads it and loads
+   the stock driver again. If the port is still missing afterwards, load the
+   stock driver for the session:
 
    ```sh
    sudo modprobe e1000e
    ```
 
-   Going back: `sudo rmmod e1000e`, then `sudo systemctl start ethercat`. Use
-   stop → rmmod → start, not `restart` (see the repo's `docs/SETUP.md`).
+   Going back: `sudo rmmod e1000e` (only if you loaded it), then
+   `sudo systemctl start ethercat`. Use stop → rmmod → start, not `restart`
+   (see the repo's `docs/SETUP.md`).
 4. Tell NetworkManager to leave the port alone, or it will send DHCP and IPv6
    frames onto the EtherCAT wire:
    `nmcli device set <ifname> managed no`
 
-These commands need `sudo` and are yours to run; DJR A6 Autotune never tries.
-
 DJR A6 Autotune checks this itself. Scanning or connecting while the IgH master is
-loaded is refused with a message that names what it found and the command
-above. To ask without connecting:
+loaded is refused with a message that names what it found and what to
+press or type. To ask without connecting:
 
 ```sh
 ~/.local/lib/djr_a6_autotune/venv/bin/python3 -m djr_a6_autotune.bus.rt conflict <ifname>

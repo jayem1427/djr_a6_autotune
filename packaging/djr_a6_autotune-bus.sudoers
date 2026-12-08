@@ -1,0 +1,7 @@
+# DJR A6 Autotune: let members of the "realtime" group run the bus handover
+# helper as root without a password. The helper takes one fixed word (status,
+# take or give) and reads everything else from /etc/ethercat.conf.
+# Install with:
+#   sudo install -m 755 -o root -g root djr_a6_autotune-bus /usr/local/sbin/
+#   sudo install -m 440 -o root -g root djr_a6_autotune-bus.sudoers /etc/sudoers.d/djr_a6_autotune-bus
+%realtime ALL=(root) NOPASSWD: /usr/local/sbin/djr_a6_autotune-bus status, /usr/local/sbin/djr_a6_autotune-bus take, /usr/local/sbin/djr_a6_autotune-bus give

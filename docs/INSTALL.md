@@ -86,11 +86,20 @@ and marks the ones already done. `install.sh --steps` prints them again.
    sudo usermod -aG realtime $USER      # then log out and in again
    ```
 
-3. **Free the port, each time.** Only if the PC also runs LinuxCNC with the
-   IgH EtherCAT master: close LinuxCNC and `sudo systemctl stop ethercat`
-   before connecting. If the master uses a native driver (`ec_e1000e` and
-   similar), the port is hidden until the stock driver is loaded; the
-   installer detects this and prints the `rmmod` / `modprobe` pair.
+3. **Bus handover helper.** Only if the PC also runs LinuxCNC with the IgH
+   EtherCAT master. Lets the app stop and start that master itself, with the
+   **Take the bus** and **Give back to LinuxCNC** buttons, so nobody needs a
+   terminal after this. Recommended; what it is and what it may do is in
+   [PERMISSIONS.md](PERMISSIONS.md).
+
+   ```sh
+   sudo install -m 755 -o root -g root djr_a6_autotune/packaging/djr_a6_autotune-bus /usr/local/sbin/
+   sudo visudo -cf djr_a6_autotune/packaging/djr_a6_autotune-bus.sudoers && \
+     sudo install -m 440 -o root -g root djr_a6_autotune/packaging/djr_a6_autotune-bus.sudoers /etc/sudoers.d/djr_a6_autotune-bus
+   ```
+
+   Without it: close LinuxCNC and `sudo systemctl stop ethercat` before
+   connecting, `sudo systemctl start ethercat` afterwards.
 
 ### 5. Run it on real drives
 
@@ -117,6 +126,7 @@ place. Your setup, backups and run history live in `~/.config/djr_a6_autotune` a
 ```sh
 djr_a6_autotune/packaging/install.sh --uninstall
 sudo rm /etc/security/limits.d/99-djr_a6_autotune.conf     # if you installed it
+sudo rm /etc/sudoers.d/djr_a6_autotune-bus /usr/local/sbin/djr_a6_autotune-bus   # the handover helper
 ```
 
 ## Windows

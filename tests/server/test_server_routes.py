@@ -406,3 +406,14 @@ def test_compare_two_gain_sets_and_leave_the_drive_as_it_was():
             await h.post("/api/axes/X/disarm")
             await h.post("/api/compare", {"axis": "X", "candidates": ["current", imported[0]["id"]]}, expect=409)
     run(go())
+
+
+def test_bus_handover_routes_on_a_server_with_no_real_bus():
+    async def go():
+        async with Harness() as h:
+            state = await h.get("/api/bus")
+            assert state["supported"] is False and state["holder"] == "free"
+            err = await h.post("/api/bus/take", {}, expect=400)
+            assert "no real bus" in err["error"]
+            await h.post("/api/bus/give", {}, expect=400)
+    run(go())

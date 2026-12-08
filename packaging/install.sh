@@ -89,25 +89,34 @@ print_steps() {
   fi
 
   if [ -e /etc/ethercat.conf ] || [ -e /dev/EtherCAT0 ] || command -v ethercat >/dev/null 2>&1; then
-    local native=""
-    native=$(lsmod 2>/dev/null | awk '$1 ~ /^ec_/ && $1 != "ec_master" && $1 != "ec_generic" {print $1; exit}')
-    note "$n. Each time, before connecting to real drives: this PC has the IgH EtherCAT"
-    note "   master (LinuxCNC). Only one master can own the port, so close LinuxCNC, then:"
-    echo
-    echo "       sudo systemctl stop ethercat"
-    if [ -n "$native" ]; then
-      local stock=${native#ec_}
-      echo "       sudo rmmod $native ec_master     # native driver hides the port"
-      echo "       sudo modprobe $stock"
-    fi
-    echo "       nmcli device set <port> managed no    # keep NetworkManager off the wire"
-    echo
-    if [ -n "$native" ]; then
-      note "   Going back to LinuxCNC: sudo rmmod ${native#ec_} ; sudo systemctl start ethercat"
+    local helper=/usr/local/sbin/djr_a6_autotune-bus rule=/etc/sudoers.d/djr_a6_autotune-bus
+    if [ -x "$helper" ] && [ -e "$rule" ] && cmp -s "$here/djr_a6_autotune-bus" "$helper"; then
+      note "[done] bus handover helper installed: the app's \"Take the bus\" and"
+      note "       \"Give back to LinuxCNC\" buttons work without a terminal"
     else
-      note "   Going back to LinuxCNC: sudo systemctl start ethercat"
+      note "$n. This PC has the IgH EtherCAT master (LinuxCNC). Only one master can own the"
+      note "   port. Install the handover helper once, and the app stops and starts the"
+      note "   master itself (buttons on the Connect screen, or: djr_a6_autotune bus take / give):"
+      echo
+      echo "       sudo install -m 755 -o root -g root $here/djr_a6_autotune-bus /usr/local/sbin/"
+      echo "       sudo visudo -cf $here/djr_a6_autotune-bus.sudoers && \\"
+      echo "         sudo install -m 440 -o root -g root $here/djr_a6_autotune-bus.sudoers $rule"
+      echo
+      note "   It lets members of the realtime group run that one script as root. The script"
+      note "   stops and starts the ethercat service (and the port's own network driver if"
+      note "   the service leaves it unloaded), and refuses while LinuxCNC is running."
+      note "   Re-run the first line after updating the app. Details: docs/PERMISSIONS.md"
+      n=$((n + 1))
+      echo
+      note "   Without it, each time before connecting to real drives: close LinuxCNC, then"
+      echo
+      echo "       sudo systemctl stop ethercat"
+      echo "       nmcli device set <port> managed no    # keep NetworkManager off the wire"
+      echo
+      note "   and to go back to LinuxCNC: sudo systemctl start ethercat"
+      note "   (Stopping the service puts a native driver's port back by itself. If the port"
+      note "   is still missing, see docs/PERMISSIONS.md.)"
     fi
-    note "   (If the master uses a native driver such as ec_e1000e, see docs/PERMISSIONS.md.)"
   fi
   echo
 }

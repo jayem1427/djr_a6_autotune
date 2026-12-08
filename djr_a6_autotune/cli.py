@@ -7,6 +7,7 @@
     djr_a6_autotune tune --axis X [--axis Y] [--simultaneous] [--profile P]
                   [--dry-run] [--sim] [--yes]
     djr_a6_autotune import-linuxcnc PATH [--save]
+    djr_a6_autotune bus status|take|give  hand the EtherCAT port over from / back to LinuxCNC
 
 ``tune`` runs headless on the saved setup (or the built-in simulated machine
 with ``--sim``): connect, arm the axes where they stand, tune, disarm.
@@ -52,6 +53,11 @@ def _parser() -> argparse.ArgumentParser:
     tune.add_argument("--yes", action="store_true", help="do not ask before moving")
     tune.add_argument("--option", action="append", default=[], metavar="KEY=VALUE",
                       help="engine option override (repeatable)")
+
+    bus = sub.add_parser(
+        "bus", help="hand the EtherCAT port over from LinuxCNC's master (take) or back to it (give)"
+    )
+    bus.add_argument("action", choices=("status", "take", "give"))
 
     imp = sub.add_parser("import-linuxcnc", help="read a LinuxCNC INI into a setup")
     imp.add_argument("path")
@@ -229,6 +235,31 @@ def _cmd_tune(args: argparse.Namespace) -> int:
     return code
 
 
+def _cmd_bus(args: argparse.Namespace) -> int:
+    service = AutotuneService()
+    try:
+        if args.action == "take":
+            result = service.take_bus()
+            print("the bus is free" + (f" on {result['interface']}" if result.get("interface") else ""))
+        elif args.action == "give":
+            service.give_bus()
+            print("the bus is back with LinuxCNC's EtherCAT master: start LinuxCNC and home")
+        state = service.bus_handover()
+        holder = {
+            "linuxcnc": "LinuxCNC is running and has the bus",
+            "master": "LinuxCNC is closed; its EtherCAT master still has the bus",
+            "free": "the bus is free for this app",
+            "app": "this app has the bus",
+        }[state["holder"]]
+        if args.action == "status":
+            print(holder)
+            if state.get("setup_hint"):
+                print(f"note: {state['setup_hint']}", file=sys.stderr)
+    finally:
+        service.close()
+    return 0
+
+
 def _cmd_import(args: argparse.Namespace) -> int:
     from .linuxcnc_import import import_ini  # noqa: PLC0415
 
@@ -260,6 +291,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return _cmd_scan(args)
         if args.command == "tune":
             return _cmd_tune(args)
+        if args.command == "bus":
+            return _cmd_bus(args)
         if args.command == "import-linuxcnc":
             return _cmd_import(args)
     except ServiceError as exc:
