@@ -74,7 +74,7 @@ and marks the ones already done. `install.sh --steps` prints them again.
    Required.
 
    ```sh
-   sudo setcap cap_net_raw+ep ~/.local/lib/djr_a6_autotune/venv/bin/python3
+   sudo setcap cap_net_raw,cap_net_admin+ep ~/.local/lib/djr_a6_autotune/venv/bin/python3
    ```
 
 2. **Real-time priority and locked memory.** Recommended; without it the app

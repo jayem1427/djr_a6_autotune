@@ -63,12 +63,12 @@ print_steps() {
   echo
 
   if [ -e "$py" ]; then caps=$(PATH=$PATH:/usr/sbin:/sbin getcap "$py" 2>/dev/null || true); fi
-  if [[ "$caps" == *cap_net_raw* ]]; then
-    note "[done] raw-socket capability is on $py"
+  if [[ "$caps" == *cap_net_raw* && "$caps" == *cap_net_admin* ]]; then
+    note "[done] network capabilities are on $py"
   else
-    note "$n. Let DJR A6 Autotune's own Python open the EtherCAT port (raw socket):"
+    note "$n. Let DJR A6 Autotune's own Python open the EtherCAT port (raw socket, promiscuous mode):"
     echo
-    echo "       sudo setcap cap_net_raw+ep $py"
+    echo "       sudo setcap cap_net_raw,cap_net_admin+ep $py"
     echo
     note "   It is a private copy inside the install folder, not /usr/bin/python3."
     note "   Re-run this after any reinstall that recreates the venv."
@@ -184,6 +184,19 @@ else
   "$python" -m venv --copies "$venv"
   note "created"
 fi
+# One interpreter file. "venv --copies" writes python, python3 and python3.X
+# as three separate files, and a file capability (setcap cap_net_raw) sits on
+# one file only. Keep python3, make the others links to it. A copy that
+# already carries the capability becomes python3 (a rename keeps it).
+for f in "$venv"/bin/python "$venv"/bin/python3.*; do
+  [ -e "$f" ] && [ ! -L "$f" ] || continue
+  if [[ "$(PATH=$PATH:/usr/sbin:/sbin getcap "$f" 2>/dev/null || true)" == *cap_net_raw* ]] &&
+     [[ "$(PATH=$PATH:/usr/sbin:/sbin getcap "$venv/bin/python3" 2>/dev/null || true)" != *cap_net_raw* ]]; then
+    mv -f "$f" "$venv/bin/python3"
+  fi
+  ln -sfn python3 "$f"
+done
+
 pip() { "$venv/bin/python3" -m pip --disable-pip-version-check -q "$@"; }
 pip install --upgrade pip
 

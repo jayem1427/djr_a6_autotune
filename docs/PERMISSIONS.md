@@ -94,6 +94,7 @@ through a bus check that cannot enable a drive, before anything moves.
 | Need | Why | Without it |
 |---|---|---|
 | `CAP_NET_RAW` | Open a raw packet socket on the EtherCAT port | Connect fails with a message that points here |
+| `CAP_NET_ADMIN` | Switch the EtherCAT port to promiscuous mode (the EtherCAT library, SOEM, does this when it opens the port and treats a refusal as a failure) | Connect fails with the same message |
 | `CAP_SYS_NICE` or an `rtprio` limit | `SCHED_FIFO` for the cyclic thread | Runs with normal scheduling; jitter is worse and the status shows "not real-time" |
 | `CAP_IPC_LOCK` or a `memlock` limit | `mlockall`, no page faults in the cyclic thread | Runs unlocked; the status says so |
 | Write access to `/dev/cpu_dma_latency` | Keep the CPU out of deep sleep states while connected | Skipped silently; on this PC the `performance` governor already helps |
@@ -123,18 +124,18 @@ inside the project's virtual environment, never to `/usr/bin/python3`:
 ```sh
 python3 -m venv --copies ~/djr_a6_autotune-venv        # --copies: a real file, not a symlink
 ~/djr_a6_autotune-venv/bin/pip install -e djr_a6_autotune
-sudo setcap cap_net_raw+ep ~/djr_a6_autotune-venv/bin/python3
+sudo setcap cap_net_raw,cap_net_admin+ep ~/djr_a6_autotune-venv/bin/python3
 getcap ~/djr_a6_autotune-venv/bin/python3              # check
 ```
 
 If you skip the limits file, add the other two to the same command:
-`sudo setcap cap_net_raw,cap_sys_nice,cap_ipc_lock+ep ~/djr_a6_autotune-venv/bin/python3`.
+`sudo setcap cap_net_raw,cap_net_admin,cap_sys_nice,cap_ipc_lock+ep ~/djr_a6_autotune-venv/bin/python3`.
 
 Trade-offs you should know about:
 
 - **Anything run with that interpreter gets the capability**, not just
   DJR A6 Autotune. `CAP_NET_RAW` lets a program sniff and forge packets on every
-  interface. Keep the venv owned by you, don't use it for other projects, and
+  interface, and `CAP_NET_ADMIN` lets it reconfigure them. Keep the venv owned by you, don't use it for other projects, and
   don't make it world-writable.
 - A binary with file capabilities runs in "secure execution" mode: the loader
   **ignores `LD_LIBRARY_PATH` and `LD_PRELOAD`**. DJR A6 Autotune loads its library by
@@ -150,8 +151,8 @@ Trade-offs you should know about:
 | Approach | Good | Bad |
 |---|---|---|
 | `sudo djr_a6_autotune` | Nothing to set up | The web server, the browser-facing code and every dependency run as root. Not recommended |
-| `systemd` unit with `AmbientCapabilities=CAP_NET_RAW CAP_SYS_NICE CAP_IPC_LOCK`, `User=you`, `LimitRTPRIO=90`, `LimitMEMLOCK=infinity` | No capability on any file; easy to switch on and off; clean logs | Needs a unit file; started with `systemctl`, not from a terminal |
-| One-off: `sudo capsh --caps='cap_net_raw,cap_sys_nice,cap_ipc_lock+eip cap_setpcap,cap_setuid,cap_setgid+ep' --keep=1 --user=$USER --addamb=cap_net_raw,cap_sys_nice,cap_ipc_lock -- -c 'djr_a6_autotune'` | No permanent change | Long command, needs `sudo` each time |
+| `systemd` unit with `AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN CAP_SYS_NICE CAP_IPC_LOCK`, `User=you`, `LimitRTPRIO=90`, `LimitMEMLOCK=infinity` | No capability on any file; easy to switch on and off; clean logs | Needs a unit file; started with `systemctl`, not from a terminal |
+| One-off: `sudo capsh --caps='cap_net_raw,cap_net_admin,cap_sys_nice,cap_ipc_lock+eip cap_setpcap,cap_setuid,cap_setgid+ep' --keep=1 --user=$USER --addamb=cap_net_raw,cap_net_admin,cap_sys_nice,cap_ipc_lock -- -c 'djr_a6_autotune'` | No permanent change | Long command, needs `sudo` each time |
 | A small separate helper binary that holds the capability | The capability is on a tiny program, not on Python | Not built: the core is a library loaded into the Python process today |
 
 If DJR A6 Autotune is later packaged for other people, the systemd unit is the one to
