@@ -42,6 +42,7 @@ changes.
 ```bash
 npm run build
 npm run screenshots                         # ../docs/screenshots/*.png, 1920 and 1366 wide
+                                            # tune, history and parameters from the replay of real runs, the rest from the simulator
 node scripts/screenshots.cjs --out .shots   # scratch folder instead
 node scripts/screenshots.cjs --width 1366   # one size only
 ```

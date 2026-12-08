@@ -179,7 +179,7 @@
         </h1>
         <p>
           {#if live.connected}
-            {#if live.status?.sim}These are simulated drives. Nothing moves.{:else}The drives are online and idle. Nothing moves until you arm an axis.{/if}
+            {#if live.status?.replay}This replays tuning runs recorded on a real mill. Nothing moves.{:else if live.status?.sim}These are simulated drives. Nothing moves.{:else}The drives are online and idle. Nothing moves until you arm an axis.{/if}
           {:else}
             On <span class="num">{selected}</span>{#if interfaces.find((i) => i.name === selected)?.description}, {interfaces.find((i) => i.name === selected)?.description}{/if}. Shown in the order the cable visits them.
           {/if}
@@ -256,7 +256,7 @@
         <div><span class="k">Jitter, worst</span><span class="v num">{num(bus.jitter_us_max, 1)}<span class="unit">&micro;s</span></span></div>
         <div><span class="k">Jitter, RMS</span><span class="v num">{num(bus.jitter_us_rms, 1)}<span class="unit">&micro;s</span></span></div>
         <div><span class="k">Working counter</span><span class="v" class:bad={!bus.wkc_ok}>{bus.wkc_ok ? 'OK' : 'wrong'}</span></div>
-        <div><span class="k">Mode</span><span class="v">{live.status?.sim ? (live.status?.fallback ? 'Simulator, no real-time core' : 'Simulator') : 'Hardware'}</span></div>
+        <div><span class="k">Mode</span><span class="v">{live.status?.replay ? 'Replay of recorded runs' : live.status?.sim ? (live.status?.fallback ? 'Simulator, no real-time core' : 'Simulator') : 'Hardware'}</span></div>
       </div>
     {/if}
   {/if}

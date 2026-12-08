@@ -41,13 +41,14 @@ export interface BusState {
 }
 
 export interface StateEvent {
-  type: 'state'; t: number; connected: boolean; sim: boolean; demo?: boolean; interface: string;
+  type: 'state'; t: number; connected: boolean; sim: boolean; demo?: boolean; replay?: boolean; interface: string;
   backend?: string; fallback?: boolean; fallback_reason?: string;
   bus: BusState; axes: AxisState[];
   tune: { running: boolean; run_id: string; phase: string; axis: string };
 }
 
 export interface Metrics { ferr_rms?: number; ferr_peak?: number; torque_peak_pct?: number; ms?: number; score?: number; [k: string]: number | undefined }
+// cmd and torque_pct are empty when a recording did not keep them.
 export interface Trace { dt: number; cmd: number[]; ferr: number[]; torque_pct: number[] }
 export interface Spectrum { freq_hz: number[]; amp: number[] }
 

@@ -10,6 +10,11 @@ made and why.
 
 ![Tuning two axes: gain ladder, the move just measured, and its spectrum](docs/screenshots/10-tune-running-1920.png)
 
+*Real data, replayed. The gains, scores and following-error traces in this
+picture were recorded on a real mill on 2026-11-27 by the Probe Basic tuner
+this app was ported from, and are played back through this app's screens. This
+app itself has not run on hardware yet. [Where the pictures come from](#where-the-pictures-come-from).*
+
 First drive family: **StepperOnline A6-EC**. Other CiA402 drives can be
 scanned, jogged and watched today, and tuned once they have a
 [drive profile](docs/ADDING_A_DRIVE.md) (one Python file).
@@ -33,6 +38,10 @@ a menu entry, and opens the UI on four simulated drives. The installer never
 runs `sudo`; it prints the two or three root steps real drives need and leaves
 them to you. Windows and the details: [docs/INSTALL.md](docs/INSTALL.md).
 
+To see real tuning runs instead of simulated ones, run
+`python3 -m djr_a6_autotune.server.replay` from the cloned folder (with
+`numpy` and `aiohttp` installed). It plays back 15 runs recorded on a mill.
+
 ## What it does
 
 | | |
@@ -44,7 +53,7 @@ them to you. Windows and the details: [docs/INSTALL.md](docs/INSTALL.md).
 | ![Jog](docs/screenshots/04-jog-1366.png) | **Jog.** Arm an axis where it stands (that spot becomes zero for the session, there is no homing) and nudge it to check direction and scale before anything automatic runs. |
 | ![Limits](docs/screenshots/05-limits-1366.png) | **Limits.** Live view of every drive input and end stop, with a log of each edge. Useful on its own when wiring a machine. |
 | ![Tune](docs/screenshots/08-tune-setup-1366.png) | **3. Tune.** Arm the axes right here, pick how far to push (Balanced is recommended), and start. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. The numbers behind each profile are under *Advanced*. |
-| ![Tune finished](docs/screenshots/11-tune-finished-1366.png) | The result in one line per axis ("4.1× closer"), with **Undo** to put the old gains back. Every gain and measurement, before and after, is one click below. |
+| ![Tune finished](docs/screenshots/11-tune-finished-1366.png) | The result in one line per axis ("3.2× closer"), with **Undo** to put the old gains back. Every gain and measurement, before and after, is one click below. |
 | ![Compare](docs/screenshots/14-compare-result-1366.png) | **Compare.** A/B testing for a machine that is already tuned: the same test move on up to four saved gain sets (your current tune, a tune run's result, a preset from the LinuxCNC tuning tab), back to back in both orders, scored side by side. The drive ends as it started; **Keep this one** writes the winner. [docs/COMPARE.md](docs/COMPARE.md) |
 | ![Drive parameters](docs/screenshots/06-params-1366.png) | **Drive parameters.** Read and edit the gains by hand. Every write is preceded by a full backup, and any backup can be restored. |
 | ![History](docs/screenshots/12-runs-1366.png) | **History.** Every tuning run is kept: each step, its trace and spectrum, and the verdict. |
@@ -119,6 +128,41 @@ GPL-3.0-or-later: see [LICENSE](LICENSE). The real-time core links
 bundled fonts (Barlow Semi Condensed, B612) are SIL OFL 1.1. Npcap is not
 bundled: Windows users install it themselves under its own licence.
 
+## Where the pictures come from
+
+This app has not run on real drives yet, so no picture here is a live capture
+from it. The pictures come from two sources, and each one shows which in its
+top bar: a grey **replay** or **simulator** tag next to the drive count.
+
+**Replay of real runs.** The tuning engine is a port of `a6_auto_tune`, the
+one-click tuner that runs inside LinuxCNC and Probe Basic on the
+[Lemontart mill](https://github.com/jayem1427/lemontart_lcnc_config). That
+tuner kept a journal and the following error of every move. Fifteen of its
+runs (X, Y and Z, July and November 2026) are in
+[`djr_a6_autotune/replay_data`](djr_a6_autotune/replay_data/README.md), and
+`python3 -m djr_a6_autotune.server.replay` plays them through this app's
+screens. In those pictures:
+
+- real: the gains written at each step, each verdict and score, following
+  error peak and RMS, torque peak, the before and after gains, the engine's
+  notes, the drive parameters, and the following-error trace of every move.
+  The spectrum is computed from that trace by this app
+- not recorded, so not drawn: the commanded position and the torque trace of
+  each move (the trace plot says so)
+- simulated: the live position, error and torque readouts in the dark strip
+  under the top bar, and the run times (a replay takes seconds, the real X
+  run took two and a half minutes)
+
+Replay pictures: Drive parameters (06), Tune (08 to 11c), History (12 to 12e)
+and 20.
+
+**Simulator.** Everything the recordings say nothing about: finding drives
+(00 to 02), Set up (03), Jog (04), Limits (05), the parameter write dialog
+(07) and Compare (13, 14). No back-to-back comparison was ever recorded on
+the mill.
+
+Retake them all with `cd web && npm run build && npm run screenshots`.
+
 ## First run on real drives
 
 Follow [docs/FIRST_RUN.md](docs/FIRST_RUN.md) stage by stage, with someone at the E-stop. Nothing in DJR A6 Autotune has run on real hardware yet.
@@ -131,3 +175,14 @@ Follow [docs/FIRST_RUN.md](docs/FIRST_RUN.md) stage by stage, with someone at th
 | ![Advanced setup rows](docs/screenshots/03c-setup-more-1920.png) Advanced settings open in place | ![Safety confirmation](docs/screenshots/09-tune-confirm-1920.png) What will move, how far and how fast, before anything does |
 | ![Live run](docs/screenshots/10-tune-running-1920.png) A run in progress | ![Ladder from the keyboard](docs/screenshots/10b-tune-ladder-keyboard-1920.png) Stepping through ladder points from the keyboard |
 | ![Finished](docs/screenshots/11-tune-finished-1920.png) Before and after for every axis | ![Parameter write](docs/screenshots/07-params-confirm-1920.png) Every hand edit shows its diff and makes a backup first |
+
+### Real runs from the mill, replayed
+
+Recorded on the Lemontart mill by the Probe Basic tuner, shown in this app's screens.
+
+| | |
+|---|---|
+| ![X and Y details](docs/screenshots/11b-tune-finished-details-1920.png) X and Y on 2026-11-27, every gain before and after. X: speed gain 80 to 150 Hz, position gain 130 to 360 rad/s, following error 2.1 to 0.7 µm RMS | ![X run record](docs/screenshots/12b-runs-x-recorded-1920.png) The X run as filed in History: 17 moves, each with its trace and spectrum |
+| ![Z finished](docs/screenshots/11c-tune-finished-z-1920.png) Z the same night. The numbers say 1.8× closer, but the axis whined audibly at these gains, above what a 1 kHz capture can see, and Z was put back by hand. A tuner cannot hear: listen after a run | ![Z reverted](docs/screenshots/12c-runs-z-reverted-1920.png) An earlier Z attempt: the final check was not clean, so the engine restored the old gains by itself |
+| ![Y fault](docs/screenshots/12d-runs-y-fault-1920.png) A Y run that faulted on its first step. The drive dropped out mid-move, the run stopped and the gains were put back | ![X in July](docs/screenshots/12e-runs-x-july-1920.png) X in July 2026, on engine v1.0: steps judged as high-frequency noise, then reverted |
+| ![Replay bus](docs/screenshots/20-replay-connect-1920.png) The replay bus: the mill's three axes | ![Drive parameters](docs/screenshots/06-params-1920.png) The X drive's parameters as read before its November run |

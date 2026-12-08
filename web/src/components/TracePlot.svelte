@@ -23,27 +23,32 @@
     const n = trace.ferr.length;
     const maxAbs = (a: number[]) => { let m = 0; for (const v of a) { const x = Math.abs(v); if (x > m) m = x; } return m; };
 
+    // A recording may hold the following error only. The error lane then
+    // takes the room of the lanes that have nothing to draw.
+    const hasCmd = trace.cmd?.length > 0, hasTq = trace.torque_pct?.length > 0;
+    const errTop = hasCmd ? 2 : 0, errDivs = NY - errTop - (hasTq ? 3 : 0);
+
     // lane 1: command, 2 divisions, bottom of lane = lowest command
     let lo = Infinity, hi = -Infinity;
-    for (const v of trace.cmd) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    for (const v of trace.cmd ?? []) { if (v < lo) lo = v; if (v > hi) hi = v; }
     const sCmd = perDiv(hi - lo, 1.7);
     const base = b.y + 2 * div - 4;
-    line(ctx, b, n, (i) => trace!.cmd[i], (v) => base - ((v - lo) / sCmd) * div, C.ch1, 1.5);
+    if (hasCmd) line(ctx, b, n, (i) => trace!.cmd[i], (v) => base - ((v - lo) / sCmd) * div, C.ch1, 1.5);
 
-    // lane 2: following error about its zero line, 3 divisions
+    // lane 2: following error about its zero line, 3 divisions or more
     const eMax = Math.max(maxAbs(trace.ferr), ghost ? maxAbs(ghost.ferr) : 0) * 1000;
-    const sErr = perDiv(eMax, 1.4);
-    const zErr = b.y + 3.5 * div;
+    const sErr = perDiv(eMax, errDivs / 2 - 0.1);
+    const zErr = b.y + (errTop + errDivs / 2) * div;
     if (ghost?.ferr?.length) line(ctx, b, ghost.ferr.length, (i) => ghost!.ferr[i] * 1000, (v) => zErr - (v / sErr) * div, C.ch2, 1, 0.32);
     line(ctx, b, n, (i) => trace!.ferr[i] * 1000, (v) => zErr - (v / sErr) * div, C.ch2, 1.4);
 
     // lane 3: torque about zero, 3 divisions
-    const sTq = perDiv(maxAbs(trace.torque_pct), 1.4);
+    const sTq = perDiv(maxAbs(trace.torque_pct ?? []), 1.4);
     const zTq = b.y + 6.5 * div;
-    line(ctx, b, n, (i) => trace!.torque_pct[i], (v) => zTq - (v / sTq) * div, C.ch3, 1.2);
+    if (hasTq) line(ctx, b, trace.torque_pct.length, (i) => trace!.torque_pct[i], (v) => zTq - (v / sTq) * div, C.ch3, 1.2);
 
     // zero markers on the left edge
-    for (const [y, col] of [[zErr, C.ch2], [zTq, C.ch3]] as [number, string][]) {
+    for (const [y, col] of [[zErr, C.ch2], ...(hasTq ? [[zTq, C.ch3]] : [])] as [number, string][]) {
       ctx.fillStyle = col;
       ctx.beginPath(); ctx.moveTo(b.x - 9, y - 5); ctx.lineTo(b.x - 1, y); ctx.lineTo(b.x - 9, y + 5); ctx.closePath(); ctx.fill();
       ctx.strokeStyle = col; ctx.globalAlpha = 0.35; ctx.lineWidth = 1;
@@ -52,9 +57,11 @@
     }
 
     let x = b.x;
-    x += chLabel(ctx, x, 17, 'CMD', fmtScale(sCmd, unitLabel(unit)), C.ch1);
+    if (hasCmd) x += chLabel(ctx, x, 17, 'CMD', fmtScale(sCmd, unitLabel(unit)), C.ch1);
     x += chLabel(ctx, x, 17, 'ERR', fmtScale(sErr, errUnit(unit)), C.ch2);
-    x += chLabel(ctx, x, 17, 'TRQ', fmtScale(sTq, '%'), C.ch3);
+    if (hasTq) x += chLabel(ctx, x, 17, 'TRQ', fmtScale(sTq, '%'), C.ch3);
+    const missing = [hasCmd ? '' : 'command', hasTq ? '' : 'torque'].filter(Boolean).join(' and ');
+    if (missing) text(ctx, `${missing} not recorded`, x, 17, C.dim, FONT(11));
     if (caption) text(ctx, caption, b.x + b.w, 17, C.dim, FONT(11), 'right');
 
     const total = n * trace.dt;

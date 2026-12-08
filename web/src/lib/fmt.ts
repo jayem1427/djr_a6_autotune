@@ -80,6 +80,7 @@ export const STATUS_TEXT: Record<string, string> = {
   improved: 'Improved',
   margin_limited: 'Margin limited',
   no_change: 'No change',
+  reverted: 'Reverted',
   dry_run: 'Dry run',
   failed: 'Failed',
   cancelled: 'Cancelled',

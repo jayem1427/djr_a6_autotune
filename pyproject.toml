@@ -22,7 +22,7 @@ djr_a6_autotune = "djr_a6_autotune.cli:main"
 include = ["djr_a6_autotune*"]
 
 [tool.setuptools.package-data]
-djr_a6_autotune = ["server/static/**/*", "lib/*"]
+djr_a6_autotune = ["server/static/**/*", "lib/*", "replay_data/**/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

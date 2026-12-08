@@ -1,4 +1,10 @@
-// Drives the UI on DemoService and saves one PNG per screen and viewport.
+// Drives the UI and saves one PNG per screen and viewport.
+//
+// Two passes. The replay pass runs on ReplayService: tuning runs recorded on
+// a real mill (djr_a6_autotune/replay_data). It takes every screen those
+// recordings have data for: drive parameters, the tune run, the run history.
+// The simulator pass runs on DemoService and takes the rest: finding drives,
+// set up, jog, limits, the parameter write dialog and Compare.
 //
 //   npm run build && npm run screenshots            -> ../docs/screenshots/
 //   node scripts/screenshots.cjs --out .shots       -> scratch folder
@@ -19,8 +25,12 @@ const VIEWPORTS = [{ w: 1920, h: 1080 }, { w: 1366, h: 768 }].filter((v) => !opt
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function withServer(port, fn) {
-  const py = spawn('python3', ['-m', 'djr_a6_autotune.server.demo', '--no-window', '--port', String(port), '--step', '0.3'], { cwd: ROOT, stdio: 'pipe' });
+// Shots the replay pass owns. The simulator pass still walks these screens, to reach the later ones.
+const FROM_REPLAY = new Set(['06-params', '08a-tune-arm', '08-tune-setup', '09-tune-confirm', '10-tune-running',
+  '10b-tune-ladder-keyboard', '11-tune-finished', '12-runs']);
+
+async function withServer(port, fn, module = 'demo') {
+  const py = spawn('python3', ['-m', `djr_a6_autotune.server.${module}`, '--no-window', '--port', String(port), '--step', '0.3'], { cwd: ROOT, stdio: 'pipe' });
   let err = '';
   py.stderr.on('data', (d) => (err += d));
   try {
@@ -45,7 +55,7 @@ async function main() {
       page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
       page.on('pageerror', (e) => problems.push(String(e)));
       const shot = async (name) => {
-        if (ONLY && !name.includes(ONLY)) return;
+        if (FROM_REPLAY.has(name) || (ONLY && !name.includes(ONLY))) return;
         await sleep(350);
         const file = path.join(OUT, `${name}-${vp.w}.png`);
         await page.screenshot({ path: file });
@@ -190,7 +200,103 @@ async function main() {
       await ctx.close();
     });
   }
+  for (const vp of VIEWPORTS) await withServer(port++, (base) => replayPass(browser, base, vp), 'replay');
   await browser.close();
+}
+
+// The screens that recordings from a real mill can fill.
+async function replayPass(browser, base, vp) {
+  const ctx = await browser.newContext({ viewport: { width: vp.w, height: vp.h }, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  const problems = [];
+  page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
+  page.on('pageerror', (e) => problems.push(String(e)));
+  const shot = async (name) => {
+    if (ONLY && !name.includes(ONLY)) return;
+    await sleep(350);
+    const file = path.join(OUT, `${name}-${vp.w}.png`);
+    await page.screenshot({ path: file });
+    const over = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    console.log(`${path.basename(file)}${over ? '   !! horizontal overflow' : ''}`);
+  };
+  const go = async (id) => { await page.goto(`${base}/#/${id}`); await sleep(250); };
+  const click = (name, o = {}) => page.getByRole('button', { name, ...o }).first().click();
+  const finished = async () => { await page.getByText('Run finished').waitFor({ timeout: 120000 }); await sleep(500); };
+  const start = async () => {
+    await click('Review and start');
+    await page.getByText('I am at the machine').click();
+  };
+
+  // The replay bus: the three drives of the mill the runs were recorded on
+  await page.goto(base + '/');
+  await click('Find drives');
+  await page.getByText('Found 3 drives').waitFor();
+  await click('Connect', { exact: true });
+  await page.getByText('Connected to 3 drives').waitFor();
+  await sleep(600);
+  await shot('20-replay-connect');
+
+  // Drive parameters as read from the X drive before its run
+  await go('params');
+  await page.locator('#p-C01\\.01').waitFor();
+  await shot('06-params');
+
+  // Tune X then Y: the two runs of 2026-11-27
+  await go('tune');
+  await click('Arm X');
+  await page.getByLabel('Tune X').waitFor({ state: 'attached' });
+  await sleep(300);
+  await shot('08a-tune-arm');
+  await click('Arm Y');
+  await sleep(500);
+  await shot('08-tune-setup');
+  await start();
+  await shot('09-tune-confirm');
+  await click('Start: the axes move now');
+  await page.waitForFunction(() => document.querySelector('li.now')?.textContent?.includes('Position'), null, { timeout: 60000 });
+  await sleep(1000);
+  await shot('10-tune-running');
+  await page.getByRole('listbox').focus();
+  await page.keyboard.press('ArrowLeft');
+  await shot('10b-tune-ladder-keyboard');
+  await finished();
+  await shot('11-tune-finished');
+  await page.locator('summary', { hasText: 'Every gain and measurement' }).click();
+  await shot('11b-tune-finished-details');
+  await click('Done');
+
+  // Z on its own: the run whose result was later undone by ear
+  await go('jog'); await click('Disarm all'); await sleep(400);
+  await go('tune');
+  await click('Arm Z');
+  await page.getByLabel('Tune Z').waitFor({ state: 'attached' });
+  await sleep(300);
+  await start();
+  await click('Start: the axes move now');
+  await finished();
+  await shot('11c-tune-finished-z');
+  await click('Done');
+
+  // History: the runs just replayed, then the recorded ones as they were filed
+  await go('runs');
+  await page.getByText('Measurements').waitFor();
+  await sleep(500);
+  await shot('12-runs');
+  for (const [name, id] of [
+    ['12b-runs-x-recorded', '20261127-233356-X'],     // X, improved 65 %
+    ['12c-runs-z-reverted', '20261127-233710-Z'],     // Z, engine put the old gains back
+    ['12d-runs-y-fault', '20261127-232720-Y'],        // Y, drive faulted on the first step
+    ['12e-runs-x-july', '20260712-172935-X'],         // X in July, engine v1.0, high-frequency noise
+  ]) {
+    await go(`runs/${id}`);
+    await page.getByText(id).first().waitFor();
+    await page.getByText('Measurements').waitFor();
+    await sleep(500);
+    await shot(name);
+  }
+
+  if (problems.length) console.log('replay console problems:', [...new Set(problems)].slice(0, 8));
+  await ctx.close();
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });

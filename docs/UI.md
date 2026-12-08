@@ -121,6 +121,10 @@ tools. The rules the screens follow:
 
 Screenshots of each, at 1920x1080 and 1366x768, are in
 [screenshots/](screenshots/) (`npm run screenshots` in `web/` regenerates them).
+The Tune, History and Drive parameters pictures are a replay of runs recorded
+on a real mill (`python3 -m djr_a6_autotune.server.replay`, a "replay" tag in
+the top bar); the rest are the simulator. The README section "Where the
+pictures come from" says exactly what is real in each.
 
 | | |
 |---|---|
@@ -173,6 +177,7 @@ Screenshots of each, at 1920x1080 and 1366x768, are in
   a quarter of the cycle time and red over half. `bus.realtime: false` in the
   state adds a "not real-time" tag (the service does not send that key yet).
 - **Optional state keys.** `sim` puts a "simulator" tag in the top bar;
+  `replay` puts a "replay" tag there and a strip saying the runs were recorded;
   `fallback` with `fallback_reason` adds a one-line notice that only the
   simulator can be opened, with the reason behind "Why". Per axis,
   `profile_name` is shown on Tune and Set up, `tunable: false` makes

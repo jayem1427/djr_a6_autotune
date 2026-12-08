@@ -82,7 +82,8 @@
           <summary title="Connection details">
             <span class="lamp green" class:on={bus.in_op && bus.wkc_ok}></span>
             <span>{live.axes.length} {live.axes.length === 1 ? 'drive' : 'drives'}</span>
-            {#if live.status?.sim}<span class="tag" title="Simulated drives. Nothing moves.">simulator</span>{/if}
+            {#if live.status?.replay}<span class="tag" title="Tuning runs recorded on a real mill. Nothing moves.">replay</span>
+            {:else if live.status?.sim}<span class="tag" title="Simulated drives. Nothing moves.">simulator</span>{/if}
             {#if !bus.in_op}<span class="tag bad">offline</span>{/if}
             {#if bus.realtime === false}<span class="tag warn" title="The cycle loop is not running with real-time scheduling, so timing is not guaranteed.">not real-time</span>{/if}
             {#if jit !== 'ok'}<span class="tag {jit}" title={jit === 'warn' ? 'The worst cycle was late by over a quarter of the cycle time.' : 'The worst cycle was late by over half the cycle time: cycles are being missed.'}>timing {trim(bus.jitter_us_max, 0)} &micro;s</span>{/if}
@@ -94,7 +95,7 @@
             <dt>Jitter, worst</dt><dd class="num {jit}">{num(bus.jitter_us_max, 1)} &micro;s</dd>
             <dt>Jitter, RMS</dt><dd class="num">{num(bus.jitter_us_rms, 1)} &micro;s</dd>
             <dt>Working counter</dt><dd class:bad={!bus.wkc_ok}>{bus.wkc_ok ? 'OK' : 'wrong'}</dd>
-            <dt>Mode</dt><dd>{live.status?.sim ? (live.status?.fallback ? 'Simulator, no real-time core' : 'Simulator') : 'Hardware'}</dd>
+            <dt>Mode</dt><dd>{live.status?.replay ? 'Replay of recorded runs' : live.status?.sim ? (live.status?.fallback ? 'Simulator, no real-time core' : 'Simulator') : 'Hardware'}</dd>
           </dl>
         </details>
       {:else}
@@ -113,6 +114,12 @@
     <div class="banner warn" role="status">
       <strong>Lost contact with the DJR A6 Autotune server.</strong>
       <span>Values on screen are stale. Trying again every few seconds. If an axis is moving, use the machine's E-stop.</span>
+    </div>
+  {/if}
+  {#if live.status?.replay}
+    <div class="notice replay" role="status">
+      <strong>Replay.</strong>
+      <span>The tuning runs, their history and the drive parameters were recorded on a real mill by the Probe Basic tuner this app was ported from. No drive is connected and nothing moves. The live readouts above are simulated.</span>
     </div>
   {/if}
   {#if fallback && fallbackSeen !== fallback}

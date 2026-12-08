@@ -363,7 +363,7 @@ class DemoService:
     def __init__(self, step_s: float = 0.55, tick_hz: float = 20.0, seed: int = 7, autostart: bool = True):
         self._lock = threading.RLock()
         self._subs: List[Callable[[Event], None]] = []
-        self._setup = default_setup()
+        self._setup = self._default_setup()
         self._connected = False
         self._interface = ""
         self._t0 = time.monotonic()
@@ -428,14 +428,34 @@ class DemoService:
             raise KeyError(f"No axis named {name}")
         return ax
 
+    # -- what a subclass (the replay service) swaps out ---------------------
+
+    def _default_setup(self) -> MachineSetup:
+        return default_setup()
+
+    def _interface_list(self) -> List[Dict[str, Any]]:
+        return INTERFACES
+
+    def _start_positions(self) -> Dict[str, float]:
+        return {"X": 112.4310, "Y": 86.0275, "Z": -41.2060, "A": 0.0}
+
+    def _schema(self) -> List[Dict[str, Any]]:
+        return A6_SCHEMA
+
+    def _status_extra(self) -> Dict[str, Any]:
+        return {}
+
+    def _estimate_moves(self, req: TuneRequest) -> int:
+        return 26 * len(req.axes) if req.mode == "sequential" else 26
+
     # -- bus ---------------------------------------------------------------
 
     def interfaces(self) -> List[Dict[str, Any]]:
-        return copy.deepcopy(INTERFACES)
+        return copy.deepcopy(self._interface_list())
 
     def scan(self, interface: str) -> List[Dict[str, Any]]:
         time.sleep(min(0.5, self._step_s))
-        if interface not in [i["name"] for i in INTERFACES]:
+        if interface not in [i["name"] for i in self._interface_list()]:
             raise ValueError(f"No network interface named {interface}")
         if interface == "enp4s0":
             return []
@@ -463,18 +483,18 @@ class DemoService:
                 raise RuntimeError("Already connected. Disconnect first.")
             if not setup.interface:
                 raise ValueError("Pick a network interface before connecting")
-            if setup.interface not in [i["name"] for i in INTERFACES]:
+            if setup.interface not in [i["name"] for i in self._interface_list()]:
                 raise ValueError(f"No network interface named {setup.interface}")
             if setup.interface == "enp4s0":
                 raise RuntimeError("No slaves answered on enp4s0. Check the cable and drive power.")
             if not setup.axes:
                 setup = copy.deepcopy(setup)
-                setup.axes = default_setup().axes
+                setup.axes = self._default_setup().axes
         time.sleep(min(0.4, self._step_s))
         with self._lock:
             self._setup = copy.deepcopy(setup)
             self._interface = setup.interface
-            start = {"X": 112.4310, "Y": 86.0275, "Z": -41.2060, "A": 0.0}
+            start = self._start_positions()
             self._axes = {a.name: _Axis(a, start.get(a.name, 0.0)) for a in setup.axes}
             for a in setup.axes:
                 self._params.setdefault(a.name, self._default_params(a.name))
@@ -496,7 +516,7 @@ class DemoService:
 
     def status(self) -> Dict[str, Any]:
         with self._lock:
-            sim = self._interface.startswith("sim://")
+            sim = self._interface.split("://")[0] in ("sim", "replay")
             jit = 6.0 + abs(float(self._rng.normal(0, 2.2))) + self._jitter_bump
             if self._rng.random() < 0.012:
                 jit += float(self._rng.uniform(15, 45))
@@ -523,6 +543,7 @@ class DemoService:
                     "travel": [-s.travel_neg, s.travel_pos], "busy": ax.busy, "error": ax.error,
                 })
             return {
+                **self._status_extra(),
                 "type": "state", "t": self._now(), "connected": self._connected, "sim": sim and self._connected,
                 "demo": True, "interface": self._interface if self._connected else "",
                 "bus": {
@@ -719,7 +740,7 @@ class DemoService:
     def read_params(self, axis: str) -> Dict[str, Any]:
         with self._lock:
             self._axis(axis)
-            return {"params": dict(self._params[axis]), "schema": copy.deepcopy(A6_SCHEMA)}
+            return {"params": dict(self._params[axis]), "schema": copy.deepcopy(self._schema())}
 
     def _add_backup(self, axis: str, label: str) -> str:
         stamp = datetime.now()
@@ -729,7 +750,7 @@ class DemoService:
         return bid
 
     def write_params(self, axis: str, values: Dict[str, float]) -> Dict[str, Any]:
-        schema = {s["key"]: s for s in A6_SCHEMA}
+        schema = {s["key"]: s for s in self._schema()}
         with self._lock:
             self._axis(axis)
             if self._tune["running"]:
@@ -1141,7 +1162,7 @@ class DemoService:
 
         request = asdict(req)
         with self._lock:
-            n_meas = 26 * len(req.axes) if req.mode == "sequential" else 26
+            n_meas = self._estimate_moves(req)
         emit({"type": "tune.started", "request": request, "estimate_s": round(n_meas * max(self._step_s, 0.01) * 1.1, 1)})
         try:
             with self._lock:
