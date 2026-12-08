@@ -92,3 +92,17 @@ export interface CompareResult {
   axis: string; repeats: number; start_id: string; candidates: CompareRow[];
   winner: string | null; clear: boolean; reason: string; error: string;
 }
+
+export interface RigidityRow {
+  mode: number; mode_label: string; level: number; values?: Record<string, number>; error?: string;
+}
+/** What the drive's rigidity presets set, read out level by level (djr_a6_autotune/rigidity.py). */
+export interface RigidityResult {
+  axis: string; mode_key: string; level_key: string; levels: number[]; modes: string[];
+  keys: string[]; keys_by_mode: Record<string, string[]>; rows: RigidityRow[];
+  baseline: Record<string, number>; manual_mode_changed: string[]; backup_id: string;
+  cancelled: boolean; error: string; restored: boolean; restore_error: string;
+  not_restored: { key: string; was: number; now: number }[];
+  labels: Record<string, string>; units: Record<string, string>; simulated: boolean;
+  created: string; files: { json?: string; csv?: string };
+}

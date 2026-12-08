@@ -45,6 +45,7 @@ from ..contracts import (
 )
 from ..drives import a6ec
 from ..drives.base import AXIS_UNIT
+from ..rigidity import SIM_POSITIONING_MODE, SIM_STANDARD_MODE, sim_preset_raw
 
 SIM_PREFIX = "sim://"
 HEARTBEAT_TIMEOUT_S = 0.5
@@ -319,6 +320,21 @@ class FakeBus:
                 )
             self._sdo[(slave, index, sub)] = bytes(data)
             self.sdo_write_log.append((slave, index, sub, int.from_bytes(data, "little")))
+            if index == 0x2000 and sub in (0x05, 0x06):
+                self._apply_rigidity_preset(slave)
+
+    def _apply_rigidity_preset(self, slave: int) -> None:
+        """Stand-in for the drive's own gain table (rigidity.sim_preset_raw: invented values)."""
+        mode = self.raw(slave, 0x2000, 0x05)
+        if mode not in (SIM_STANDARD_MODE, SIM_POSITIONING_MODE):
+            return
+        preset = sim_preset_raw(self.raw(slave, 0x2000, 0x06))
+        subs = [(0x01, preset["first"])]
+        if mode == SIM_POSITIONING_MODE:
+            subs.append((0x09, preset["second"]))
+        for first_sub, values in subs:
+            for offset, raw in enumerate(values):
+                self._sdo[(slave, 0x2001, first_sub + offset)] = int(raw).to_bytes(2, "little")
 
     def raw(self, slave: int, index: int, sub: int) -> int:
         """Test helper: current raw value of an object."""

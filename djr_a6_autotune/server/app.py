@@ -524,6 +524,10 @@ async def export_preset(request):
     return _json(await _call(request, _svc(request).export_preset, _axis(request), request.match_info["id"]))
 
 
+async def rigidity_readout(request):
+    return _json(await _call(request, _svc(request).rigidity_readout, _axis(request)))
+
+
 async def compare(request):
     body = await _body(request)
     if not isinstance(body, dict):
@@ -703,6 +707,7 @@ def create_app(service: Any, host: str = "127.0.0.1", static_dir: Optional[Path]
     r.add_post("/api/axes/{axis}/backups/import", import_presets)
     r.add_get("/api/axes/{axis}/backups/{id}/preset", export_preset)
     r.add_post("/api/axes/{axis}/backups/{id}/restore", restore)
+    r.add_post("/api/axes/{axis}/rigidity", rigidity_readout)
     r.add_post("/api/compare", compare)
     r.add_get("/api/algorithms", algorithms)
     r.add_post("/api/tune", tune)

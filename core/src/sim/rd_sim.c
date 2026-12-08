@@ -306,6 +306,37 @@ static void le_store(uint8_t *p, int size, int64_t v)
     for (i = 0; i < size; i++) p[i] = (uint8_t)((uint64_t)v >> (8 * i));
 }
 
+/* Stand-in for the drive's own rigidity table. The values are INVENTED (the
+ * real table has not been read out yet); the same rules as
+ * djr_a6_autotune/rigidity.py sim_preset_raw, which follow the A6 factory
+ * defaults: 1st set kp = 1.5 fv, Ti = 4/(2 pi fv), filter = 10 fv; 2nd set
+ * (fv x 1.75) kp = 1.6 fv, Ti = 5/(2 pi fv), filter = 8 fv. Standard mode
+ * (C00.04 = 1) fills the 1st set, positioning mode (2) both. */
+static void rigidity_set(sim_drive *d, uint8_t first_sub, double fv, double kp, double ti, double filt)
+{
+    double ti_raw = floor(ti * 1000.0 / (6.283185307179586 * fv) * 100.0 + 0.5);
+    double f_raw = floor(filt * fv + 0.5);
+    if (ti_raw < 15) ti_raw = 15;
+    if (ti_raw > 51200) ti_raw = 51200;
+    if (f_raw < 5) f_raw = 5;
+    if (f_raw > 16000) f_raw = 16000;
+    od_find(d, 0x2001, first_sub)->val = (int64_t)floor(kp * fv * 10.0 + 0.5);
+    od_find(d, 0x2001, (uint8_t)(first_sub + 1))->val = (int64_t)floor(fv * 10.0 + 0.5);
+    od_find(d, 0x2001, (uint8_t)(first_sub + 2))->val = (int64_t)ti_raw;
+    od_find(d, 0x2001, (uint8_t)(first_sub + 3))->val = (int64_t)f_raw;
+}
+
+static void rigidity_apply(sim_drive *d)
+{
+    int64_t mode = od_find(d, 0x2000, 0x05)->val;
+    double fv1, fv2;
+    if (mode != 1 && mode != 2) return;
+    fv1 = floor(20.0 * pow(1.15, (double)od_find(d, 0x2000, 0x06)->val - 12.0) * 10.0 + 0.5) / 10.0;
+    fv2 = floor(1.75 * fv1 * 10.0 + 0.5) / 10.0;
+    rigidity_set(d, 0x01, fv1, 1.5, 4.0, 10.0);
+    if (mode == 2) rigidity_set(d, 0x09, fv2, 1.6, 5.0, 8.0);
+}
+
 /* Returns RD_OK or RD_ERR_SDO with *abort set. No stdio: also runs in the RT thread. */
 static int od_write(sim_drive *d, uint16_t idx, uint8_t sub, const uint8_t *data, int size, uint32_t *abort_code)
 {
@@ -329,6 +360,7 @@ static int od_write(sim_drive *d, uint16_t idx, uint8_t sub, const uint8_t *data
     if ((idx == 0x1600 || idx == 0x1A00) && sub == 0 && v > SIM_MAP_MAX) { *abort_code = 0x06090030u; return RD_ERR_SDO; }
     if (idx == 0x2040 && sub == 0x05) d->di_base = (uint32_t)v & 0xFFFFu;
     e->val = v;
+    if (idx == 0x2000 && (sub == 0x05 || sub == 0x06)) rigidity_apply(d);
     if (idx == 0x2000 || idx == 0x2001 || idx == 0x6072) d->dirty = 1;
     return RD_OK;
 }

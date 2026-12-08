@@ -133,6 +133,11 @@ class TuningMap:
     # fight gain writes ("" = drive has none).
     manual_mode: str = ""
     manual_mode_value: float = 0.0
+    # Rigidity presets: one level number from which the drive fills in its
+    # gains while ``manual_mode`` holds one of ``auto_modes`` (value, name).
+    # Only read out (rigidity.py), never used to tune.
+    stiffness_level: str = ""
+    auto_modes: Tuple[Tuple[float, str], ...] = ()
     # One manual notch the engine may place.
     notch_freq_hz: str = ""
     notch_width_pct: str = ""

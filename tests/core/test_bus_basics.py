@@ -284,3 +284,22 @@ def test_snapshot_extra_reports_realtime_setup(bus):
     assert extra["rt_scheduled"] is False  # tests ask for priority 0
     assert "real-time priority not requested" in extra["rt_note"]
     assert extra["wkc"] == extra["wkc_expected"] == 12
+
+
+def test_sim_rigidity_level_fills_in_the_gains_like_the_python_stand_in(make_bus):
+    """The simulated drive answers a rigidity readout (invented table, see rigidity.py)."""
+    from djr_a6_autotune.rigidity import sim_preset_raw
+
+    bus = make_bus(4)
+    before = [rd16(bus, 0, 0x2001, s) for s in (1, 2, 3, 4, 9, 10, 11, 12)]
+    wr16(bus, 0, 0x2000, 0x06, 20)  # manual mode: the level alone changes nothing
+    assert [rd16(bus, 0, 0x2001, s) for s in (1, 2, 3, 4, 9, 10, 11, 12)] == before
+    wr16(bus, 0, 0x2000, 0x05, 1)  # standard: first gain set only
+    want = sim_preset_raw(20)
+    assert [rd16(bus, 0, 0x2001, s) for s in (1, 2, 3, 4)] == want["first"]
+    assert [rd16(bus, 0, 0x2001, s) for s in (9, 10, 11, 12)] == before[4:]
+    wr16(bus, 0, 0x2000, 0x05, 2)  # positioning: both
+    wr16(bus, 0, 0x2000, 0x06, 7)
+    want = sim_preset_raw(7)
+    assert [rd16(bus, 0, 0x2001, s) for s in (1, 2, 3, 4)] == want["first"]
+    assert [rd16(bus, 0, 0x2001, s) for s in (9, 10, 11, 12)] == want["second"]

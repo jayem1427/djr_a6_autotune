@@ -1,4 +1,4 @@
-import type { Backup, CompareResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, TuneRequest } from './types';
+import type { Backup, CompareResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, TuneRequest } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -47,6 +47,7 @@ export const api = {
   saveBackup: (a: string, label: string) => call<Backup>('POST', `${ax(a)}/backups`, { label }),
   importPresets: (a: string, path: string) => call<Backup[]>('POST', `${ax(a)}/backups/import`, { path }),
   presetUrl: (a: string, id: string) => `${ax(a)}/backups/${encodeURIComponent(id)}/preset`,
+  rigidity: (a: string) => call<RigidityResult>('POST', `${ax(a)}/rigidity`),
   compare: (axis: string, candidates: string[], repeats: number) => call<CompareResult>('POST', '/api/compare', { axis, candidates, repeats }),
   algorithms: () => call<{ id: string; name: string; summary: string }[]>('GET', '/api/algorithms'),
   tune: (req: TuneRequest) => call<{ run_id: string }>('POST', '/api/tune', req),

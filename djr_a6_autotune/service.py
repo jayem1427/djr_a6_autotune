@@ -50,6 +50,7 @@ from .contracts import (
     TuneRequest,
 )
 from .drives import DriveProfile, match_slave
+from .drives.base import AXIS_UNIT
 from .engine.config import PROFILES, config_for_axis, estimate_campaign_seconds
 from .engine.io import StandaloneTuneIO, wait_play
 from .engine.journal import jsonable
@@ -405,6 +406,9 @@ class AutotuneService:
         self._ifname = ""
         self._rt: Dict[str, _AxisRuntime] = {}
         self._tune = _TuneState()
+        self._readout_axis = ""  # axis of a rigidity readout in progress
+        self._readout_cancel = threading.Event()
+        self._readout_settle_s = 0.05
         self._t0 = time.monotonic()
         self._threads_started = False
         self._closing = threading.Event()
@@ -960,11 +964,18 @@ class AutotuneService:
         if self._tune.running:
             raise ServiceError("a tuning run is in progress: cancel it first")
 
+    def _no_readout(self) -> None:
+        if self._readout_axis:
+            raise ServiceError(
+                f"a rigidity readout is running on axis {self._readout_axis}: wait for it to finish"
+            )
+
     # -------------------------------------------------------- manual control
 
     def arm(self, axis: str) -> None:
         setup, rt, bus = self._require(axis)
         self._no_tune()
+        self._no_readout()
         snap, a = self._snap(setup.slave)
         if snap.stop_latched:
             raise ServiceError(f"stop is latched ({snap.stop_reason}): clear it first")
@@ -1103,6 +1114,7 @@ class AutotuneService:
 
     def stop(self) -> None:
         self._tune.cancel.set()
+        self._readout_cancel.set()
         if self._connected and self._bus is not None:
             self._bus.stop_all("user stop")
             self._log("warn", "stop: motion halted, drives hold position")
@@ -1214,6 +1226,7 @@ class AutotuneService:
     def write_params(self, axis: str, values: Dict[str, float]) -> Dict[str, Any]:
         if not values:
             raise BadRequest("no values given")
+        self._no_readout()
         return self._write_checked(axis, dict(values), "pre_write")
 
     def list_backups(self, axis: str) -> List[Dict[str, Any]]:
@@ -1318,6 +1331,7 @@ class AutotuneService:
 
         with self._lock:
             self._no_tune()
+            self._no_readout()
             self._check_tunable(TuneRequest(axes=[axis], dry_run=True))
         labels = {b["id"]: b["label"] or b["id"] for b in self.list_backups(axis)}
         cands = []
@@ -1350,8 +1364,95 @@ class AutotuneService:
         self._log("info", f"axis {axis}: compare finished. {result['reason']}")
         return jsonable(result)
 
+    # ------------------------------------------------- rigidity preset readout
+
+    def rigidity_readout(self, axis: str) -> Dict[str, Any]:
+        """Step the drive's rigidity level and read back what it sets. See rigidity.py.
+
+        Runs with the drive disabled and never moves anything. The drive is
+        restored from a backup when it ends.
+        """
+        from .rigidity import run_readout, to_csv  # noqa: PLC0415
+
+        with self._lock:
+            setup, rt, bus = self._require(axis)
+            self._no_tune()
+            self._no_readout()
+            tm = rt.profile.tuning
+            by_key = rt.profile.param_by_key
+            if tm is None or not tm.stiffness_level or not tm.manual_mode or not tm.auto_modes:
+                raise ServiceError(f"drive profile {rt.profile.id} names no rigidity level to read out")
+            _, a = self._snap(setup.slave)
+            if rt.armed or a.enabled:
+                raise ServiceError(
+                    f"disarm axis {axis} first: the readout switches the drive's own gain "
+                    "mode on, and that must not happen with the motor powered"
+                )
+            self._readout_cancel.clear()
+            self._readout_axis = axis
+        cpu = setup.counts_per_unit
+        level = by_key[tm.stiffness_level]
+
+        def read() -> Dict[str, float]:
+            return rt.profile.read_params(bus, setup.slave, cpu)[0]
+
+        def write(values: Dict[str, float]) -> None:
+            if self._snap(setup.slave)[1].enabled:
+                raise ServiceError(f"axis {axis} became enabled: readout stopped")
+            result = rt.profile.write_params(bus, setup.slave, values, cpu)
+            if result["failed"]:
+                raise ServiceError("; ".join(f"{k}: {e}" for k, e in result["failed"]))
+
+        def restore(backup_id: str) -> None:
+            result = self.restore_backup(axis, backup_id, _backup=False)
+            if result["failed"]:
+                raise ServiceError("; ".join(f"{f['key']}: {f['error']}" for f in result["failed"]))
+
+        def progress(label: str, step: int, of: int) -> None:
+            self._emit({"type": "rigidity.progress", "axis": axis, "message": label, "step": step, "of": of, "t": self._now()})
+
+        self._log("info", f"axis {axis}: reading out the rigidity presets (drive stays disabled)")
+        try:
+            result = run_readout(
+                axis,
+                mode_key=tm.manual_mode, level_key=tm.stiffness_level, manual_value=tm.manual_mode_value,
+                modes=tm.auto_modes, levels=range(int(level.min), int(level.max) + 1),
+                read=read, write=write,
+                snapshot=lambda label: self._save_backup(axis, label, "automatic backup before a rigidity readout"),
+                restore=restore,
+                same=lambda k, x, y: by_key[k].to_raw(float(x), cpu) == by_key[k].to_raw(float(y), cpu),
+                writable=lambda k: k in by_key and by_key[k].writable,
+                progress=progress, cancelled=self._readout_cancel.is_set,
+                settle_s=self._readout_settle_s,
+            )
+        finally:
+            self._readout_axis = ""
+        result["labels"] = {k: by_key[k].label for k in result["keys"]}
+        result["units"] = {k: (setup.unit if by_key[k].scale == AXIS_UNIT else by_key[k].unit) for k in result["keys"]}
+        result["profile"] = rt.profile.id
+        result["simulated"] = str(self._setup.interface).startswith("sim://")
+        result["created"] = datetime.now().isoformat(timespec="seconds")
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", axis) or "axis"
+        base = os.path.join(self.paths.data_dir, "rigidity", f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{safe}")
+        result["files"] = {"json": base + ".json", "csv": base + ".csv"}
+        _write_json(base + ".json", result)
+        with open(base + ".csv", "w", encoding="utf-8") as fh:
+            fh.write(to_csv(result, result["labels"]))
+        if result["restored"]:
+            self._log("info", f"axis {axis}: rigidity readout finished, {len(result['keys'])} parameter(s) follow the level. Drive restored.")
+        else:
+            self._log(
+                "error",
+                f"axis {axis}: rigidity readout could NOT put the drive back "
+                f"({result['restore_error'] or str(len(result['not_restored'])) + ' parameter(s) differ'}). "
+                f"Restore backup {result['backup_id']} on the Parameters page before enabling this axis.",
+            )
+        return jsonable(result)
+
     def restore_backup(self, axis: str, backup_id: str, _backup: bool = True) -> Dict[str, Any]:
         setup, rt, bus = self._require(axis)
+        if _backup:
+            self._no_readout()
         if not re.fullmatch(r"[A-Za-z0-9._-]+", backup_id or ""):
             raise BadRequest("bad backup id")
         path = os.path.join(self._backup_dir(axis), backup_id + ".json")
@@ -1467,6 +1568,7 @@ class AutotuneService:
 
     def start_tune(self, req: TuneRequest) -> str:
         req = tune_request_from(req)
+        self._no_readout()
         with self._lock:
             if self._tune.running:
                 raise ServiceError("a tuning run is already in progress")

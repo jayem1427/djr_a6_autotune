@@ -102,6 +102,7 @@ other's tuning ([docs/LINUXCNC.md](docs/LINUXCNC.md)).
 
 - [docs/ALGORITHM.md](docs/ALGORITHM.md): what the tuner does in each step, the number behind it, and the book, paper or drive manual it comes from. Says plainly which numbers are rules of thumb
 - [docs/COMPARE.md](docs/COMPARE.md): A/B testing a tuned machine, reading the result, where candidates come from, adding a tuning algorithm
+- [docs/RIGIDITY.md](docs/RIGIDITY.md): reading out what each of the drive's rigidity levels sets, without moving anything
 - [docs/LINUXCNC.md](docs/LINUXCNC.md): when to use the app, what it needs first, and how it and a LinuxCNC config keep out of each other's way
 - [docs/INSTALL.md](docs/INSTALL.md): installing, updating, removing, Windows, troubleshooting
 - [docs/PERMISSIONS.md](docs/PERMISSIONS.md): what real hardware needs from the operating system, and why

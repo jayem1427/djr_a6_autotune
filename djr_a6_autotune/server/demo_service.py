@@ -857,6 +857,50 @@ class DemoService:
         self._log("info", f"{axis}: compare finished. {result['reason']}")
         return result
 
+    def rigidity_readout(self, axis: str) -> Dict[str, Any]:
+        """Same shape as the real readout, from the simulators' invented table."""
+        from ..rigidity import sim_preset_raw
+
+        with self._lock:
+            ax = self._axis(axis)
+            if self._tune["running"]:
+                raise RuntimeError("A tune run is in progress")
+            if ax.armed:
+                raise RuntimeError(f"Disarm {axis} first: the readout must not run with the motor powered")
+            bid = self._add_backup(axis, "Before rigidity readout")
+            now = dict(self._params[axis])
+        keys = ["C01.00", "C01.01", "C01.02", "C01.03"]
+        second = ["C01.08", "C01.09", "C01.0A", "C01.0B"]
+        names = ["position loop gain", "speed loop gain", "speed integral time", "torque filter"]
+        scales, units = [0.1, 0.1, 0.01, 1.0], ["rad/s", "Hz", "ms", "Hz"]
+        levels = list(range(0, 32))
+        rows = []
+        for mode in ("Standard", "Positioning"):
+            for n, level in enumerate(levels):
+                self._emit({"type": "rigidity.progress", "axis": axis, "message": f"{mode} mode, level {level}",
+                            "step": len(rows) + 1, "of": 2 * len(levels)})
+                time.sleep(min(0.03, self._step_s / 10))
+                raw = sim_preset_raw(level)
+                values = {k: round(v * sc, 2) for k, v, sc in zip(keys, raw["first"], scales)}
+                second_raw = raw["second"] if mode == "Positioning" else [560, 350, 2274, 280]
+                values.update({k: round(v * sc, 2) for k, v, sc in zip(second, second_raw, scales)})
+                rows.append({"mode": 1 if mode == "Standard" else 2, "mode_label": mode, "level": level, "values": values})
+        self._emit({"type": "rigidity.progress", "axis": axis, "message": "", "step": 0, "of": 0})
+        all_keys = keys + second
+        self._log("info", f"{axis}: rigidity readout finished. Drive restored.")
+        return {
+            "axis": axis, "mode_key": "C00.04", "level_key": "C00.05", "levels": levels,
+            "modes": ["Standard", "Positioning"], "keys": all_keys,
+            "keys_by_mode": {"Standard": keys, "Positioning": all_keys}, "rows": rows,
+            "baseline": {**{k: now.get(k) for k in keys}, **dict(zip(second, [56.0, 35.0, 22.74, 280.0])), "C00.04": 0, "C00.05": 12},
+            "manual_mode_changed": [], "backup_id": bid, "cancelled": False, "error": "",
+            "restored": True, "restore_error": "", "not_restored": [],
+            "labels": {**{k: f"{k} 1st {n}" for k, n in zip(keys, names)},
+                       **{k: f"{k} 2nd {n}" for k, n in zip(second, names)}},
+            "units": dict(zip(all_keys, units + units)), "profile": "a6ec", "simulated": True,
+            "created": datetime.now().replace(microsecond=0).isoformat(), "files": {},
+        }
+
     def restore_backup(self, axis: str, backup_id: str) -> Dict[str, Any]:
         with self._lock:
             self._axis(axis)

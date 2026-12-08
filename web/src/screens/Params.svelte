@@ -3,7 +3,7 @@
   import { live } from '../lib/live.svelte';
   import { dateTime, trim } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
-  import type { Backup, ParamSchema } from '../lib/types';
+  import type { Backup, ParamSchema, RigidityResult } from '../lib/types';
 
   const _props: { arg?: string } = $props();
 
@@ -21,6 +21,28 @@
   let restoreTarget = $state<Backup | null>(null);
   let restoreOpen = $state(false);
   let restoreError = $state('');
+
+  let rigOpen = $state(false);
+  let rigRunning = $state(false);
+  let rigError = $state('');
+  let rig = $state.raw<RigidityResult | null>(null);
+
+  async function readRigidity() {
+    rigRunning = true; rigError = '';
+    try {
+      rig = await api.rigidity(axis);
+      rigOpen = false;
+      await load(axis);
+    } catch (e) { rigError = msg(e); } finally { rigRunning = false; }
+  }
+  /** "C01.00 1st position loop gain" -> ["C01.00", "1st position loop gain"] */
+  function split(label: string): [string, string] {
+    const i = label.indexOf(' ');
+    return i > 0 ? [label.slice(0, i), label.slice(i + 1).replace(' loop', '').replace(' speed integral', ' integral')] : [label, ''];
+  }
+  const rigCols = $derived(rig ? rig.modes.flatMap((m) => (rig!.keys_by_mode[m] ?? []).map((k) => ({ m, k }))) : []);
+  const rigLevels = $derived(rig ? rig.levels.filter((l) => rig!.rows.some((r) => r.level === l)) : []);
+  function cell(m: string, level: number) { return rig?.rows.find((r) => r.mode_label === m && r.level === level); }
 
   const names = $derived(live.axisNames ? live.axisNames.split('\u0000') : []);
   $effect(() => { if (names.length && !names.includes(axis)) axis = names[0]; });
@@ -107,6 +129,51 @@
   {:else}
     {#if loadError}<p class="note error gap">{loadError}</p>{/if}
     {#if note}<p class="note ok gap">{note}</p>{/if}
+    {#if rig}
+      <section class="rig">
+        <div class="righead">
+          <h2>What each rigidity level sets on {rig.axis}</h2>
+          <button class="btn" onclick={() => (rig = null)}>Back to the parameters</button>
+        </div>
+        {#if rig.simulated}<p class="note warn gap">Simulated drive: this table is made up so the screen has something to show. Run it on the real drive for the real one.</p>{/if}
+        {#if !rig.restored}
+          <p class="note error gap">The drive was not put back as it was{rig.restore_error ? `: ${rig.restore_error}` : ''}.
+            {#if rig.not_restored.length}Still different: {rig.not_restored.map((n) => n.key).join(', ')}.{/if}
+            Restore the backup "Before rigidity readout" before you arm {rig.axis}.</p>
+        {:else}
+          <p class="note ok gap">{rig.axis} is back to the values it had. Nothing moved.{#if rig.files.csv}{' '}Saved as {rig.files.csv}{/if}</p>
+        {/if}
+        {#if rig.error}<p class="note error gap">Stopped early: {rig.error}</p>{/if}
+        {#if rig.cancelled}<p class="note warn gap">Stopped before the last level.</p>{/if}
+        {#if rig.manual_mode_changed.length}<p class="note warn gap">The level also changed values in manual mode: {rig.manual_mode_changed.join(', ')}.</p>{/if}
+        {#if !rigCols.length}
+          <p class="empty">No parameter followed the level. This drive may only apply a preset while it is enabled, which this readout never does.</p>
+        {:else}
+          <div class="rigtbl">
+            <table class="data">
+              <thead>
+                <tr><th rowspan="2">Level</th>{#each rig.modes as m}{#if rig.keys_by_mode[m]?.length}<th class="mode" colspan={rig.keys_by_mode[m].length}>{m} mode</th>{/if}{/each}</tr>
+                <tr>{#each rigCols as c, i}{@const [code, name] = split(rig.labels[c.k] ?? c.k)}
+                  <th class="r" class:first={i > 0 && rigCols[i - 1].m !== c.m}><span class="num">{code}</span><div class="small">{name}</div><div class="small muted">{rig.units[c.k]}</div></th>{/each}</tr>
+              </thead>
+              <tbody>
+                {#each rigLevels as level}
+                  <tr class:cur={level === rig.baseline[rig.level_key]}>
+                    <td class="num">{level}{#if level === rig.baseline[rig.level_key]}<span class="small muted"> set now</span>{/if}</td>
+                    {#each rig.modes as m}{@const row = cell(m, level)}{@const ks = rig.keys_by_mode[m] ?? []}
+                      {#if ks.length}
+                        {#if !row || row.error}<td class="refused" colspan={ks.length}>{row ? 'The drive refused this level' : ''}</td>
+                        {:else}{#each ks as k}<td class="r num">{trim(row.values?.[k], 4)}</td>{/each}{/if}
+                      {/if}
+                    {/each}
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {/if}
+      </section>
+    {:else}
     <div class="cols">
       <section class="tbl">
         <table class="data">
@@ -184,10 +251,31 @@
             </ul>
           {/if}
         </section>
+
+        {#if schema.length}
+          <section class="section">
+            <h2>Rigidity presets</h2>
+            <p class="muted">See which gains each rigidity level sets, by asking the drive itself. Nothing moves, and {axis} is put back afterwards.</p>
+            <button class="btn" onclick={() => { rigError = ''; rigOpen = true; }} disabled={live.tuning}>Read out the presets</button>
+          </section>
+        {/if}
       </aside>
     </div>
+    {/if}
   {/if}
 </div>
+
+<Dialog bind:open={rigOpen} title="Read out the rigidity presets of {axis}?">
+  <p>With the drive disabled, the app switches on the drive's own gain mode, steps the rigidity level through its whole range, and reads back what the drive filled in. It does this for the standard and the positioning mode.</p>
+  <p>A backup is saved first and restored at the end, then checked. Because this drive stores every write, the steps go through its EEPROM: about 70 writes.</p>
+  {#if live.axis(axis)?.armed}<p class="note warn">{axis} is armed. Disarm it first: this must not run with the motor powered.</p>{/if}
+  {#if rigRunning && live.rigidity}<p class="num small">{live.rigidity.message} ({live.rigidity.step} of {live.rigidity.of})</p>{/if}
+  {#if rigError}<p class="note error">{rigError}</p>{/if}
+  {#snippet footer()}
+    <button class="btn" onclick={() => (rigOpen = false)} disabled={rigRunning}>Back</button>
+    <button class="btn primary" onclick={readRigidity} disabled={rigRunning || !!live.axis(axis)?.armed}>{rigRunning ? 'Reading…' : 'Read out'}</button>
+  {/snippet}
+</Dialog>
 
 <Dialog bind:open={writeOpen} title="Write {changes.length} {changes.length === 1 ? 'parameter' : 'parameters'} to {axis}?">
   <table class="data">
@@ -220,6 +308,17 @@
 <style>
   .page { display: flex; flex-direction: column; overflow: hidden; }
   .gap { margin-bottom: 10px; }
+  .rig { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .righead { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 10px; }
+  .righead h2 { margin: 0; }
+  .rigtbl { flex: 1; min-height: 0; overflow: auto; border-top: 2px solid var(--ink); }
+  .rigtbl thead th { position: sticky; top: 0; background: var(--panel); vertical-align: bottom; line-height: 1.2; }
+  .rigtbl thead tr:nth-child(2) th { top: 30px; }
+  .rigtbl th.mode { text-align: left; height: 30px; border-left: 1px solid var(--rule); padding-left: 10px; }
+  .rigtbl th.first { border-left: 1px solid var(--rule); }
+  .rigtbl tr.cur td { font-weight: 700; background: var(--panel-raised); }
+  .rigtbl th, .rigtbl td { padding-left: 8px; padding-right: 8px; }
+  .rigtbl .refused { color: var(--ink-3); font-size: 14px; }
   .cols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 28px; }
   .tbl { overflow: auto; min-height: 0; border-top: 2px solid var(--ink); }
   .side { overflow: auto; min-height: 0; display: grid; gap: 18px; align-content: start; }
@@ -247,6 +346,6 @@
   @media (max-width: 1500px) {
     .cols { grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; }
     .rng { display: none; }
-    table.data th:nth-child(5) { display: none; }
+    .tbl table.data th:nth-child(5) { display: none; }
   }
 </style>

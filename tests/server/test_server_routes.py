@@ -406,3 +406,17 @@ def test_compare_two_gain_sets_and_leave_the_drive_as_it_was():
             await h.post("/api/axes/X/disarm")
             await h.post("/api/compare", {"axis": "X", "candidates": ["current", imported[0]["id"]]}, expect=409)
     run(go())
+
+
+def test_rigidity_readout_route_reads_presets_and_changes_nothing():
+    async def go():
+        async with Harness() as h:
+            await h.post("/api/connect")
+            before = (await h.get("/api/axes/X/params"))["params"]
+            out = await h.post("/api/axes/X/rigidity")
+            assert out["restored"] and out["simulated"] and len(out["rows"]) == 64
+            assert out["keys_by_mode"]["Standard"] == out["keys"][:4]
+            assert (await h.get("/api/axes/X/params"))["params"] == before
+            await h.post("/api/axes/X/arm")
+            await h.post("/api/axes/X/rigidity", expect=409)
+    run(go())

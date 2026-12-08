@@ -39,7 +39,7 @@ def _p(key: str, label: str, index: int, sub: int, **kw: Any) -> ParamDef:
 
 
 _PARAMS = [
-    _p("stiffness_level", "C00.05 stiffness level", 0x2000, 0x06, group="Rigidity", min=1, max=31, default=12),
+    _p("stiffness_level", "C00.05 stiffness level", 0x2000, 0x06, group="Rigidity", min=0, max=31, default=12, help="Only acts while C00.04 is 1 or 2. 0 = softest (StepperOnline help page)."),
     _p("manual_mode", "C00.04 auto-tuning mode", 0x2000, 0x05, group="Rigidity", min=0, max=2, default=0, help="0=manual 1=standard 2=positioning"),
     _p("inertia_ratio_pct", "C00.06 load inertia ratio", 0x2000, 0x07, unit="%", group="Rigidity", min=0, max=12000, default=100),
     _p("pos_gain_rad_s", "C01.00 1st position loop gain", 0x2001, 0x01, scale=0.1, unit="rad/s", group="1st Gains", min=0.1, max=2000.0, default=30.0, decimals=1),
@@ -119,6 +119,8 @@ class A6EC(DriveProfile):
         torque_filter_hz="torque_filter_hz",
         manual_mode="manual_mode",
         manual_mode_value=0.0,
+        stiffness_level="stiffness_level",
+        auto_modes=((1.0, "Standard"), (2.0, "Positioning")),
         notch_freq_hz="notch3_freq_hz",
         notch_width_pct="notch3_width_pct",
         notch_depth_pct="notch3_depth_pct",
