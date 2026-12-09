@@ -29,10 +29,9 @@ scanned, jogged and watched today, and tuned once they have a
 
 Pre-release, as of 2026-12-09. Developed against one machine: a mill with
 four A6-EC drives (400 W motors, 10 mm ballscrews) on Linux with PREEMPT_RT.
-The raw data from its first runs is on the
-[`field-data/mill-2026-12-09`](https://github.com/jayem1427/djr_a6_autotune/tree/field-data/mill-2026-12-09)
-branch, and the discussion is in
-[issue 2](https://github.com/jayem1427/djr_a6_autotune/issues/2).
+The raw data from its runs and the discussion are in
+[issue 2](https://github.com/jayem1427/djr_a6_autotune/issues/2), the field
+data log.
 
 **Checked on the real mill (X and Y only, 8 runs)**
 

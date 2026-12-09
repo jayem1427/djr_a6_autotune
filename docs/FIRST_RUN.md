@@ -352,7 +352,7 @@ Use stop, then start. Never `restart` (see the repo's `docs/SETUP.md`).
   `ec_e1000e` driver): tuning runs (stage 8) and engines head to head
   (stage 9) on X and Y, after taking the bus and scanning. What was found is
   in the README under [Status](../README.md#status) and in
-  [issue 2](https://github.com/jayem1427/djr_a6_autotune/issues/2); the data
-  is on the `field-data/mill-2026-12-09` branch. Z, stage 6 (limits), the
+  [issue 2](https://github.com/jayem1427/djr_a6_autotune/issues/2), which
+  also holds the raw data. Z, stage 6 (limits), the
   rigidity readout and minimum cycle time of stage 7, and stage 10 (hand
   back) have not been run.
