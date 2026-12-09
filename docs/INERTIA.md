@@ -77,5 +77,5 @@ A test that would prove it: tune one axis at 100 %, then at 300 % from the
 same start. Both results should move and sound the same, with different Hz
 labels.
 
-Data: branch `field-data/mill-2026-12-09`, issue 2. Simulator results:
+Data: [issue 2](https://github.com/jayem1427/djr_a6_autotune/issues/2). Simulator results:
 [ENGINES.md](ENGINES.md).
