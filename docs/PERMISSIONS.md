@@ -55,7 +55,7 @@ What the helper is, so you can judge it:
   when the installed copy is out of date.
 
 The script is tested against a fake `/etc`, `/sys` and stub commands
-(`tests/service/test_handover.py`). **It has not run on a real PC yet.**
+(`tests/service/test_handover.py`). On the mill, `take` has run (2026-12-08); **`give` has not run on a real PC yet.**
 
 ### By hand
 

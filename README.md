@@ -12,16 +12,70 @@ made and why.
 
 *Real data, replayed. The gains, scores and following-error traces in this
 picture were recorded on a real mill on 2026-11-27 by the Probe Basic tuner
-this app was ported from, and are played back through this app's screens. This
-app itself has not run on hardware yet. [Where the pictures come from](#where-the-pictures-come-from).*
+this app was ported from, and are played back through this app's screens.
+[Where the pictures come from](#where-the-pictures-come-from).*
 
 First drive family: **StepperOnline A6-EC**. Other CiA402 drives can be
 scanned, jogged and watched today, and tuned once they have a
 [drive profile](docs/ADDING_A_DRIVE.md) (one Python file).
 
-> **This moves real machinery.** Keep a hand on the E-stop, start with short
-> travel limits, and try the built-in simulator first. Status: early. It has
-> been developed against one mill (four A6-EC drives, Linux with PREEMPT_RT).
+> **This moves real machinery, and it is not ready for other people's
+> machines yet.** It is a pre-release that has run on one mill, for one
+> evening. Keep a hand on the E-stop, start with short travel limits, and try
+> the built-in simulator first. Read [Status](#status) before you connect it
+> to a drive.
+
+## Status
+
+Pre-release, as of 2026-12-09. Developed against one machine: a mill with
+four A6-EC drives (400 W motors, 10 mm ballscrews) on Linux with PREEMPT_RT.
+The raw data from its first runs is on the
+[`field-data/mill-2026-12-09`](https://github.com/jayem1427/djr_a6_autotune/tree/field-data/mill-2026-12-09)
+branch, and the discussion is in
+[issue 2](https://github.com/jayem1427/djr_a6_autotune/issues/2).
+
+**Checked on the real mill (X and Y only, 8 runs)**
+
+- Taking the bus from LinuxCNC, finding the drives, arming, the slow travel
+  check before a run, and putting the drive's following-error window back
+  after a run.
+- X, already tuned: RMS following error 0.90 to 0.56 µm from one change (the
+  speed feedforward filter). A second run found nothing more to do.
+- Y, **conservative** profile: 7.9 to 2.0 µm RMS, peak 49 to 17 µm, and
+  acceptable by ear. A second run landed within 0.15 µm of the first.
+
+**Known problems. Read these.**
+
+- **The tuner cannot hear.** The **balanced** profile on Y reached 0.75 µm
+  but rang audibly, and every step was reported "stable". Use the
+  **conservative** profile, listen to the axis after every run, and press
+  Undo if it whines or rings.
+- **Do not use the `ladder_measured_inertia` engine.** On the mill it fitted
+  an impossible inertia (-49 %), wrote 0 % to the drive, and the axis went
+  unstable before the engine put it back.
+- **A stop while the drive is being re-enabled can leave one parameter
+  changed.** The run's own restore missed a position gain it had just
+  written. After a stopped or failed run, check the gains on the Drive
+  parameters screen against the backup taken before the run.
+- **Jog is too fast by default** once a LinuxCNC config is imported: "Slow"
+  is 10 % of the axis' maximum speed
+  ([issue 1](https://github.com/jayem1427/djr_a6_autotune/issues/1)).
+
+**Not run on real hardware yet**
+
+- The Z axis (a vertical axis with gravity) and rotary axes.
+- Tuning several axes at once.
+- Giving the bus back to LinuxCNC from the app.
+- Limit switch monitoring, Compare, the rigidity readout, and cycle times
+  below 1 ms.
+- Any second machine.
+
+**Experimental**
+
+- **Windows**: builds and passes its tests in CI. It has never been connected
+  to a drive.
+- **Drives other than the A6-EC**: can be scanned, jogged and watched, not
+  tuned. No other drive has been connected.
 
 ## Try it in two minutes (no hardware)
 
@@ -133,8 +187,8 @@ bundled: Windows users install it themselves under its own licence.
 
 ## Where the pictures come from
 
-This app has not run on real drives yet, so no picture here is a live capture
-from it. The pictures come from two sources, and each one shows which in its
+No picture here is a live capture from this app on real drives (its own first
+runs are listed under [Status](#status)). The pictures come from two sources, and each one shows which in its
 top bar: a grey **replay** or **simulator** tag next to the drive count.
 
 **Replay of real runs.** The tuning engine is a port of `a6_auto_tune`, the
@@ -168,7 +222,7 @@ Retake them all with `cd web && npm run build && npm run screenshots`.
 
 ## First run on real drives
 
-Follow [docs/FIRST_RUN.md](docs/FIRST_RUN.md) stage by stage, with someone at the E-stop. Nothing in DJR A6 Autotune has run on real hardware yet.
+Follow [docs/FIRST_RUN.md](docs/FIRST_RUN.md) stage by stage, with someone at the E-stop. What has and has not run on real hardware is listed under [Status](#status).
 
 ## More pictures
 
