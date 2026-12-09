@@ -156,6 +156,7 @@ other's tuning ([docs/LINUXCNC.md](docs/LINUXCNC.md)).
 ## Documentation
 
 - [docs/ALGORITHM.md](docs/ALGORITHM.md): what the tuner does in each step, the number behind it, and the book, paper or drive manual it comes from. Says plainly which numbers are rules of thumb
+- [docs/INERTIA.md](docs/INERTIA.md): why the tuner leaves the load inertia ratio (C00.06) at its default, what that costs, and when to set it by hand
 - [docs/COMPARE.md](docs/COMPARE.md): A/B testing a tuned machine, reading the result, where candidates come from, adding a tuning algorithm
 - [docs/RIGIDITY.md](docs/RIGIDITY.md): reading out what each of the drive's rigidity levels sets, without moving anything
 - [docs/LINUXCNC.md](docs/LINUXCNC.md): when to use the app, what it needs first, and how it and a LinuxCNC config keep out of each other's way
