@@ -52,8 +52,8 @@
       ],
       "ferr_trip": 0.5,
       "stimulus": {},
-      "motor_rated_torque_nm": 0,
-      "motor_rotor_inertia_kgm2": 0
+      "motor_rated_torque_nm": 1.27,
+      "motor_rotor_inertia_kgm2": 5.9e-05
     },
     {
       "name": "Z",

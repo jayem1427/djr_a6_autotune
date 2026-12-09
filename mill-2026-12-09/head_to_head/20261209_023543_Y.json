@@ -1,0 +1,42 @@
+{
+  "axis": "Y",
+  "started": "2026-12-09T02:32:12",
+  "finished": "2026-12-09T02:35:43",
+  "start_id": "20261209_023212_Start_of_head_to_head",
+  "repeats": 3,
+  "contenders": [
+    {
+      "algorithm": "serval_sweep",
+      "profile": "conservative",
+      "options": {},
+      "label": "serval",
+      "status": "no_change",
+      "message": "no meaningful improvement found beyond the baseline",
+      "run_id": "20261209_023212_Y",
+      "backup_id": "20261209_023319_serval"
+    },
+    {
+      "algorithm": "ladder_yaskawa_limits",
+      "profile": "conservative",
+      "options": {},
+      "label": "Yaskawa limits",
+      "status": "improved",
+      "message": "score improved 68.4%",
+      "run_id": "20261209_023320_Y",
+      "backup_id": "20261209_023451_Yaskawa_limits"
+    },
+    {
+      "algorithm": "ladder_measured_inertia",
+      "profile": "conservative",
+      "options": {},
+      "label": "Measured inertia",
+      "status": "failed",
+      "message": "TuneIOError: parameters were written (pos_gain_rad_s) but axis Y could not be re-enabled: stopped while enabling slave 1: user stop",
+      "run_id": "20261209_023452_Y",
+      "backup_id": "20261209_023543_Measured_inertia"
+    }
+  ],
+  "compare": null,
+  "winner": "",
+  "error": "stopped"
+}

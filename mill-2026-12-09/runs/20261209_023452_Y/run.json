@@ -1,0 +1,79 @@
+{
+  "run_id": "20261209_023452_Y",
+  "started": "2026-12-09T02:34:52",
+  "axes": [
+    "Y"
+  ],
+  "mode": "sequential",
+  "profile": "conservative",
+  "dry_run": false,
+  "request": {
+    "axes": [
+      "Y"
+    ],
+    "mode": "sequential",
+    "profile": "conservative",
+    "dry_run": false,
+    "options": {
+      "algorithm": "ladder_measured_inertia"
+    }
+  },
+  "machine": "ethercat_mill",
+  "interface": "eno1",
+  "backend": "rt",
+  "status": "failed",
+  "finished": "2026-12-09T02:35:43",
+  "error": "",
+  "summary": {
+    "Y": {
+      "status": "failed",
+      "reason": "TuneIOError: parameters were written (pos_gain_rad_s) but axis Y could not be re-enabled: stopped while enabling slave 1: user stop",
+      "before": {
+        "speed_gain_hz": 37.5,
+        "pos_gain_rad_s": 90.0,
+        "integral_ms": 3.0,
+        "notch_freq_hz": 8000.0,
+        "notch_width_pct": 0.0,
+        "notch_depth_pct": 100.0,
+        "torque_ff_pct": 125.0,
+        "speed_ff_pct": 100.0,
+        "speed_ff_filter_hz": 318.0,
+        "speed_ff_source": 1.0,
+        "manual_mode": 0.0,
+        "inertia_ratio_pct": 100.0,
+        "metrics": {
+          "ferr_rms": 0.0079788645584713,
+          "ferr_peak": 0.049285888671875,
+          "torque_peak_pct": 45.0,
+          "ms": null,
+          "score": 0.0652436177888176,
+          "cruise_lag": 0.004318758972689637,
+          "move_rms": 0.012417746186205765,
+          "overshoot": 0.009918212890625
+        }
+      },
+      "after": {
+        "speed_gain_hz": 37.5,
+        "pos_gain_rad_s": 90.0,
+        "integral_ms": 3.0,
+        "notch_freq_hz": 8000.0,
+        "notch_width_pct": 0.0,
+        "notch_depth_pct": 100.0,
+        "torque_ff_pct": 125.0,
+        "speed_ff_pct": 100.0,
+        "speed_ff_filter_hz": 318.0,
+        "speed_ff_source": 1.0,
+        "manual_mode": 0.0,
+        "inertia_ratio_pct": 100.0,
+        "metrics": {}
+      },
+      "improvement_pct": null,
+      "measurements": 11,
+      "backup_before": "20261209_023452_pre_one_click",
+      "backup_after": null,
+      "journal_dir": "~/.local/share/djr_a6_autotune/runs/20261209_023452_Y/Y",
+      "notes": []
+    }
+  },
+  "coupling": []
+}
