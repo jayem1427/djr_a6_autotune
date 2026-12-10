@@ -416,6 +416,34 @@ and need more machines. The noise of every step is in the journal
 (`noise=` in each measurement line), so they can be checked afterwards. The
 feedforward steps report it but are not gated yet.
 
+## Torque filter
+
+The torque filter (C01.03) smooths the torque command. A filter close to the
+speed loop's bandwidth adds phase lag and makes the loop ring, so the speed
+gain is kept at or below a quarter of the filter (`speed_vs_filter_cap`
+0.25, a vendor rule). A filter far above it passes encoder noise into the
+motor: hiss, or the "airhorn" of the drive's high rigidity levels (their
+filter is 8 × the speed gain, [RIGIDITY.md](RIGIDITY.md)).
+
+The tuner used to leave the filter where it found it, so the filter alone
+decided how far the speed gain could go. On the mill's X the tuned 150 Hz is
+exactly its 600 Hz filter / 4, and a true rigidity-level-15 start (320 Hz)
+would stop at 80 Hz.
+
+Now the filter follows the speed gain. When a speed step needs more room,
+the filter is raised in the same write to **6 × the new speed gain**: more
+than the 4 × minimum, for phase margin, and less than the presets' 8 ×, for
+less noise. It is never lowered below where it started, and never raised
+above the profile's limit: 1000 Hz conservative, 1600 Hz balanced, 3200 Hz
+aggressive (`torque_filter_max_hz`). A step that is reverted puts the filter
+back with it, and the rest-noise gate above judges the noise a higher filter
+lets through. `torque_filter_max_hz = 0` restores the old behaviour.
+
+On the simulator, raising the filter to only 4 × let the ladder reach 200 Hz
+on the factory plant and ring (seen by the neutral judge, not by the tuner);
+6 × was stable on the factory, tuned-before and soft-mount plants. Not yet
+run on the machine.
+
 ## How many steps a ladder takes
 
 A ladder takes as many steps as it needs to reach its cap, up to 20

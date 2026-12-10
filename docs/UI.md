@@ -138,7 +138,14 @@ pictures come from" says exactly what is real in each.
 
 ## Behaviour worth knowing
 
-- **Stop.** The STOP key and the Escape key call `POST /api/stop`. Escape only
+- **Stop.** The STOP key ("all axes off") and the Escape key call
+  `POST /api/stop`. Every moving axis ramps down at its own deceleration and
+  the stop latches. As soon as every axis stands still (at most 1 s), every
+  armed drive is switched off and disarmed, and only then is a running tune,
+  compare or readout told to end, so its restore writes find the drives off.
+  A drive is never switched off while it still moves, which would let it
+  coast. A vertical axis stays powered and holding, so it cannot fall. After a
+  stop: clear it, then arm the axes again. Escape only
   does this while a drive is armed or a run is going; with nothing enabled it
   keeps its normal job of closing a dialog. If the server does not confirm the
   stop, a red band says so and tells the user to use the machine's E-stop.

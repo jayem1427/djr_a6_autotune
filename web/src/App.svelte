@@ -103,8 +103,10 @@
       {/if}
     </div>
     <button class="stop" class:idle={!live.connected} onclick={() => live.stop()} aria-keyshortcuts="Escape"
-      title="Stop all motion and latch (Esc)">
-      <span>Stop</span><kbd>Esc</kbd>
+      title="Stop every axis, switch the drives off, end any run (Esc). The machine's E-stop is still the real stop.">
+      <span class="stop-main">STOP</span>
+      <span class="stop-sub">all axes off</span>
+      <kbd>Esc</kbd>
     </button>
   </header>
 
@@ -142,7 +144,7 @@
     <div class="banner stopped" role="alert">
       <span class="hazard" aria-hidden="true"></span>
       <strong>Stop latched: {stopReason(bus?.stop_reason)}.</strong>
-      <span>All motion is refused until the stop is cleared. Check the machine first.</span>
+      <span>All motion is refused until the stop is cleared. Check the machine first, then clear the stop and arm the axes again.</span>
       <span class="spacer"></span>
       <button class="btn" onclick={() => live.clearStop()}>Clear stop</button>
     </div>
@@ -218,11 +220,15 @@
   .notice details p { font-size: 14px; color: var(--ink-2); max-width: 110ch; padding: 2px 0 4px; }
   .notice:has(details[open]) { flex-wrap: wrap; }
   .stop {
-    flex: none; width: 148px; border: 0; border-left: 5px solid var(--amber-fill);
+    flex: none; width: 200px; border: 0; border-left: 6px solid var(--amber-fill);
     background: var(--stop); color: #fff; cursor: pointer;
-    display: flex; align-items: center; justify-content: center; gap: 12px;
-    font-size: 22px; font-weight: 700; letter-spacing: 0.02em;
+    display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto;
+    align-content: center; justify-content: center; column-gap: 12px; row-gap: 0;
+    font-weight: 700; letter-spacing: 0.04em;
   }
+  .stop .stop-main { font-size: 30px; line-height: 1; grid-row: 1; grid-column: 1; }
+  .stop .stop-sub { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.9; grid-row: 2; grid-column: 1; }
+  .stop kbd { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
   .stop:hover { background: var(--stop-deep); }
   .stop:active { background: #7d150d; }
   .stop:focus-visible { box-shadow: inset 0 0 0 3px #fff; border-radius: 0; }

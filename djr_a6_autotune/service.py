@@ -63,6 +63,9 @@ BusFactory = Callable[[], MotionBus]
 
 LINUXCNC_PROCESS_NAMES = ("linuxcnc", "linuxcncsvr", "rtapi_app", "milltask")
 IGH_DEVICE = "/dev/EtherCAT0"
+# Stop button: how long to wait for every axis to finish its decel ramp
+# before the drives are switched off anyway.
+STOP_SETTLE_S = 1.0
 LIMIT_ESCAPE_DISTANCE = 5.0  # axis units a creep jog may travel with the switch still active
 # Command travel per 20 ms window below which the stall detector does not judge
 # an axis (axis units). 0.005 is 0.25 units/s.
@@ -1217,12 +1220,60 @@ class AutotuneService:
         return False
 
     def stop(self) -> None:
+        """The Stop button (and Esc): halt every axis, then switch the drives off.
+
+        1. Every moving axis ramps down at its own deceleration (the core does
+           this in the cyclic thread, within one cycle of this call) and the
+           stop latches, so nothing can start again until it is cleared.
+        2. As soon as every axis stands still (at most STOP_SETTLE_S), every
+           armed drive is switched off and disarmed. A drive is never switched
+           off while it still moves: that would let the axis coast.
+        3. Only then are a running tune, compare or readout told to stop, so
+           their restore writes find the drives already off and never try to
+           re-enable one.
+
+        A vertical axis stays powered and holding, because switching it off
+        could let it fall. It is named in the log; disarm it by hand once it
+        is supported. The machine's E-stop is still the real stop.
+        """
+        if self._connected and self._bus is not None:
+            self._bus.stop_all("user stop")
+            deadline = time.monotonic() + STOP_SETTLE_S
+            while time.monotonic() < deadline:
+                try:
+                    if not any(a.busy for a in self._bus.snapshot().axes):
+                        break
+                except Exception:  # noqa: BLE001 - keep going: the drives must still be switched off
+                    break
+                time.sleep(0.005)
+            held = []
+            for name, rt in list(self._rt.items()):
+                try:
+                    axis = self._axis(name)
+                except Exception:  # noqa: BLE001
+                    continue
+                if not rt.armed:
+                    continue
+                if axis.vertical:
+                    held.append(name)
+                    continue
+                try:
+                    self._bus.disable(axis.slave)
+                    self._bus.set_soft_limits(axis.slave, None, None)
+                except Exception as exc:  # noqa: BLE001 - try every axis
+                    self._log("error", f"stop: could not switch off axis {name}: {exc}")
+                    continue
+                rt.zero_counts = rt.origin_counts if rt.origin_counts is not None else rt.zero_counts
+                rt.armed = False
+                rt.origin_counts = None
+            self._log(
+                "warn",
+                "stop: motion halted, drives switched off and disarmed"
+                + (f"; {', '.join(held)} still powered and holding (vertical)" if held else ""),
+            )
         self._tune.cancel.set()
         self._readout_cancel.set()
         self._h2h_cancel.set()
-        if self._connected and self._bus is not None:
-            self._bus.stop_all("user stop")
-            self._log("warn", "stop: motion halted, drives hold position")
 
     def clear_stop(self) -> None:
         if not self._connected or self._bus is None:

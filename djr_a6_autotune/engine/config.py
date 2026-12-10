@@ -22,7 +22,8 @@ MODE_KEY = "manual_mode"
 SPEED_FF_KEYS = ("speed_ff_pct", "speed_ff_filter_hz", "speed_ff_source")
 FF_KEYS = ("torque_ff_pct",) + SPEED_FF_KEYS
 INERTIA_KEY = "inertia_ratio_pct"
-TOUCHABLE_KEYS = CORE_GAIN_KEYS + NOTCH_KEYS + FF_KEYS + (MODE_KEY, INERTIA_KEY)
+FILTER_KEY = "torque_filter_hz"
+TOUCHABLE_KEYS = CORE_GAIN_KEYS + NOTCH_KEYS + FF_KEYS + (MODE_KEY, INERTIA_KEY, FILTER_KEY)
 
 # Score = peak + SCORE_RMS_WEIGHT * rms, both in axis units. Lower is better.
 SCORE_RMS_WEIGHT = 2.0
@@ -117,6 +118,15 @@ class OneClickConfig:
     # Rule of thumb: speed gain above ~1/4 of the torque filter cutoff fights
     # the filter's phase lag. 0 disables the cap.
     speed_vs_filter_cap: float = 0.25
+    # The torque filter follows the speed gain (docs/ALGORITHM.md, "Torque
+    # filter"): when a speed step needs it, the filter is raised to
+    # speed / speed_vs_filter_cap, never lowered, never above this. 0 keeps
+    # the old behaviour (the filter stays put and caps the ladder).
+    # REVERT: torque_filter_max_hz = 0
+    torque_filter_max_hz: float = 1600.0
+    # When the filter is raised, it goes to this many times the speed gain:
+    # more than the 4 x minimum above, for phase margin (the A6 presets use 8).
+    torque_filter_ratio: float = 6.0
     pos_step_ratio: float = 1.2
     pos_to_speed_ratio: float = 2.0  # position gain rad/s ~ 2x speed gain Hz
     pos_gain_max_rad_s: float = 400.0
@@ -313,6 +323,7 @@ PROFILES: Dict[str, Dict[str, Any]] = {
         speed_step_ratio=1.15,
         speed_gain_max_hz=120.0,
         pos_gain_max_rad_s=250.0,
+        torque_filter_max_hz=1000.0,
         max_steps_per_phase=6,
         improvement_min_pct=4.0,
         rest_noise_max_ratio=3.0,
@@ -325,6 +336,7 @@ PROFILES: Dict[str, Dict[str, Any]] = {
         speed_step_ratio=1.4,
         speed_gain_max_hz=400.0,
         pos_gain_max_rad_s=800.0,
+        torque_filter_max_hz=3200.0,
         max_steps_per_phase=10,
         improvement_min_pct=2.0,
         integral_min_ms=1.0,

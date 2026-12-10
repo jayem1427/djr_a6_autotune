@@ -55,6 +55,7 @@ import numpy as np
 
 from .config import (
     CORE_GAIN_KEYS,
+    FILTER_KEY,
     MODE_KEY,
     NOTCH_KEYS,
     SCORE_RMS_WEIGHT,
@@ -872,6 +873,25 @@ class OneClickTuner:
         key = "speed_gain_hz"
         cap = min(cfg.speed_gain_max_hz, self._pmax(key))
         filt = self._current.get("torque_filter_hz")
+        # START torque filter follows speed (REVERT: torque_filter_max_hz = 0)
+        start_filter = filt
+        movable = bool(
+            filt
+            and cfg.speed_vs_filter_cap > 0
+            and cfg.torque_filter_max_hz > 0
+            and self._writable([FILTER_KEY])
+        )
+        if movable:
+            fmax = min(cfg.torque_filter_max_hz, self._pmax(FILTER_KEY))
+            filt = max(filt, fmax)  # the cap below comes from the highest filter allowed
+            self.journal.event(
+                "speed",
+                "filter",
+                f"torque filter {start_filter:g} Hz follows the speed gain: raised to "
+                f"{max(cfg.torque_filter_ratio, 1 / cfg.speed_vs_filter_cap):g} x the speed gain when needed, "
+                f"never lowered, at most {filt:g} Hz",
+            )
+        # END torque filter follows speed
         if cfg.speed_vs_filter_cap > 0 and filt:
             filter_cap = filt * cfg.speed_vs_filter_cap
             if filter_cap < cap:
@@ -912,7 +932,8 @@ class OneClickTuner:
             self._progress(
                 "speed", f"step {step}: trying {cand:.1f} Hz (was {cur:.1f})"
             )
-            self._write_values("speed", {key: cand})
+            prev_filter = self._current.get(FILTER_KEY)
+            self._write_values("speed", self._speed_update(cand, start_filter, movable))
             m = yield from self._measure(f"speed_{cand:.1f}hz")
 
             if m.unstable:
@@ -939,7 +960,7 @@ class OneClickTuner:
                     first_unstable=cand,
                     margin_ratio=cfg.margin_ratio,
                 )
-                self._write_values("speed", {key: target})
+                self._write_values("speed", self._speed_update(target, start_filter, movable))
                 if target < cur - 1e-6:
                     ref = yield from self._measure(f"speed_margin_{target:.1f}hz")
                     if ref.unstable:
@@ -955,7 +976,7 @@ class OneClickTuner:
                 self.journal.event(
                     "speed", "noise", f"{cand:.1f} Hz refused: {loud} - staying at {cur:.1f} Hz"
                 )
-                self._write_values("speed", {key: cur})
+                self._write_values("speed", self._speed_back(cur, prev_filter, movable))
                 break
 
             if self._improved(m, ref, self._improve_pct):
@@ -976,7 +997,7 @@ class OneClickTuner:
                     f"improvement ({m.summary()}) - reverting to {cur:.1f} Hz "
                     f"(stall {stalls}/{cfg.max_stall_steps})",
                 )
-                self._write_values("speed", {key: cur})
+                self._write_values("speed", self._speed_back(cur, prev_filter, movable))
                 if stalls >= cfg.max_stall_steps:
                     break
         return ref
@@ -1685,6 +1706,26 @@ class OneClickTuner:
         if cfg.rest_capture_s > 0 and not cfg.dry_run:
             self._rest_baseline = yield from self._rest_stats("baseline")
         return base
+
+    def _speed_update(self, speed: float, start_filter: Optional[float], movable: bool) -> Dict[str, float]:
+        """The write for one speed step: the speed gain, and the torque filter
+        raised to speed / speed_vs_filter_cap when that is above where it
+        started. The filter is never set below its starting value."""
+        update = {"speed_gain_hz": speed}
+        if movable and start_filter:
+            need = speed * max(self.cfg.torque_filter_ratio, 1.0 / self.cfg.speed_vs_filter_cap)
+            want = max(float(start_filter), math.ceil(need))
+            want = min(want, self.cfg.torque_filter_max_hz, self._pmax(FILTER_KEY))
+            if abs(want - self._current.get(FILTER_KEY, want)) > 0.5:
+                update[FILTER_KEY] = float(want)
+        return update
+
+    def _speed_back(self, speed: float, prev_filter: Optional[float], movable: bool) -> Dict[str, float]:
+        """Undo one speed step: the speed gain and, if it moved, the filter."""
+        update = {"speed_gain_hz": speed}
+        if movable and prev_filter is not None and abs(self._current.get(FILTER_KEY, prev_filter) - prev_filter) > 0.5:
+            update[FILTER_KEY] = float(prev_filter)
+        return update
 
     # START rest-noise gate (REVERT: rest_noise_max_ratio = 0)
     def _rest_noise_limit(self) -> Optional[float]:

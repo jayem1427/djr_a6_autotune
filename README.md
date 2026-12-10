@@ -145,7 +145,9 @@ djr_a6_autotune tune --axis Z --dry-run          # measure only, write nothing
   with a controlled ramp and latch. Nothing moves again until you clear it.
 - If the app stops responding for half a second, the core stops and disables
   the drives by itself.
-- The red **Stop** key (or `Esc`) is on every screen.
+- The red **STOP** key (or `Esc`) is on every screen. It ramps every axis to
+  rest, then switches every drive off and disarms it (a vertical axis keeps
+  holding so it cannot fall). The machine's E-stop is still the real stop.
 - Gains are backed up before every write, and a cancelled or failed run puts
   the old gains back.
 

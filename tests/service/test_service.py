@@ -187,9 +187,12 @@ def test_stop_latches_and_must_be_cleared(harness):
     st = h.svc.status()
     assert st["bus"]["stop_latched"] and st["bus"]["stop_reason"] == "user stop"
     assert h.of("stop") and h.of("stop")[-1]["reason"] == "user stop"
+    # Stop switches the drive off and disarms it (2026-12-10)
+    assert not h.axis("X")["armed"] and not h.axis("X")["enabled"]
     with pytest.raises(ServiceError, match="stop is latched"):
-        h.svc.jog("X", 1.0)
+        h.svc.arm("X")
     h.svc.clear_stop()
+    h.svc.arm("X")
     h.svc.jog("X", 1.0)
     assert h.svc.wait_idle(5.0)
 

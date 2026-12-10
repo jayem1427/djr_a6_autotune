@@ -205,8 +205,9 @@ One axis at a time, A first.
 1. Jog the smallest step (0.1 mm or less) at low speed, away from the nearest
    end. **Pass:** it moves the right distance in the right direction, and the
    plot shows position following command.
-2. Press Stop during a longer slow move. **Pass:** a smooth ramp to rest, the
-   stop is latched and has to be cleared.
+2. Press Stop during a longer slow move. **Pass:** a smooth ramp to rest,
+   then the drive switches off (the motor goes free) and the axis shows
+   disarmed. The stop is latched and has to be cleared before arming again.
 3. Close the app during a slow move: Ctrl+C in its terminal, or `kill` its
    process. **Pass:** the axis ramps down within about half a second and the
    drive is disabled.
@@ -276,7 +277,7 @@ message: it says where, and whether the axis hit something.
    following-error window (0x6065) is back to 0.5 mm (A: 10°) afterwards.
 3. **Real run on X.** Same checks. Listen during the speed ladder.
 4. **Stop in the middle of a run** (Stop button) on A. **Pass:** stop latched,
-   the backup is restored, 0x6065 restored.
+   every drive off and disarmed, the backup is restored, 0x6065 restored.
 5. **Y**, then **Z last, with someone listening**: the tuner cannot hear a
    whine above 500 Hz in 1 ms data, and Z's last automatic tune whined. Keep
    Z's backup at hand.

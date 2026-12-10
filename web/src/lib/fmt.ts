@@ -137,7 +137,7 @@ export function nice(raw: number): number {
 export function stopReason(r: string | undefined): string {
   const m = (r ?? '').match(/^limit (\S+) (neg|pos)$/);
   if (m) return `${m[1]} ${m[2] === 'neg' ? 'negative' : 'positive'} limit input tripped`;
-  if (/^user/.test(r ?? '')) return 'Stop pressed';
+  if (/^user/.test(r ?? '')) return 'Stop pressed: every axis halted and its drive switched off';
   const o = (r ?? '').match(/^obstruction slave (\d+)/);
   if (o) return `the drive at position ${o[1]} ran into something and was switched off. Check its travel window against the real end stops`;
   return r || 'no reason given';
