@@ -49,14 +49,10 @@ data log.
   but rang audibly, and every step was reported "stable". Since 2026-12-10
   each step is also checked for torque noise at standstill and refused when
   it is too loud ([docs/ALGORITHM.md](docs/ALGORITHM.md#rest-noise-the-tuners-ear)),
-  but the limits are a first guess from one mill and **have not run on the
-  machine yet**. Use the **conservative** profile, listen to the axis after
-  every run, and press Undo if it whines or rings.
-- **A soft start could not be tuned.** From rigidity level 15 the tuner found
-  "no change" on X: the first move after each drive re-enable carried a spike
-  that hid every improvement. Fixed 2026-12-10 (the first cycle is no longer
-  scored, and a ladder climbs until its cap), checked on the recorded
-  captures and the simulator, **not yet on the machine**.
+  but the limits are a first guess from one mill. On X (2026-12-10) the gate
+  never had to fire, and a faint ring could still be heard on every set,
+  including the hand-made tune. Use the **conservative** profile, listen to
+  the axis after every run, and press Undo if it whines or rings.
 - **Do not use the `ladder_measured_inertia` engine.** On the mill it fitted
   an impossible inertia (-49 %), wrote 0 % to the drive, and the axis went
   unstable before the engine put it back.
@@ -76,11 +72,23 @@ data log.
 - The rigidity readout on A, drive disabled: the full A6-EC table is now in
   [docs/RIGIDITY.md](docs/RIGIDITY.md), and the drive was restored and checked.
 
+**Tuned from factory settings (2026-12-10)**
+
+- X from the drive's own rigidity level 15 (40 Hz, 64 rad/s, 19.9 ms, torque
+  filter 320 Hz, both feedforwards off): **282 to 0.70 µm RMS** in 2 min 40 s,
+  conservative. The tuner switched speed feedforward on, raised the torque
+  filter with the speed gain (to 720 Hz) and stopped at the profile's caps
+  (120 Hz, 250 rad/s, 3 ms). Two fixes made this possible: the first cycle of
+  each measurement is no longer scored, and the torque filter follows the
+  speed gain ([docs/ALGORITHM.md](docs/ALGORITHM.md)).
+- Not yet from factory: Y, Z, the balanced profile, a second machine.
+
 **Not run on real hardware yet**
 
 - The Z axis (a vertical axis with gravity) and rotary axes.
 - Tuning several axes at once.
 - Giving the bus back to LinuxCNC from the app.
+- The Stop button since it switches every drive off (2026-12-10).
 - Limit switch monitoring and cycle times below 1 ms.
 - Any second machine.
 
