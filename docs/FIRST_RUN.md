@@ -249,11 +249,11 @@ what the drives hold now.
 2. **Import the tuning-tab presets** (Compare, Import presets, the folder
    `config/tuning/presets/<axis>`). **Pass:** each preset turns up as a gain
    set, nothing is written.
-3. **Rigidity readout on A** (Drive parameters, Read out the presets; A
-   disarmed). It steps C00.05 through its range and restores the backup.
-   **Pass:** a table per mode, no "not restored" warning at the end, and the
-   drive's values afterwards equal the backup. Then X, Y, Z. Send the table
-   back: it replaces the invented one in `RIGIDITY.md`.
+3. **Rigidity readout: optional, done for the A6-EC.** The table is
+   measured (`RIGIDITY.md`, run on A on 2026-12-09, passed). Only run it for
+   a new drive model or firmware: Drive parameters, Developer tools, Read
+   out the presets, with the axis disarmed. **Pass:** a table per mode, no
+   "not restored" warning, and the drive's values afterwards equal the backup.
 4. **Minimum cycle time.** Before stage 0, with LinuxCNC's master running,
    `ethercat upload -p 0 0x1C32 5`. It decides whether 500 or 250 µs is worth
    trying later.
@@ -353,6 +353,6 @@ Use stop, then start. Never `restart` (see the repo's `docs/SETUP.md`).
   (stage 9) on X and Y, after taking the bus and scanning. What was found is
   in the README under [Status](../README.md#status) and in
   [issue 2](https://github.com/jayem1427/djr_a6_autotune/issues/2), which
-  also holds the raw data. Z, stage 6 (limits), the
-  rigidity readout and minimum cycle time of stage 7, and stage 10 (hand
-  back) have not been run.
+  also holds the raw data. Later the same evening: Compare on Y and the
+  rigidity readout on A (stage 7). Z, stage 6 (limits), minimum cycle time,
+  and stage 10 (hand back) have not been run.

@@ -60,13 +60,20 @@ data log.
   is 10 % of the axis' maximum speed
   ([issue 1](https://github.com/jayem1427/djr_a6_autotune/issues/1)).
 
+**Also run on the mill since (2026-12-09 evening)**
+
+- Compare on Y (four saved gain sets). It works, but picks on following
+  error alone: it chose the balanced set that rings
+  ([issue 3](https://github.com/jayem1427/djr_a6_autotune/issues/3)).
+- The rigidity readout on A, drive disabled: the full A6-EC table is now in
+  [docs/RIGIDITY.md](docs/RIGIDITY.md), and the drive was restored and checked.
+
 **Not run on real hardware yet**
 
 - The Z axis (a vertical axis with gravity) and rotary axes.
 - Tuning several axes at once.
 - Giving the bus back to LinuxCNC from the app.
-- Limit switch monitoring, Compare, the rigidity readout, and cycle times
-  below 1 ms.
+- Limit switch monitoring and cycle times below 1 ms.
 - Any second machine.
 
 **Experimental**
@@ -157,7 +164,7 @@ other's tuning ([docs/LINUXCNC.md](docs/LINUXCNC.md)).
 - [docs/ALGORITHM.md](docs/ALGORITHM.md): what the tuner does in each step, the number behind it, and the book, paper or drive manual it comes from. Says plainly which numbers are rules of thumb
 - [docs/INERTIA.md](docs/INERTIA.md): why the tuner leaves the load inertia ratio (C00.06) at its default, what that costs, and when to set it by hand
 - [docs/COMPARE.md](docs/COMPARE.md): A/B testing a tuned machine, reading the result, where candidates come from, adding a tuning algorithm
-- [docs/RIGIDITY.md](docs/RIGIDITY.md): reading out what each of the drive's rigidity levels sets, without moving anything
+- [docs/RIGIDITY.md](docs/RIGIDITY.md): what each of the A6-EC's rigidity levels sets (measured), and the developer tool that reads it out without moving anything
 - [docs/LINUXCNC.md](docs/LINUXCNC.md): when to use the app, what it needs first, and how it and a LinuxCNC config keep out of each other's way
 - [docs/INSTALL.md](docs/INSTALL.md): installing, updating, removing, Windows, troubleshooting
 - [docs/PERMISSIONS.md](docs/PERMISSIONS.md): what real hardware needs from the operating system, and why

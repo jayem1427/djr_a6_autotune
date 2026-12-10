@@ -253,11 +253,13 @@
         </section>
 
         {#if schema.length}
-          <section class="section">
+          <!-- Developer tool: the A6-EC table is already measured (docs/RIGIDITY.md), so this stays out of the way. -->
+          <details class="section dev">
+            <summary>Developer tools</summary>
             <h2>Rigidity presets</h2>
-            <p class="muted">See which gains each rigidity level sets, by asking the drive itself. Nothing moves, and {axis} is put back afterwards.</p>
+            <p class="muted">Not needed for tuning. The A6-EC table is already measured and in docs/RIGIDITY.md. This re-reads it from the drive, for a new drive model or firmware. Nothing moves, and {axis} is put back afterwards.</p>
             <button class="btn" onclick={() => { rigError = ''; rigOpen = true; }} disabled={live.tuning}>Read out the presets</button>
-          </section>
+          </details>
         {/if}
       </aside>
     </div>
@@ -306,6 +308,8 @@
 </Dialog>
 
 <style>
+  .dev summary { cursor: pointer; font-weight: 500; width: max-content; color: var(--ink-2); }
+  .dev[open] summary { margin-bottom: 8px; }
   .page { display: flex; flex-direction: column; overflow: hidden; }
   .gap { margin-bottom: 10px; }
   .rig { flex: 1; min-height: 0; display: flex; flex-direction: column; }

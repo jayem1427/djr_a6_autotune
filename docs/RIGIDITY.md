@@ -5,8 +5,75 @@ drive's own gain mode is on (C00.04 = 1 standard, 2 positioning) the drive
 fills in loop gains from a table indexed by that level. In manual mode
 (C00.04 = 0, which every tune run forces) the level is ignored.
 
-The table itself could not be confirmed from the manual, so the app asks the
-drive: **Drive parameters, Rigidity presets, Read out the presets**.
+The table for the A6-EC is measured and printed below. You do not need to
+read it out again. The readout is kept for a new drive model or firmware:
+**Drive parameters, Developer tools (closed by default), Rigidity presets,
+Read out the presets**.
+
+## The A6-EC table (measured)
+
+Read from a real drive (firmware `AS715N_sAxis_V0.10`) on 2026-12-09, with
+the drive disabled. Every level follows three rules, where fv is the speed
+gain in Hz:
+
+- position gain = 1.6 × fv (rad/s)
+- integral time = 5 / (2π × fv), so 31.84 ms at 25 Hz
+- torque filter = 8 × fv, capped at 3200 Hz
+
+Level 0 is refused by the drive, so the range is 1 to 31. The first gain set
+(C01.00 to C01.03):
+
+| Level | fv (Hz) | Kp (rad/s) | Ti (ms) | Torque filter (Hz) |
+|---|---|---|---|---|
+| 1 | 2 | 3.2 | 397.95 | 16 |
+| 2 | 2.5 | 4 | 318.36 | 20 |
+| 3 | 3 | 4.8 | 265.3 | 24 |
+| 4 | 3.5 | 5.6 | 227.4 | 28 |
+| 5 | 4.5 | 7.2 | 176.87 | 36 |
+| 6 | 6 | 9.6 | 132.65 | 48 |
+| 7 | 7.5 | 12 | 106.12 | 60 |
+| 8 | 9 | 14.4 | 88.43 | 72 |
+| 9 | 11 | 17.6 | 72.35 | 88 |
+| 10 | 14 | 22.4 | 56.85 | 112 |
+| 11 | 18 | 28.8 | 44.22 | 144 |
+| 12 (factory) | 25 | 40 | 31.84 | 200 |
+| 13 | 30 | 48 | 26.53 | 240 |
+| 14 | 35 | 56 | 22.74 | 280 |
+| 15 | 40 | 64 | 19.9 | 320 |
+| 16 | 50 | 80 | 15.92 | 400 |
+| 17 | 60 | 96 | 13.27 | 480 |
+| 18 | 75 | 120 | 10.61 | 600 |
+| 19 | 90 | 144 | 8.84 | 720 |
+| 20 | 115 | 184 | 6.92 | 920 |
+| 21 | 140 | 224 | 5.69 | 1120 |
+| 22 | 170 | 272 | 4.68 | 1360 |
+| 23 | 210 | 336 | 3.79 | 1680 |
+| 24 | 250 | 400 | 3.18 | 2000 |
+| 25 | 280 | 448 | 2.84 | 2240 |
+| 26 | 310 | 496 | 2.57 | 2480 |
+| 27 | 340 | 544 | 2.34 | 2720 |
+| 28 | 370 | 592 | 2.15 | 2960 |
+| 29 | 400 | 640 | 1.99 | 3200 |
+| 30 | 450 | 720 | 1.77 | 3200 |
+| 31 | 500 | 800 | 1.59 | 3200 |
+
+The second gain set (C01.08 to C01.0B) depends on the mode:
+
+- **Standard (C00.04 = 1):** the same rules, about two levels stiffer than
+  the first set (level 12: 35 Hz, 56 rad/s, 22.74 ms, 280 Hz).
+- **Positioning (C00.04 = 2):** the same speed gain and torque filter as the
+  first set, the integral switched off (512 ms), and the position gain of the
+  Standard second set.
+
+Speed feedforward and gain switching do not follow the level. The full table
+for both modes is in the field data log,
+[issue 2](https://github.com/jayem1427/djr_a6_autotune/issues/2#issuecomment-7575272423).
+
+How it compares with a tune: on the mill, Y tuned to 86.6 Hz and X to 150 Hz
+(near levels 18 to 20 by speed gain), but both with a 3 ms integral, which the
+presets only reach at level 24 and up. A high level on an enabled drive is
+also loud: the torque filter at 8 × fv lets kilohertz encoder noise through,
+which is the "airhorn" heard when a high level was tried.
 
 ![Readout](screenshots/13-rigidity-readout-1366.png)
 
@@ -42,13 +109,13 @@ Things to know before running it on a real drive:
 
 | Claim | Status |
 |---|---|
-| C00.05 is the rigidity level, 0 (softest) to 31 | StepperOnline help article. The older code here said 1 to 31. Not checked on a drive |
+| C00.05 is the rigidity level, 1 (softest) to 31 | Measured: the drive refuses 0 |
 | C00.04: 0 manual, 1 standard, 2 positioning | StepperOnline help article |
 | Two gain sets of four: C01.00 to C01.03 and C01.08 to C01.0B | Drive object dictionary, used on the mill |
-| Standard mode sets the first four, positioning mode all eight | **Guess**, from how similar drives work. The readout settles it |
-| Values per level | **Unknown.** A6-EC manual section 7.3 should have it; it could not be opened from the cloud session that wrote this |
+| Standard mode sets all eight, positioning mode seven (its 2nd integral is fixed at 512 ms) | Measured |
+| Values per level | Measured, table above |
 
-One hint: the factory defaults fit simple rules. With fv the speed gain in Hz,
+The factory defaults gave the first hint at these rules. With fv the speed gain in Hz,
 the first set (20 Hz) has position gain 1.5 fv, integral time 4 / (2 pi fv)
 and torque filter 10 fv; the second set (35 Hz) has 1.6 fv, 5 / (2 pi fv)
 and 8 fv. If the real table follows the same rules, one speed gain per level
