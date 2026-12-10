@@ -1,0 +1,86 @@
+{
+  "run_id": "20261209_235120_X",
+  "started": "2026-12-09T23:51:20",
+  "axes": [
+    "X"
+  ],
+  "mode": "sequential",
+  "profile": "conservative",
+  "dry_run": false,
+  "request": {
+    "axes": [
+      "X"
+    ],
+    "mode": "sequential",
+    "profile": "conservative",
+    "dry_run": false,
+    "options": {}
+  },
+  "machine": "ethercat_mill",
+  "interface": "eno1",
+  "backend": "rt",
+  "status": "no_change",
+  "finished": "2026-12-09T23:52:24",
+  "error": "",
+  "summary": {
+    "X": {
+      "status": "no_change",
+      "reason": "no meaningful improvement found beyond the baseline",
+      "before": {
+        "speed_gain_hz": 40.0,
+        "pos_gain_rad_s": 64.0,
+        "integral_ms": 19.900000000000002,
+        "notch_freq_hz": 8000.0,
+        "notch_width_pct": 0.0,
+        "notch_depth_pct": 100.0,
+        "torque_ff_pct": 120.0,
+        "speed_ff_pct": 100.0,
+        "speed_ff_filter_hz": 1250.0,
+        "speed_ff_source": 1.0,
+        "manual_mode": 0.0,
+        "inertia_ratio_pct": 100.0,
+        "metrics": {
+          "ferr_rms": 0.011154289256713086,
+          "ferr_peak": 0.0263214111328125,
+          "torque_peak_pct": 15.4,
+          "ms": null,
+          "score": 0.04862998964623867,
+          "cruise_lag": 0.007304221476584758,
+          "move_rms": 0.012570456241020577,
+          "overshoot": 0.01922607421875
+        }
+      },
+      "after": {
+        "speed_gain_hz": 40.0,
+        "pos_gain_rad_s": 64.0,
+        "integral_ms": 19.900000000000002,
+        "notch_freq_hz": 8000.0,
+        "notch_width_pct": 0.0,
+        "notch_depth_pct": 100.0,
+        "torque_ff_pct": 120.0,
+        "speed_ff_pct": 100.0,
+        "speed_ff_filter_hz": 1250.0,
+        "speed_ff_source": 1.0,
+        "manual_mode": 0.0,
+        "inertia_ratio_pct": 100.0,
+        "metrics": {
+          "ferr_rms": 0.011432735080465595,
+          "ferr_peak": 0.0383758544921875,
+          "torque_peak_pct": 15.0,
+          "ms": null,
+          "score": 0.06124132465311869,
+          "cruise_lag": 0.007166957583522525,
+          "move_rms": 0.0132943708661462,
+          "overshoot": 0.01861572265625
+        }
+      },
+      "improvement_pct": -25.93324633342885,
+      "measurements": 13,
+      "backup_before": "20261209_235120_pre_one_click",
+      "backup_after": null,
+      "journal_dir": "~/.local/share/djr_a6_autotune/runs/20261209_235120_X/X",
+      "notes": []
+    }
+  },
+  "coupling": []
+}

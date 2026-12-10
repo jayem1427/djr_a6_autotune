@@ -1,0 +1,1328 @@
+{
+  "axis": "A",
+  "mode_key": "manual_mode",
+  "level_key": "stiffness_level",
+  "levels": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31
+  ],
+  "modes": [
+    "Standard",
+    "Positioning"
+  ],
+  "keys": [
+    "pos_gain_rad_s",
+    "speed_gain_hz",
+    "integral_ms",
+    "torque_filter_hz",
+    "pos_gain_2_rad_s",
+    "speed_gain_2_hz",
+    "integral_2_ms",
+    "torque_filter_2_hz",
+    "speed_ff_source",
+    "speed_ff_pct",
+    "gain_sw_mode",
+    "gain_sw_thresh"
+  ],
+  "keys_by_mode": {
+    "Standard": [
+      "pos_gain_rad_s",
+      "speed_gain_hz",
+      "integral_ms",
+      "torque_filter_hz",
+      "pos_gain_2_rad_s",
+      "speed_gain_2_hz",
+      "integral_2_ms",
+      "torque_filter_2_hz"
+    ],
+    "Positioning": [
+      "pos_gain_rad_s",
+      "speed_gain_hz",
+      "integral_ms",
+      "torque_filter_hz",
+      "pos_gain_2_rad_s",
+      "speed_gain_2_hz",
+      "torque_filter_2_hz"
+    ]
+  },
+  "rows": [
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 0,
+      "error": "stiffness_level: slave 3: SDO write 0x2000:06 failed: Value range of parameter exceeded (only for write access) (abort 0x06090030)"
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 1,
+      "values": {
+        "pos_gain_rad_s": 3.2,
+        "speed_gain_hz": 2.0,
+        "integral_ms": 397.95,
+        "torque_filter_hz": 16.0,
+        "pos_gain_2_rad_s": 4.800000000000001,
+        "speed_gain_2_hz": 3.0,
+        "integral_2_ms": 265.3,
+        "torque_filter_2_hz": 24.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 2,
+      "values": {
+        "pos_gain_rad_s": 4.0,
+        "speed_gain_hz": 2.5,
+        "integral_ms": 318.36,
+        "torque_filter_hz": 20.0,
+        "pos_gain_2_rad_s": 5.6000000000000005,
+        "speed_gain_2_hz": 3.5,
+        "integral_2_ms": 227.4,
+        "torque_filter_2_hz": 28.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 3,
+      "values": {
+        "pos_gain_rad_s": 4.800000000000001,
+        "speed_gain_hz": 3.0,
+        "integral_ms": 265.3,
+        "torque_filter_hz": 24.0,
+        "pos_gain_2_rad_s": 7.2,
+        "speed_gain_2_hz": 4.5,
+        "integral_2_ms": 176.87,
+        "torque_filter_2_hz": 36.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 4,
+      "values": {
+        "pos_gain_rad_s": 5.6000000000000005,
+        "speed_gain_hz": 3.5,
+        "integral_ms": 227.4,
+        "torque_filter_hz": 28.0,
+        "pos_gain_2_rad_s": 9.600000000000001,
+        "speed_gain_2_hz": 6.0,
+        "integral_2_ms": 132.65,
+        "torque_filter_2_hz": 48.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 5,
+      "values": {
+        "pos_gain_rad_s": 7.2,
+        "speed_gain_hz": 4.5,
+        "integral_ms": 176.87,
+        "torque_filter_hz": 36.0,
+        "pos_gain_2_rad_s": 12.0,
+        "speed_gain_2_hz": 7.5,
+        "integral_2_ms": 106.12,
+        "torque_filter_2_hz": 60.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 6,
+      "values": {
+        "pos_gain_rad_s": 9.600000000000001,
+        "speed_gain_hz": 6.0,
+        "integral_ms": 132.65,
+        "torque_filter_hz": 48.0,
+        "pos_gain_2_rad_s": 14.4,
+        "speed_gain_2_hz": 9.0,
+        "integral_2_ms": 88.43,
+        "torque_filter_2_hz": 72.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 7,
+      "values": {
+        "pos_gain_rad_s": 12.0,
+        "speed_gain_hz": 7.5,
+        "integral_ms": 106.12,
+        "torque_filter_hz": 60.0,
+        "pos_gain_2_rad_s": 17.6,
+        "speed_gain_2_hz": 11.0,
+        "integral_2_ms": 72.35000000000001,
+        "torque_filter_2_hz": 88.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 8,
+      "values": {
+        "pos_gain_rad_s": 14.4,
+        "speed_gain_hz": 9.0,
+        "integral_ms": 88.43,
+        "torque_filter_hz": 72.0,
+        "pos_gain_2_rad_s": 22.400000000000002,
+        "speed_gain_2_hz": 14.0,
+        "integral_2_ms": 56.85,
+        "torque_filter_2_hz": 112.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 9,
+      "values": {
+        "pos_gain_rad_s": 17.6,
+        "speed_gain_hz": 11.0,
+        "integral_ms": 72.35000000000001,
+        "torque_filter_hz": 88.0,
+        "pos_gain_2_rad_s": 28.8,
+        "speed_gain_2_hz": 18.0,
+        "integral_2_ms": 44.22,
+        "torque_filter_2_hz": 144.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 10,
+      "values": {
+        "pos_gain_rad_s": 22.400000000000002,
+        "speed_gain_hz": 14.0,
+        "integral_ms": 56.85,
+        "torque_filter_hz": 112.0,
+        "pos_gain_2_rad_s": 40.0,
+        "speed_gain_2_hz": 25.0,
+        "integral_2_ms": 31.84,
+        "torque_filter_2_hz": 200.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 11,
+      "values": {
+        "pos_gain_rad_s": 28.8,
+        "speed_gain_hz": 18.0,
+        "integral_ms": 44.22,
+        "torque_filter_hz": 144.0,
+        "pos_gain_2_rad_s": 48.0,
+        "speed_gain_2_hz": 30.0,
+        "integral_2_ms": 26.53,
+        "torque_filter_2_hz": 240.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 12,
+      "values": {
+        "pos_gain_rad_s": 40.0,
+        "speed_gain_hz": 25.0,
+        "integral_ms": 31.84,
+        "torque_filter_hz": 200.0,
+        "pos_gain_2_rad_s": 56.0,
+        "speed_gain_2_hz": 35.0,
+        "integral_2_ms": 22.740000000000002,
+        "torque_filter_2_hz": 280.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 13,
+      "values": {
+        "pos_gain_rad_s": 48.0,
+        "speed_gain_hz": 30.0,
+        "integral_ms": 26.53,
+        "torque_filter_hz": 240.0,
+        "pos_gain_2_rad_s": 64.0,
+        "speed_gain_2_hz": 40.0,
+        "integral_2_ms": 19.900000000000002,
+        "torque_filter_2_hz": 320.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 14,
+      "values": {
+        "pos_gain_rad_s": 56.0,
+        "speed_gain_hz": 35.0,
+        "integral_ms": 22.740000000000002,
+        "torque_filter_hz": 280.0,
+        "pos_gain_2_rad_s": 80.0,
+        "speed_gain_2_hz": 50.0,
+        "integral_2_ms": 15.92,
+        "torque_filter_2_hz": 400.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 15,
+      "values": {
+        "pos_gain_rad_s": 64.0,
+        "speed_gain_hz": 40.0,
+        "integral_ms": 19.900000000000002,
+        "torque_filter_hz": 320.0,
+        "pos_gain_2_rad_s": 96.0,
+        "speed_gain_2_hz": 60.0,
+        "integral_2_ms": 13.27,
+        "torque_filter_2_hz": 480.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 16,
+      "values": {
+        "pos_gain_rad_s": 80.0,
+        "speed_gain_hz": 50.0,
+        "integral_ms": 15.92,
+        "torque_filter_hz": 400.0,
+        "pos_gain_2_rad_s": 120.0,
+        "speed_gain_2_hz": 75.0,
+        "integral_2_ms": 10.61,
+        "torque_filter_2_hz": 600.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 17,
+      "values": {
+        "pos_gain_rad_s": 96.0,
+        "speed_gain_hz": 60.0,
+        "integral_ms": 13.27,
+        "torque_filter_hz": 480.0,
+        "pos_gain_2_rad_s": 144.0,
+        "speed_gain_2_hz": 90.0,
+        "integral_2_ms": 8.84,
+        "torque_filter_2_hz": 720.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 18,
+      "values": {
+        "pos_gain_rad_s": 120.0,
+        "speed_gain_hz": 75.0,
+        "integral_ms": 10.61,
+        "torque_filter_hz": 600.0,
+        "pos_gain_2_rad_s": 184.0,
+        "speed_gain_2_hz": 115.0,
+        "integral_2_ms": 6.92,
+        "torque_filter_2_hz": 920.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 19,
+      "values": {
+        "pos_gain_rad_s": 144.0,
+        "speed_gain_hz": 90.0,
+        "integral_ms": 8.84,
+        "torque_filter_hz": 720.0,
+        "pos_gain_2_rad_s": 224.0,
+        "speed_gain_2_hz": 140.0,
+        "integral_2_ms": 5.69,
+        "torque_filter_2_hz": 1120.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 20,
+      "values": {
+        "pos_gain_rad_s": 184.0,
+        "speed_gain_hz": 115.0,
+        "integral_ms": 6.92,
+        "torque_filter_hz": 920.0,
+        "pos_gain_2_rad_s": 272.0,
+        "speed_gain_2_hz": 170.0,
+        "integral_2_ms": 4.68,
+        "torque_filter_2_hz": 1360.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 21,
+      "values": {
+        "pos_gain_rad_s": 224.0,
+        "speed_gain_hz": 140.0,
+        "integral_ms": 5.69,
+        "torque_filter_hz": 1120.0,
+        "pos_gain_2_rad_s": 336.0,
+        "speed_gain_2_hz": 210.0,
+        "integral_2_ms": 3.79,
+        "torque_filter_2_hz": 1680.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 22,
+      "values": {
+        "pos_gain_rad_s": 272.0,
+        "speed_gain_hz": 170.0,
+        "integral_ms": 4.68,
+        "torque_filter_hz": 1360.0,
+        "pos_gain_2_rad_s": 400.0,
+        "speed_gain_2_hz": 250.0,
+        "integral_2_ms": 3.18,
+        "torque_filter_2_hz": 2000.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 23,
+      "values": {
+        "pos_gain_rad_s": 336.0,
+        "speed_gain_hz": 210.0,
+        "integral_ms": 3.79,
+        "torque_filter_hz": 1680.0,
+        "pos_gain_2_rad_s": 448.0,
+        "speed_gain_2_hz": 280.0,
+        "integral_2_ms": 2.84,
+        "torque_filter_2_hz": 2240.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 24,
+      "values": {
+        "pos_gain_rad_s": 400.0,
+        "speed_gain_hz": 250.0,
+        "integral_ms": 3.18,
+        "torque_filter_hz": 2000.0,
+        "pos_gain_2_rad_s": 496.0,
+        "speed_gain_2_hz": 310.0,
+        "integral_2_ms": 2.57,
+        "torque_filter_2_hz": 2480.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 25,
+      "values": {
+        "pos_gain_rad_s": 448.0,
+        "speed_gain_hz": 280.0,
+        "integral_ms": 2.84,
+        "torque_filter_hz": 2240.0,
+        "pos_gain_2_rad_s": 544.0,
+        "speed_gain_2_hz": 340.0,
+        "integral_2_ms": 2.34,
+        "torque_filter_2_hz": 2720.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 26,
+      "values": {
+        "pos_gain_rad_s": 496.0,
+        "speed_gain_hz": 310.0,
+        "integral_ms": 2.57,
+        "torque_filter_hz": 2480.0,
+        "pos_gain_2_rad_s": 592.0,
+        "speed_gain_2_hz": 370.0,
+        "integral_2_ms": 2.15,
+        "torque_filter_2_hz": 2960.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 27,
+      "values": {
+        "pos_gain_rad_s": 544.0,
+        "speed_gain_hz": 340.0,
+        "integral_ms": 2.34,
+        "torque_filter_hz": 2720.0,
+        "pos_gain_2_rad_s": 640.0,
+        "speed_gain_2_hz": 400.0,
+        "integral_2_ms": 1.99,
+        "torque_filter_2_hz": 3200.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 28,
+      "values": {
+        "pos_gain_rad_s": 592.0,
+        "speed_gain_hz": 370.0,
+        "integral_ms": 2.15,
+        "torque_filter_hz": 2960.0,
+        "pos_gain_2_rad_s": 720.0,
+        "speed_gain_2_hz": 450.0,
+        "integral_2_ms": 1.77,
+        "torque_filter_2_hz": 3200.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 29,
+      "values": {
+        "pos_gain_rad_s": 640.0,
+        "speed_gain_hz": 400.0,
+        "integral_ms": 1.99,
+        "torque_filter_hz": 3200.0,
+        "pos_gain_2_rad_s": 800.0,
+        "speed_gain_2_hz": 500.0,
+        "integral_2_ms": 1.59,
+        "torque_filter_2_hz": 3200.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 30,
+      "values": {
+        "pos_gain_rad_s": 720.0,
+        "speed_gain_hz": 450.0,
+        "integral_ms": 1.77,
+        "torque_filter_hz": 3200.0,
+        "pos_gain_2_rad_s": 800.0,
+        "speed_gain_2_hz": 500.0,
+        "integral_2_ms": 1.59,
+        "torque_filter_2_hz": 3200.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 1.0,
+      "mode_label": "Standard",
+      "level": 31,
+      "values": {
+        "pos_gain_rad_s": 800.0,
+        "speed_gain_hz": 500.0,
+        "integral_ms": 1.59,
+        "torque_filter_hz": 3200.0,
+        "pos_gain_2_rad_s": 800.0,
+        "speed_gain_2_hz": 500.0,
+        "integral_2_ms": 1.59,
+        "torque_filter_2_hz": 3200.0,
+        "speed_ff_source": 0.0,
+        "speed_ff_pct": 0.0,
+        "gain_sw_mode": 0.0,
+        "gain_sw_thresh": 10.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 0,
+      "error": "stiffness_level: slave 3: SDO write 0x2000:06 failed: Value range of parameter exceeded (only for write access) (abort 0x06090030)"
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 1,
+      "values": {
+        "pos_gain_rad_s": 3.2,
+        "speed_gain_hz": 2.0,
+        "integral_ms": 397.95,
+        "torque_filter_hz": 16.0,
+        "pos_gain_2_rad_s": 4.800000000000001,
+        "speed_gain_2_hz": 2.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 16.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 2,
+      "values": {
+        "pos_gain_rad_s": 4.0,
+        "speed_gain_hz": 2.5,
+        "integral_ms": 318.36,
+        "torque_filter_hz": 20.0,
+        "pos_gain_2_rad_s": 5.6000000000000005,
+        "speed_gain_2_hz": 2.5,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 20.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 3,
+      "values": {
+        "pos_gain_rad_s": 4.800000000000001,
+        "speed_gain_hz": 3.0,
+        "integral_ms": 265.3,
+        "torque_filter_hz": 24.0,
+        "pos_gain_2_rad_s": 7.2,
+        "speed_gain_2_hz": 3.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 24.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 4,
+      "values": {
+        "pos_gain_rad_s": 5.6000000000000005,
+        "speed_gain_hz": 3.5,
+        "integral_ms": 227.4,
+        "torque_filter_hz": 28.0,
+        "pos_gain_2_rad_s": 9.600000000000001,
+        "speed_gain_2_hz": 3.5,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 28.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 5,
+      "values": {
+        "pos_gain_rad_s": 7.2,
+        "speed_gain_hz": 4.5,
+        "integral_ms": 176.87,
+        "torque_filter_hz": 36.0,
+        "pos_gain_2_rad_s": 12.0,
+        "speed_gain_2_hz": 4.5,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 36.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 6,
+      "values": {
+        "pos_gain_rad_s": 9.600000000000001,
+        "speed_gain_hz": 6.0,
+        "integral_ms": 132.65,
+        "torque_filter_hz": 48.0,
+        "pos_gain_2_rad_s": 14.4,
+        "speed_gain_2_hz": 6.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 48.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 7,
+      "values": {
+        "pos_gain_rad_s": 12.0,
+        "speed_gain_hz": 7.5,
+        "integral_ms": 106.12,
+        "torque_filter_hz": 60.0,
+        "pos_gain_2_rad_s": 17.6,
+        "speed_gain_2_hz": 7.5,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 60.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 8,
+      "values": {
+        "pos_gain_rad_s": 14.4,
+        "speed_gain_hz": 9.0,
+        "integral_ms": 88.43,
+        "torque_filter_hz": 72.0,
+        "pos_gain_2_rad_s": 22.400000000000002,
+        "speed_gain_2_hz": 9.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 72.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 9,
+      "values": {
+        "pos_gain_rad_s": 17.6,
+        "speed_gain_hz": 11.0,
+        "integral_ms": 72.35000000000001,
+        "torque_filter_hz": 88.0,
+        "pos_gain_2_rad_s": 28.8,
+        "speed_gain_2_hz": 11.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 88.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 10,
+      "values": {
+        "pos_gain_rad_s": 22.400000000000002,
+        "speed_gain_hz": 14.0,
+        "integral_ms": 56.85,
+        "torque_filter_hz": 112.0,
+        "pos_gain_2_rad_s": 40.0,
+        "speed_gain_2_hz": 14.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 112.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 11,
+      "values": {
+        "pos_gain_rad_s": 28.8,
+        "speed_gain_hz": 18.0,
+        "integral_ms": 44.22,
+        "torque_filter_hz": 144.0,
+        "pos_gain_2_rad_s": 48.0,
+        "speed_gain_2_hz": 18.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 144.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 12,
+      "values": {
+        "pos_gain_rad_s": 40.0,
+        "speed_gain_hz": 25.0,
+        "integral_ms": 31.84,
+        "torque_filter_hz": 200.0,
+        "pos_gain_2_rad_s": 56.0,
+        "speed_gain_2_hz": 25.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 200.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 13,
+      "values": {
+        "pos_gain_rad_s": 48.0,
+        "speed_gain_hz": 30.0,
+        "integral_ms": 26.53,
+        "torque_filter_hz": 240.0,
+        "pos_gain_2_rad_s": 64.0,
+        "speed_gain_2_hz": 30.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 240.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 14,
+      "values": {
+        "pos_gain_rad_s": 56.0,
+        "speed_gain_hz": 35.0,
+        "integral_ms": 22.740000000000002,
+        "torque_filter_hz": 280.0,
+        "pos_gain_2_rad_s": 80.0,
+        "speed_gain_2_hz": 35.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 280.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 15,
+      "values": {
+        "pos_gain_rad_s": 64.0,
+        "speed_gain_hz": 40.0,
+        "integral_ms": 19.900000000000002,
+        "torque_filter_hz": 320.0,
+        "pos_gain_2_rad_s": 96.0,
+        "speed_gain_2_hz": 40.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 320.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 16,
+      "values": {
+        "pos_gain_rad_s": 80.0,
+        "speed_gain_hz": 50.0,
+        "integral_ms": 15.92,
+        "torque_filter_hz": 400.0,
+        "pos_gain_2_rad_s": 120.0,
+        "speed_gain_2_hz": 50.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 400.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 17,
+      "values": {
+        "pos_gain_rad_s": 96.0,
+        "speed_gain_hz": 60.0,
+        "integral_ms": 13.27,
+        "torque_filter_hz": 480.0,
+        "pos_gain_2_rad_s": 144.0,
+        "speed_gain_2_hz": 60.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 480.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 18,
+      "values": {
+        "pos_gain_rad_s": 120.0,
+        "speed_gain_hz": 75.0,
+        "integral_ms": 10.61,
+        "torque_filter_hz": 600.0,
+        "pos_gain_2_rad_s": 184.0,
+        "speed_gain_2_hz": 75.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 600.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 19,
+      "values": {
+        "pos_gain_rad_s": 144.0,
+        "speed_gain_hz": 90.0,
+        "integral_ms": 8.84,
+        "torque_filter_hz": 720.0,
+        "pos_gain_2_rad_s": 224.0,
+        "speed_gain_2_hz": 90.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 720.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 20,
+      "values": {
+        "pos_gain_rad_s": 184.0,
+        "speed_gain_hz": 115.0,
+        "integral_ms": 6.92,
+        "torque_filter_hz": 920.0,
+        "pos_gain_2_rad_s": 272.0,
+        "speed_gain_2_hz": 115.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 920.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 21,
+      "values": {
+        "pos_gain_rad_s": 224.0,
+        "speed_gain_hz": 140.0,
+        "integral_ms": 5.69,
+        "torque_filter_hz": 1120.0,
+        "pos_gain_2_rad_s": 336.0,
+        "speed_gain_2_hz": 140.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 1120.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 22,
+      "values": {
+        "pos_gain_rad_s": 272.0,
+        "speed_gain_hz": 170.0,
+        "integral_ms": 4.68,
+        "torque_filter_hz": 1360.0,
+        "pos_gain_2_rad_s": 400.0,
+        "speed_gain_2_hz": 170.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 1360.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 23,
+      "values": {
+        "pos_gain_rad_s": 336.0,
+        "speed_gain_hz": 210.0,
+        "integral_ms": 3.79,
+        "torque_filter_hz": 1680.0,
+        "pos_gain_2_rad_s": 448.0,
+        "speed_gain_2_hz": 210.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 1680.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 24,
+      "values": {
+        "pos_gain_rad_s": 400.0,
+        "speed_gain_hz": 250.0,
+        "integral_ms": 3.18,
+        "torque_filter_hz": 2000.0,
+        "pos_gain_2_rad_s": 496.0,
+        "speed_gain_2_hz": 250.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 2000.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 25,
+      "values": {
+        "pos_gain_rad_s": 448.0,
+        "speed_gain_hz": 280.0,
+        "integral_ms": 2.84,
+        "torque_filter_hz": 2240.0,
+        "pos_gain_2_rad_s": 544.0,
+        "speed_gain_2_hz": 280.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 2240.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 26,
+      "values": {
+        "pos_gain_rad_s": 496.0,
+        "speed_gain_hz": 310.0,
+        "integral_ms": 2.57,
+        "torque_filter_hz": 2480.0,
+        "pos_gain_2_rad_s": 592.0,
+        "speed_gain_2_hz": 310.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 2480.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 27,
+      "values": {
+        "pos_gain_rad_s": 544.0,
+        "speed_gain_hz": 340.0,
+        "integral_ms": 2.34,
+        "torque_filter_hz": 2720.0,
+        "pos_gain_2_rad_s": 640.0,
+        "speed_gain_2_hz": 340.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 2720.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 28,
+      "values": {
+        "pos_gain_rad_s": 592.0,
+        "speed_gain_hz": 370.0,
+        "integral_ms": 2.15,
+        "torque_filter_hz": 2960.0,
+        "pos_gain_2_rad_s": 720.0,
+        "speed_gain_2_hz": 370.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 2960.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 29,
+      "values": {
+        "pos_gain_rad_s": 640.0,
+        "speed_gain_hz": 400.0,
+        "integral_ms": 1.99,
+        "torque_filter_hz": 3200.0,
+        "pos_gain_2_rad_s": 800.0,
+        "speed_gain_2_hz": 400.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 3200.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 30,
+      "values": {
+        "pos_gain_rad_s": 720.0,
+        "speed_gain_hz": 450.0,
+        "integral_ms": 1.77,
+        "torque_filter_hz": 3200.0,
+        "pos_gain_2_rad_s": 800.0,
+        "speed_gain_2_hz": 450.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 3200.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    },
+    {
+      "mode": 2.0,
+      "mode_label": "Positioning",
+      "level": 31,
+      "values": {
+        "pos_gain_rad_s": 800.0,
+        "speed_gain_hz": 500.0,
+        "integral_ms": 1.59,
+        "torque_filter_hz": 3200.0,
+        "pos_gain_2_rad_s": 800.0,
+        "speed_gain_2_hz": 500.0,
+        "integral_2_ms": 512.0,
+        "torque_filter_2_hz": 3200.0,
+        "speed_ff_source": 1.0,
+        "speed_ff_pct": 30.0,
+        "gain_sw_mode": 7.0,
+        "gain_sw_thresh": 500.0
+      }
+    }
+  ],
+  "baseline": {
+    "pos_gain_rad_s": 30.0,
+    "speed_gain_hz": 20.0,
+    "integral_ms": 31.84,
+    "torque_filter_hz": 200.0,
+    "pos_gain_2_rad_s": 56.0,
+    "speed_gain_2_hz": 35.0,
+    "integral_2_ms": 22.740000000000002,
+    "torque_filter_2_hz": 280.0,
+    "speed_ff_source": 0.0,
+    "speed_ff_pct": 0.0,
+    "gain_sw_mode": 0.0,
+    "gain_sw_thresh": 10.0,
+    "manual_mode": 0.0,
+    "stiffness_level": 12.0
+  },
+  "manual_mode_changed": [],
+  "backup_id": "20261209_233618_Before_rigidity_readout",
+  "cancelled": false,
+  "error": "",
+  "restored": true,
+  "restore_error": "",
+  "not_restored": [],
+  "labels": {
+    "pos_gain_rad_s": "C01.00 1st position loop gain",
+    "speed_gain_hz": "C01.01 1st speed loop gain",
+    "integral_ms": "C01.02 1st speed integral time",
+    "torque_filter_hz": "C01.03 1st torque filter",
+    "pos_gain_2_rad_s": "C01.08 2nd position loop gain",
+    "speed_gain_2_hz": "C01.09 2nd speed loop gain",
+    "integral_2_ms": "C01.0A 2nd speed integral time",
+    "torque_filter_2_hz": "C01.0B 2nd torque filter",
+    "speed_ff_source": "C01.13 speed FF source",
+    "speed_ff_pct": "C01.14 speed FF percent",
+    "gain_sw_mode": "C01.38 gain switchover mode",
+    "gain_sw_thresh": "C01.3A gain switchover threshold"
+  },
+  "units": {
+    "pos_gain_rad_s": "rad/s",
+    "speed_gain_hz": "Hz",
+    "integral_ms": "ms",
+    "torque_filter_hz": "Hz",
+    "pos_gain_2_rad_s": "rad/s",
+    "speed_gain_2_hz": "Hz",
+    "integral_2_ms": "ms",
+    "torque_filter_2_hz": "Hz",
+    "speed_ff_source": "",
+    "speed_ff_pct": "%",
+    "gain_sw_mode": "",
+    "gain_sw_thresh": ""
+  },
+  "profile": "a6ec",
+  "simulated": false,
+  "created": "2026-12-09T23:36:31",
+  "files": {
+    "json": "~/.local/share/djr_a6_autotune/rigidity/20261209_233631_A.json",
+    "csv": "~/.local/share/djr_a6_autotune/rigidity/20261209_233631_A.csv"
+  }
+}

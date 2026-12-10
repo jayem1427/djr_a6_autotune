@@ -1,0 +1,96 @@
+{
+  "name": "ethercat_mill",
+  "interface": "eno1",
+  "cycle_us": 1000,
+  "axes": [
+    {
+      "name": "X",
+      "slave": 0,
+      "unit": "mm",
+      "counts_per_unit": 13107.2,
+      "direction": 1,
+      "travel_neg": 10.0,
+      "travel_pos": 10.0,
+      "max_vel": 500.0,
+      "max_accel": 6865.0,
+      "max_jerk": 30000.0,
+      "vertical": false,
+      "limit_inputs": [
+        {
+          "bit": 4,
+          "active_high": false,
+          "side": "both",
+          "label": "X limit (DI5)",
+          "source_slave": null
+        }
+      ],
+      "ferr_trip": 0.5,
+      "stimulus": {},
+      "motor_rated_torque_nm": 0.0,
+      "motor_rotor_inertia_kgm2": 0.0
+    },
+    {
+      "name": "Y",
+      "slave": 1,
+      "unit": "mm",
+      "counts_per_unit": 13107.2,
+      "direction": 1,
+      "travel_neg": 10.0,
+      "travel_pos": 10.0,
+      "max_vel": 500.0,
+      "max_accel": 6865.0,
+      "max_jerk": 30000.0,
+      "vertical": false,
+      "limit_inputs": [
+        {
+          "bit": 0,
+          "active_high": false,
+          "side": "both",
+          "label": "Y limit (DI1) on drive 0",
+          "source_slave": 0
+        }
+      ],
+      "ferr_trip": 0.5,
+      "stimulus": {},
+      "motor_rated_torque_nm": 1.27,
+      "motor_rotor_inertia_kgm2": 5.9e-05
+    },
+    {
+      "name": "Z",
+      "slave": 2,
+      "unit": "mm",
+      "counts_per_unit": 13107.2,
+      "direction": 1,
+      "travel_neg": 10.0,
+      "travel_pos": 10.0,
+      "max_vel": 166.666667,
+      "max_accel": 6865.0,
+      "max_jerk": 30000.0,
+      "vertical": true,
+      "limit_inputs": [],
+      "ferr_trip": 0.5,
+      "stimulus": {},
+      "motor_rated_torque_nm": 0.0,
+      "motor_rotor_inertia_kgm2": 0.0
+    },
+    {
+      "name": "A",
+      "slave": 3,
+      "unit": "deg",
+      "counts_per_unit": 364.088888889,
+      "direction": 1,
+      "travel_neg": 30.0,
+      "travel_pos": 30.0,
+      "max_vel": 360.0,
+      "max_accel": 1200.0,
+      "max_jerk": 30000.0,
+      "vertical": false,
+      "limit_inputs": [],
+      "ferr_trip": 10.0003,
+      "stimulus": {},
+      "motor_rated_torque_nm": 0.0,
+      "motor_rotor_inertia_kgm2": 0.0
+    }
+  ],
+  "source": "~/linuxcnc/configs/ethercat_mill/ethercat_mill.ini"
+}
