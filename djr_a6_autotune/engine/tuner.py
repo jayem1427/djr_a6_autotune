@@ -64,7 +64,7 @@ from .config import (
 )
 from .frf import SensitivityReport, sensitivity
 from .journal import EventHook, TuneJournal
-from .tracking import TrackingMetrics, tracking_metrics
+from .tracking import TrackingMetrics, rest_torque_noise, second_cycle_start, tracking_metrics
 from .resonance import ResonanceReport, analyze_ferr_resonance, suggest_manual_notch
 
 ProgressFn = Callable[[str, str, Optional[int], Optional[int]], None]
@@ -151,6 +151,7 @@ class Measurement:
     f_ms_hz: Optional[float] = None
     gains: Dict[str, float] = field(default_factory=dict)
     tracking: Optional[TrackingMetrics] = None  # during the move / after the stop
+    rest_noise_pct: Optional[float] = None  # torque noise at standstill (tracking.rest_torque_noise)
 
     def summary(self) -> str:
         gate = "UNSTABLE" if self.unstable else "stable"
@@ -164,6 +165,7 @@ class Measurement:
                 if self.tracking is not None
                 else ""
             )
+            + (f" noise={self.rest_noise_pct:.2f}%" if self.rest_noise_pct is not None else "")
             + (f" [{self.unstable_why}]" if self.unstable else "")
         )
 
@@ -186,6 +188,8 @@ class Measurement:
             "ms": self.ms,
             "score": self.score,
         }
+        if self.rest_noise_pct is not None:
+            out["rest_noise_pct"] = self.rest_noise_pct
         if self.tracking is not None:
             out["cruise_lag"] = self.tracking.cruise_lag
             out["move_rms"] = self.tracking.move_rms
@@ -334,6 +338,7 @@ class OneClickTuner:
         self._torque_guard: float = config.torque_guard_pct
         self._first_unstable: Dict[str, float] = {}
         self._rest_baseline: Optional[Dict[str, float]] = None
+        self._rest_noise_ref: Optional[float] = None  # baseline standstill torque noise, %
         self._sff_overshoot_limit: Optional[float] = None
         self._sff_gave_up = False  # first pass found nothing to gain
         self._vertical = False
@@ -889,7 +894,7 @@ class OneClickTuner:
             return ref
 
         stalls = 0
-        for step in range(1, cfg.max_steps_per_phase + 1):
+        for step in range(1, self._ladder_steps(cur, cap, cfg.speed_step_ratio) + 1):
             self._check_cancel()
             cur = self._current[key]
             limit = min(cap, self._notch_speed_cap())
@@ -945,6 +950,14 @@ class OneClickTuner:
                     self._update_best(ref)
                 break
 
+            loud = self._too_loud(m)
+            if loud:
+                self.journal.event(
+                    "speed", "noise", f"{cand:.1f} Hz refused: {loud} - staying at {cur:.1f} Hz"
+                )
+                self._write_values("speed", {key: cur})
+                break
+
             if self._improved(m, ref, self._improve_pct):
                 self.journal.event(
                     "speed",
@@ -992,7 +1005,7 @@ class OneClickTuner:
             return ref
 
         stalls = 0
-        for step in range(1, cfg.max_steps_per_phase + 1):
+        for step in range(1, self._ladder_steps(cur, cap, cfg.pos_step_ratio) + 1):
             self._check_cancel()
             cur = self._current[key]
             cand = min(cap, max(cur * cfg.pos_step_ratio, cur + 2.0))
@@ -1026,6 +1039,13 @@ class OneClickTuner:
                             f"rad/s ({ref.unstable_why}) - check mechanics"
                         )
                     self._update_best(ref)
+                break
+            loud = self._too_loud(m)
+            if loud:
+                self.journal.event(
+                    "position", "noise", f"{cand:.1f} rad/s refused: {loud} - staying at {cur:.1f}"
+                )
+                self._write_values("position", {key: cur})
                 break
             if self._improved(m, ref, self._improve_pct):
                 self.journal.event(
@@ -1085,7 +1105,8 @@ class OneClickTuner:
             self.journal.event("integral", "skip", "already at/below floor")
             return ref
 
-        for step in range(1, cfg.max_steps_per_phase + 1):
+        steps = self._ladder_steps(floor, cur, 1.0 / max(cfg.integral_step_ratio, 1e-6))
+        for step in range(1, steps + 1):
             self._check_cancel()
             cur = self._current[key]
             cand = max(floor, cur * cfg.integral_step_ratio)
@@ -1110,6 +1131,13 @@ class OneClickTuner:
                     "backoff",
                     f"unstable at {cand:.2f} ms ({m.unstable_why}) - "
                     f"returning to {cur:.2f} ms",
+                )
+                self._write_values("integral", {key: cur})
+                break
+            loud = self._too_loud(m)
+            if loud:
+                self.journal.event(
+                    "integral", "noise", f"{cand:.2f} ms refused: {loud} - staying at {cur:.2f} ms"
                 )
                 self._write_values("integral", {key: cur})
                 break
@@ -1638,9 +1666,53 @@ class OneClickTuner:
                 spread_pct=spread_pct,
                 improve_pct=self._improve_pct,
             )
+        noises = sorted(m.rest_noise_pct for m in ms if m.rest_noise_pct is not None)
+        if noises:
+            self._rest_noise_ref = noises[len(noises) // 2]
+            limit = self._rest_noise_limit()
+            self.journal.event(
+                "baseline",
+                "rest-noise",
+                f"torque noise at standstill {self._rest_noise_ref:.2f}% of rated"
+                + (
+                    f" -> a step louder than {limit:.2f}% is refused"
+                    if limit is not None
+                    else " (gate off)"
+                ),
+                rest_noise_pct=self._rest_noise_ref,
+                limit_pct=limit,
+            )
         if cfg.rest_capture_s > 0 and not cfg.dry_run:
             self._rest_baseline = yield from self._rest_stats("baseline")
         return base
+
+    # START rest-noise gate (REVERT: rest_noise_max_ratio = 0)
+    def _rest_noise_limit(self) -> Optional[float]:
+        cfg = self.cfg
+        ref = getattr(self, "_rest_noise_ref", None)
+        if cfg.rest_noise_max_ratio <= 0 or ref is None:
+            return None
+        return max(cfg.rest_noise_max_ratio * ref, cfg.rest_noise_floor_pct)
+
+    def _too_loud(self, m: Measurement) -> str:
+        """Why this step is too noisy at standstill, or '' when it is fine."""
+        limit = self._rest_noise_limit()
+        if limit is None or m.rest_noise_pct is None or m.rest_noise_pct <= limit:
+            return ""
+        return (
+            f"torque noise at standstill {m.rest_noise_pct:.2f}% is above "
+            f"{limit:.2f}% ({self.cfg.rest_noise_max_ratio:g} x the baseline's "
+            f"{self._rest_noise_ref:.2f}%, at least {self.cfg.rest_noise_floor_pct:g}%)"
+        )
+
+    def _ladder_steps(self, cur: float, cap: float, ratio: float) -> int:
+        """Steps a ladder may take: enough to reach its cap from here."""
+        cfg = self.cfg
+        need = 0
+        if cur > 0 and cap > cur and ratio > 1.0:
+            need = int(math.ceil(math.log(cap / cur) / math.log(ratio)))
+        return max(1, min(max(cfg.max_steps_per_phase, need), max(cfg.max_steps_per_phase, cfg.ladder_steps_limit)))
+    # END rest-noise gate
 
     def _margin_target(self, key: str, unstable_value: float, cur: float) -> float:
         """Gain to settle on after `unstable_value` rang: margin x first ring."""
@@ -2158,8 +2230,23 @@ class OneClickTuner:
         except Exception as exc:  # noqa: BLE001
             self.journal.event("measure", "warning", f"FFT analysis failed: {exc}")
 
-        peak = float(report.peak_abs) if report is not None else _peak(samples)
-        rms = float(report.rms) if report is not None else _rms(samples)
+        # Stability is judged on the whole capture (above). The numbers a
+        # step is accepted on leave out the first cycle: see
+        # tracking.second_cycle_start. START score-skips-first-cycle
+        scored, scored_cmd, skip = samples, pos_cmd, 0
+        if cfg.score_skip_first_cycle and pos_cmd is not None and len(pos_cmd) == len(samples):
+            skip = second_cycle_start(pos_cmd, fs)
+            if 0 < skip < len(samples) - 16:
+                scored = samples[skip:]
+                scored_cmd = np.asarray(pos_cmd, dtype=float)[skip:]
+            else:
+                skip = 0
+        if skip:
+            peak, rms = _peak(scored), _rms(scored)
+        else:
+            peak = float(report.peak_abs) if report is not None else _peak(samples)
+            rms = float(report.rms) if report is not None else _rms(samples)
+        # END score-skips-first-cycle
         score = peak + SCORE_RMS_WEIGHT * rms
         unstable, why = self._classify(report, meta, label=label)
         reasons = [why] if unstable else []
@@ -2188,14 +2275,18 @@ class OneClickTuner:
             f_ms_hz=sens.f_ms_hz if sens is not None else None,
             gains=self.current_gains(),
             tracking=(
-                tracking_metrics(pos_cmd, samples, fs, SCORE_RMS_WEIGHT)
+                tracking_metrics(scored_cmd, scored, fs, SCORE_RMS_WEIGHT)
                 if pos_cmd is not None
                 else None
             ),
         )
+        if torque is not None and pos_cmd is not None and len(torque) == len(samples):
+            m.rest_noise_pct = rest_torque_noise(pos_cmd, torque, fs)
         fft_info = report_to_dict(report)
+        fft_info["rest_noise_pct"] = m.rest_noise_pct
         if m.tracking is not None:
             fft_info["tracking"] = m.tracking.to_dict()
+        fft_info["scored_from_sample"] = skip
         fft_info["gate_min_hz"] = gate_min_hz
         fft_info["fs_hz"] = fs
         if sens is not None:

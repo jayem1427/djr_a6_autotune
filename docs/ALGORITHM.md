@@ -350,7 +350,7 @@ results can be put side by side on the Compare screen.
 
     score = peak |following error| + 2 × RMS following error
 
-over the whole test move, lower is better. Ours. The control literature
+over the test move from its second cycle on (see below), lower is better. Ours. The control literature
 scores a response with one integral of the error (IAE, ISE, ITAE) [11]; we
 mix the worst case and the average because both matter on a machine tool,
 and the weight of 2 has no source. Scores are only compared within one run,
@@ -358,6 +358,72 @@ on the same move.
 
 The feedforward steps use two extra numbers from the same capture: the error
 while the command is moving, and the overshoot after it stops.
+
+### The first cycle is not scored
+
+Each measurement plays the test move three times. The score, and every
+number a step is accepted on, comes from the **second cycle on**. Whether the
+axis rings is still judged on the whole capture.
+
+Why: every gain write disables the drive and enables it again. On the first
+move after an enable the speed integrator starts from zero against static
+friction, and the following error spikes about 40 ms into the move. The
+baseline follows a warm-up move, so it has no such spike. On the mill's X
+axis, started from rigidity level 15 (40 Hz, 64 rad/s, 19.9 ms), this hid
+every improvement and the tuner gave up with "no change":
+
+| Capture | Cycle 1 peak | Cycle 2 | Cycle 3 |
+|---|---|---|---|
+| Baseline, 40 Hz | 26 µm | 23.1 | 23.1 |
+| Speed gain 46 Hz | 33 µm | 21.4 | 21.4 |
+| Position gain 76.8 rad/s | 34 µm | 20.8 | 20.3 |
+| Same gains as the baseline, measured last | 38 µm | 23.0 | 22.6 |
+
+With a fast integral (3 ms) the spike is small, so runs from an already
+tuned axis did not show it. Switch: `score_skip_first_cycle`. No source: this
+is from our own data (run `20261209_235120_X` in
+[issue 2](https://github.com/jayem1427/djr_a6_autotune/issues/2)).
+
+## Rest noise: the tuner's ear
+
+The tuner samples at 1 kHz and scores following error, so it cannot hear a
+hiss or a whine. On the mill's Y axis the balanced profile reached 200 Hz
+and 387 rad/s with every step "stable", and the axis rang audibly.
+
+Every capture already holds the answer. While the command stands still, the
+torque should be smooth. The tuner takes the sample-to-sample torque
+difference during those standstills (80 ms after each stop is left out) and
+reports its standard deviation divided by √2, in % of rated torque. Slow
+changes (holding against gravity, friction settling) cancel out. Noise above
+500 Hz folds down and is still counted, so a tone the capture cannot place
+in frequency still raises the number.
+
+| Mill, 2026-12-09 | Rest noise | By ear |
+|---|---|---|
+| Y, old gains (37.5 Hz / 90 rad/s) | 0.25 % | quiet |
+| Y, conservative (86.6 / 208) | 0.7 % | "a little ringing" |
+| X, its accepted tune (150 / 360) | 0.9 to 1.3 % | accepted |
+| Y, balanced (200 / 387) | 2.6 to 2.9 % | audibly ringing |
+
+**The gate.** The baseline's rest noise is measured first. A speed gain,
+position gain or integral step whose rest noise is above
+max(ratio × baseline, floor) is refused, and that ladder stops one step
+lower. Conservative: 3 × and 0.9 %. Balanced: 5 × and 1.5 %. Aggressive: 8 ×
+and 2.5 %. `rest_noise_max_ratio = 0` switches it off.
+
+These numbers come from one mill and one evening. They are a first guess
+and need more machines. The noise of every step is in the journal
+(`noise=` in each measurement line), so they can be checked afterwards. The
+feedforward steps report it but are not gated yet.
+
+## How many steps a ladder takes
+
+A ladder takes as many steps as it needs to reach its cap, up to 20
+(`ladder_steps_limit`). Before, it stopped after 6 (conservative) or 8
+steps wherever it was. That is why Y's conservative run ended at exactly
+86.6 Hz (37.5 × 1.15⁶), and why a factory drive (20 Hz) could not get past
+46 Hz in one run. What stops a ladder now is its cap, a step that rings, a
+step that is too loud at rest, or two steps in a row that do not help.
 
 ## Ms (sensitivity peak)
 

@@ -71,7 +71,9 @@ def test_coupling_is_reported_for_an_axis_that_holds(rig):
     reported = []
     co = SimultaneousCoordinator(
         r.bus,
-        members(r, "XY", Y={"max_steps_per_phase": 1}),
+        # X stops after 8 steps (119 Hz, above the coupling threshold) instead of
+        # climbing on to its cap; Y after one.
+        members(r, "XY", X={"ladder_steps_limit": 8}, Y={"max_steps_per_phase": 1, "ladder_steps_limit": 1}),
         on_coupling=reported.append,
     )
     results = co.run()
@@ -135,3 +137,4 @@ def test_duplicate_axes_are_refused(rig):
     with pytest.raises(ValueError):
         SimultaneousCoordinator(r.bus, [Member(e1, e1.io), Member(e2, e2.io)])
     assert np.isfinite(1.0)
+

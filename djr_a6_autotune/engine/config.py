@@ -140,6 +140,22 @@ class OneClickConfig:
     # Unscored warm-up moves before the baseline repeats (the first move of a
     # campaign can carry a start-up transient). 0 = off.
     baseline_warmup: int = 1
+    # Score each capture from its second cycle on (engine/tracking.py,
+    # second_cycle_start): the first move after a drive re-enable carries a
+    # spike that baselines do not have. REVERT: set False to score the whole
+    # capture as before 2026-12-09.
+    score_skip_first_cycle: bool = True
+    # Rest-noise gate (engine/tracking.py, rest_torque_noise). The tuner
+    # cannot hear, but the torque noise at standstill in every capture rises
+    # with the hiss and whine a person hears. A step is refused when that
+    # noise is above max(ratio x the baseline's, floor): the ladder stops one
+    # step lower. Provisional numbers from one mill (docs/ALGORITHM.md).
+    # REVERT: rest_noise_max_ratio = 0 switches the gate off.
+    rest_noise_max_ratio: float = 5.0
+    rest_noise_floor_pct: float = 1.5
+    # A ladder may take as many steps as it needs to reach its cap, up to
+    # this many. max_steps_per_phase is the least it is allowed.
+    ladder_steps_limit: int = 20
     noise_k: float = 2.0  # improvement must beat noise_k x spread (%)
     max_noise_threshold_pct: float = 15.0
     # Torque guard (% rated). A clipped torque hides instability. Lowered at
@@ -299,6 +315,8 @@ PROFILES: Dict[str, Dict[str, Any]] = {
         pos_gain_max_rad_s=250.0,
         max_steps_per_phase=6,
         improvement_min_pct=4.0,
+        rest_noise_max_ratio=3.0,
+        rest_noise_floor_pct=0.9,
         integral_min_ms=3.0,
         margin_ratio=0.5,
     ),
@@ -311,6 +329,8 @@ PROFILES: Dict[str, Dict[str, Any]] = {
         improvement_min_pct=2.0,
         integral_min_ms=1.0,
         margin_ratio=0.65,
+        rest_noise_max_ratio=8.0,
+        rest_noise_floor_pct=2.5,
     ),
 }
 

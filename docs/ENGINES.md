@@ -127,7 +127,7 @@ take to the head to head.
   than with the feedforward left on. The overshoot allowance is too strict
   for a heavy load, or the overshoot should be left to the gain ladders or
   torque feedforward. All engines share this, so they tie there.
-- **The ladder often runs out of steps** (8 steps, 20 to 119 Hz) with margin
+- **The ladder often ran out of steps** (fixed 2026-12-10: it now climbs to its cap, see [ALGORITHM.md](ALGORITHM.md#how-many-steps-a-ladder-takes)). At the time: 8 steps, 20 to 119 Hz, with margin
   left, so engines that differ only near the edge cannot differ. A longer
   ladder is a candidate engine of its own.
 
