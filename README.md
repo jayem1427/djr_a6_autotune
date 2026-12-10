@@ -20,14 +20,76 @@ scanned, jogged and watched today, and tuned once they have a
 [drive profile](docs/ADDING_A_DRIVE.md) (one Python file).
 
 > **This moves real machinery, and it is not ready for other people's
-> machines yet.** It is a pre-release that has run on one mill, for one
-> evening. Keep a hand on the E-stop, start with short travel limits, and try
+> machines yet.** It is a pre-release that has run on one mill, over a few
+> evenings. Keep a hand on the E-stop, start with short travel limits, and try
 > the built-in simulator first. Read [Status](#status) before you connect it
 > to a drive.
 
+## Try it in two minutes (no hardware)
+
+Linux, with Python 3.10+, a C compiler and git:
+
+```sh
+git clone https://github.com/jayem1427/djr_a6_autotune
+djr_a6_autotune/packaging/install.sh
+djr_a6_autotune serve --sim
+```
+
+That builds the app into `~/.local/lib/djr_a6_autotune`, adds a `djr_a6_autotune` command and
+a menu entry, and opens the UI on four simulated drives. The installer never
+runs `sudo`; it prints the two or three root steps real drives need and leaves
+them to you. Windows and the details: [docs/INSTALL.md](docs/INSTALL.md).
+
+To see real tuning runs instead of simulated ones, run
+`python3 -m djr_a6_autotune.server.replay` from the cloned folder (with
+`numpy` and `aiohttp` installed). It plays back 15 runs recorded on a mill.
+
+## What it does
+
+| | |
+|---|---|
+| ![Start](docs/screenshots/00-start-1366.png) | **1. Connect.** One button: **Find drives** looks on each network card and stops at the one with servo drives on it. No hardware? The simulator is one click away. |
+| ![Found drives](docs/screenshots/01-connect-scan-1366.png) | The drives appear in cable order with a first guess at their axis letters. Vendor, product and serial numbers are behind *Show hardware details*. |
+| ![Set up, first visit](docs/screenshots/03a-setup-first-1366.png) | **2. Set up.** A LinuxCNC user imports their config in one click: the app finds the INI files on the PC and fills in axes, scale, speeds and limit switches. |
+| ![Set up](docs/screenshots/03-setup-1366.png) | By hand, only three things need an answer per axis: what it is, how far it may move, and where its limit switches are (including a switch wired to another drive). Speeds, the test move, the following-error trip, direction and bus cycle have safe starting values under *More settings*. Turn a motor by hand and its row says "moving", which settles which drive is which. |
+| ![Jog](docs/screenshots/04-jog-1366.png) | **Jog.** Arm an axis where it stands (that spot becomes zero for the session, there is no homing) and nudge it to check direction and scale before anything automatic runs. |
+| ![Limits](docs/screenshots/05-limits-1366.png) | **Limits.** Live view of every drive input and end stop, with a log of each edge. Useful on its own when wiring a machine. |
+| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **3. Tune.** Arm the axes right here, pick how far to push (Balanced is recommended), and start. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. The numbers behind each profile are under *Advanced*. |
+| ![Tune finished](docs/screenshots/11-tune-finished-1366.png) | The result in one line per axis ("3.2× closer"), with **Undo** to put the old gains back. Every gain and measurement, before and after, is one click below. |
+| ![Compare](docs/screenshots/14-compare-result-1366.png) | **Compare.** A/B testing for a machine that is already tuned: the same test move on up to four saved gain sets (your current tune, a tune run's result, a preset from the LinuxCNC tuning tab), back to back in both orders, scored side by side. The drive ends as it started; **Keep this one** writes the winner. [docs/COMPARE.md](docs/COMPARE.md) |
+| ![Engines head to head](docs/screenshots/16-engines-result-1366.png) | **Engine against engine.** Each tuning engine tunes the axis from the same start, then all results are judged on the same moves. Plus a simulator bench (`python3 -m djr_a6_autotune.bench`) that runs every engine on eight simulated machines. [docs/ENGINES.md](docs/ENGINES.md) |
+| ![Drive parameters](docs/screenshots/06-params-1366.png) | **Drive parameters.** Read and edit the gains by hand. Every write is preceded by a full backup, and any backup can be restored. |
+| ![History](docs/screenshots/12-runs-1366.png) | **History.** Every tuning run is kept: each step, its trace and spectrum, and the verdict. |
+
+The same engine runs without the UI:
+
+```sh
+djr_a6_autotune scan enp3s0
+djr_a6_autotune tune --axis X --axis Y --simultaneous --profile balanced
+djr_a6_autotune tune --axis Z --dry-run          # measure only, write nothing
+```
+
+## How it keeps the machine safe
+
+- The PC generates the motion (cyclic synchronous position, a new target every
+  cycle) in a small C core. Every trajectory is checked against the travel
+  limits, speed and acceleration before the first cycle, and again every cycle
+  while it plays.
+- End stops, drive faults, lost frames and following error all stop the move
+  with a controlled ramp and latch. Nothing moves again until you clear it.
+- If the app stops responding for half a second, the core stops and disables
+  the drives by itself.
+- The red **STOP** key (or `Esc`) is on every screen. It ramps every axis to
+  rest, then switches every drive off and disarms it (a vertical axis keeps
+  holding so it cannot fall). The machine's E-stop is still the real stop.
+- Gains are backed up before every write, and a cancelled or failed run puts
+  the old gains back.
+
+The full list is in [ARCHITECTURE.md](ARCHITECTURE.md#safety-model-non-negotiable).
+
 ## Status
 
-Pre-release, as of 2026-12-09. Developed against one machine: a mill with
+Pre-release, as of 2026-12-10. Developed against one machine: a mill with
 four A6-EC drives (400 W motors, 10 mm ballscrews) on Linux with PREEMPT_RT.
 The raw data from its runs and the discussion are in
 [issue 2](https://github.com/jayem1427/djr_a6_autotune/issues/2), the field
@@ -99,67 +161,9 @@ data log.
 - **Drives other than the A6-EC**: can be scanned, jogged and watched, not
   tuned. No other drive has been connected.
 
-## Try it in two minutes (no hardware)
+## First run on real drives
 
-Linux, with Python 3.10+, a C compiler and git:
-
-```sh
-git clone https://github.com/jayem1427/djr_a6_autotune
-djr_a6_autotune/packaging/install.sh
-djr_a6_autotune serve --sim
-```
-
-That builds the app into `~/.local/lib/djr_a6_autotune`, adds a `djr_a6_autotune` command and
-a menu entry, and opens the UI on four simulated drives. The installer never
-runs `sudo`; it prints the two or three root steps real drives need and leaves
-them to you. Windows and the details: [docs/INSTALL.md](docs/INSTALL.md).
-
-To see real tuning runs instead of simulated ones, run
-`python3 -m djr_a6_autotune.server.replay` from the cloned folder (with
-`numpy` and `aiohttp` installed). It plays back 15 runs recorded on a mill.
-
-## What it does
-
-| | |
-|---|---|
-| ![Start](docs/screenshots/00-start-1366.png) | **1. Connect.** One button: **Find drives** looks on each network card and stops at the one with servo drives on it. No hardware? The simulator is one click away. |
-| ![Found drives](docs/screenshots/01-connect-scan-1366.png) | The drives appear in cable order with a first guess at their axis letters. Vendor, product and serial numbers are behind *Show hardware details*. |
-| ![Set up, first visit](docs/screenshots/03a-setup-first-1366.png) | **2. Set up.** A LinuxCNC user imports their config in one click: the app finds the INI files on the PC and fills in axes, scale, speeds and limit switches. |
-| ![Set up](docs/screenshots/03-setup-1366.png) | By hand, only three things need an answer per axis: what it is, how far it may move, and where its limit switches are (including a switch wired to another drive). Speeds, the test move, the following-error trip, direction and bus cycle have safe starting values under *More settings*. Turn a motor by hand and its row says "moving", which settles which drive is which. |
-| ![Jog](docs/screenshots/04-jog-1366.png) | **Jog.** Arm an axis where it stands (that spot becomes zero for the session, there is no homing) and nudge it to check direction and scale before anything automatic runs. |
-| ![Limits](docs/screenshots/05-limits-1366.png) | **Limits.** Live view of every drive input and end stop, with a log of each edge. Useful on its own when wiring a machine. |
-| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **3. Tune.** Arm the axes right here, pick how far to push (Balanced is recommended), and start. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. The numbers behind each profile are under *Advanced*. |
-| ![Tune finished](docs/screenshots/11-tune-finished-1366.png) | The result in one line per axis ("3.2× closer"), with **Undo** to put the old gains back. Every gain and measurement, before and after, is one click below. |
-| ![Compare](docs/screenshots/14-compare-result-1366.png) | **Compare.** A/B testing for a machine that is already tuned: the same test move on up to four saved gain sets (your current tune, a tune run's result, a preset from the LinuxCNC tuning tab), back to back in both orders, scored side by side. The drive ends as it started; **Keep this one** writes the winner. [docs/COMPARE.md](docs/COMPARE.md) |
-| ![Engines head to head](docs/screenshots/16-engines-result-1366.png) | **Engine against engine.** Each tuning engine tunes the axis from the same start, then all results are judged on the same moves. Plus a simulator bench (`python3 -m djr_a6_autotune.bench`) that runs every engine on eight simulated machines. [docs/ENGINES.md](docs/ENGINES.md) |
-| ![Drive parameters](docs/screenshots/06-params-1366.png) | **Drive parameters.** Read and edit the gains by hand. Every write is preceded by a full backup, and any backup can be restored. |
-| ![History](docs/screenshots/12-runs-1366.png) | **History.** Every tuning run is kept: each step, its trace and spectrum, and the verdict. |
-
-The same engine runs without the UI:
-
-```sh
-djr_a6_autotune scan enp3s0
-djr_a6_autotune tune --axis X --axis Y --simultaneous --profile balanced
-djr_a6_autotune tune --axis Z --dry-run          # measure only, write nothing
-```
-
-## How it keeps the machine safe
-
-- The PC generates the motion (cyclic synchronous position, a new target every
-  cycle) in a small C core. Every trajectory is checked against the travel
-  limits, speed and acceleration before the first cycle, and again every cycle
-  while it plays.
-- End stops, drive faults, lost frames and following error all stop the move
-  with a controlled ramp and latch. Nothing moves again until you clear it.
-- If the app stops responding for half a second, the core stops and disables
-  the drives by itself.
-- The red **STOP** key (or `Esc`) is on every screen. It ramps every axis to
-  rest, then switches every drive off and disarms it (a vertical axis keeps
-  holding so it cannot fall). The machine's E-stop is still the real stop.
-- Gains are backed up before every write, and a cancelled or failed run puts
-  the old gains back.
-
-The full list is in [ARCHITECTURE.md](ARCHITECTURE.md#safety-model-non-negotiable).
+Follow [docs/FIRST_RUN.md](docs/FIRST_RUN.md) stage by stage, with someone at the E-stop. What has and has not run on real hardware is listed under [Status](#status).
 
 ## Requirements
 
@@ -180,6 +184,8 @@ other's tuning ([docs/LINUXCNC.md](docs/LINUXCNC.md)).
 ## Documentation
 
 - [docs/ALGORITHM.md](docs/ALGORITHM.md): what the tuner does in each step, the number behind it, and the book, paper or drive manual it comes from. Says plainly which numbers are rules of thumb
+- [docs/FIRST_RUN.md](docs/FIRST_RUN.md): the first run on real drives, stage by stage, and what each stage proves
+- [docs/ENGINES.md](docs/ENGINES.md): the tuning engines, the simulator bench that ranks them, and the head to head on a real axis
 - [docs/INERTIA.md](docs/INERTIA.md): why the tuner leaves the load inertia ratio (C00.06) at its default, what that costs, and when to set it by hand
 - [docs/COMPARE.md](docs/COMPARE.md): A/B testing a tuned machine, reading the result, where candidates come from, adding a tuning algorithm
 - [docs/QUESTIONS.md](docs/QUESTIONS.md): questions from the first mill sessions and the answers (handover, crash detection, ringing, engines, inertia, presets, travel)
@@ -204,12 +210,25 @@ python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 CI (`.github/workflows/ci.yml`) runs the installer and the tests on
 Linux and Windows, the core under AddressSanitizer, and the UI type check.
 
-## Licence
+## More pictures
 
-GPL-3.0-or-later: see [LICENSE](LICENSE). The real-time core links
-[SOEM](https://github.com/OpenEtherCATsociety/SOEM), which is GPLv3. The
-bundled fonts (Barlow Semi Condensed, B612) are SIL OFL 1.1. Npcap is not
-bundled: Windows users install it themselves under its own licence.
+| | |
+|---|---|
+| ![Hardware details](docs/screenshots/01b-connect-details-1920.png) Hardware details: every drive in bus order, with its identity and the matched drive profile | ![Setup, reconnect prompt](docs/screenshots/03b-setup-reconnect-1920.png) Setup changes that need a reconnect say so |
+| ![Advanced setup rows](docs/screenshots/03c-setup-more-1920.png) Advanced settings open in place | ![Safety confirmation](docs/screenshots/09-tune-confirm-1920.png) What will move, how far and how fast, before anything does |
+| ![Live run](docs/screenshots/10-tune-running-1920.png) A run in progress | ![Ladder from the keyboard](docs/screenshots/10b-tune-ladder-keyboard-1920.png) Stepping through ladder points from the keyboard |
+| ![Finished](docs/screenshots/11-tune-finished-1920.png) Before and after for every axis | ![Parameter write](docs/screenshots/07-params-confirm-1920.png) Every hand edit shows its diff and makes a backup first |
+
+### Real runs from the mill, replayed
+
+Recorded on the Lemontart mill by the Probe Basic tuner, shown in this app's screens.
+
+| | |
+|---|---|
+| ![X and Y details](docs/screenshots/11b-tune-finished-details-1920.png) X and Y on 2026-11-27, every gain before and after. X: speed gain 80 to 150 Hz, position gain 130 to 360 rad/s, following error 2.1 to 0.7 µm RMS | ![X run record](docs/screenshots/12b-runs-x-recorded-1920.png) The X run as filed in History: 17 moves, each with its trace and spectrum |
+| ![Z finished](docs/screenshots/11c-tune-finished-z-1920.png) Z the same night. The numbers say 1.8× closer, but the axis whined audibly at these gains, above what a 1 kHz capture can see, and Z was put back by hand. A tuner cannot hear: listen after a run | ![Z reverted](docs/screenshots/12c-runs-z-reverted-1920.png) An earlier Z attempt: the final check was not clean, so the engine restored the old gains by itself |
+| ![Y fault](docs/screenshots/12d-runs-y-fault-1920.png) A Y run that faulted on its first step. The drive dropped out mid-move, the run stopped and the gains were put back | ![X in July](docs/screenshots/12e-runs-x-july-1920.png) X in July 2026, on engine v1.0: steps judged as high-frequency noise, then reverted |
+| ![Replay bus](docs/screenshots/20-replay-connect-1920.png) The replay bus: the mill's three axes | ![Drive parameters](docs/screenshots/06-params-1920.png) The X drive's parameters as read before its November run |
 
 ## Where the pictures come from
 
@@ -246,26 +265,9 @@ the mill.
 
 Retake them all with `cd web && npm run build && npm run screenshots`.
 
-## First run on real drives
+## Licence
 
-Follow [docs/FIRST_RUN.md](docs/FIRST_RUN.md) stage by stage, with someone at the E-stop. What has and has not run on real hardware is listed under [Status](#status).
-
-## More pictures
-
-| | |
-|---|---|
-| ![Hardware details](docs/screenshots/01b-connect-details-1920.png) Hardware details: every drive in bus order, with its identity and the matched drive profile | ![Setup, reconnect prompt](docs/screenshots/03b-setup-reconnect-1920.png) Setup changes that need a reconnect say so |
-| ![Advanced setup rows](docs/screenshots/03c-setup-more-1920.png) Advanced settings open in place | ![Safety confirmation](docs/screenshots/09-tune-confirm-1920.png) What will move, how far and how fast, before anything does |
-| ![Live run](docs/screenshots/10-tune-running-1920.png) A run in progress | ![Ladder from the keyboard](docs/screenshots/10b-tune-ladder-keyboard-1920.png) Stepping through ladder points from the keyboard |
-| ![Finished](docs/screenshots/11-tune-finished-1920.png) Before and after for every axis | ![Parameter write](docs/screenshots/07-params-confirm-1920.png) Every hand edit shows its diff and makes a backup first |
-
-### Real runs from the mill, replayed
-
-Recorded on the Lemontart mill by the Probe Basic tuner, shown in this app's screens.
-
-| | |
-|---|---|
-| ![X and Y details](docs/screenshots/11b-tune-finished-details-1920.png) X and Y on 2026-11-27, every gain before and after. X: speed gain 80 to 150 Hz, position gain 130 to 360 rad/s, following error 2.1 to 0.7 µm RMS | ![X run record](docs/screenshots/12b-runs-x-recorded-1920.png) The X run as filed in History: 17 moves, each with its trace and spectrum |
-| ![Z finished](docs/screenshots/11c-tune-finished-z-1920.png) Z the same night. The numbers say 1.8× closer, but the axis whined audibly at these gains, above what a 1 kHz capture can see, and Z was put back by hand. A tuner cannot hear: listen after a run | ![Z reverted](docs/screenshots/12c-runs-z-reverted-1920.png) An earlier Z attempt: the final check was not clean, so the engine restored the old gains by itself |
-| ![Y fault](docs/screenshots/12d-runs-y-fault-1920.png) A Y run that faulted on its first step. The drive dropped out mid-move, the run stopped and the gains were put back | ![X in July](docs/screenshots/12e-runs-x-july-1920.png) X in July 2026, on engine v1.0: steps judged as high-frequency noise, then reverted |
-| ![Replay bus](docs/screenshots/20-replay-connect-1920.png) The replay bus: the mill's three axes | ![Drive parameters](docs/screenshots/06-params-1920.png) The X drive's parameters as read before its November run |
+GPL-3.0-or-later: see [LICENSE](LICENSE). The real-time core links
+[SOEM](https://github.com/OpenEtherCATsociety/SOEM), which is GPLv3. The
+bundled fonts (Barlow Semi Condensed, B612) are SIL OFL 1.1. Npcap is not
+bundled: Windows users install it themselves under its own licence.
