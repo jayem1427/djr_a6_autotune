@@ -19,6 +19,12 @@ First drive family: **StepperOnline A6-EC**. Other CiA402 drives can be
 scanned, jogged and watched today, and tuned once they have a
 [drive profile](docs/ADDING_A_DRIVE.md) (one Python file).
 
+**Not supported:** the RS485 version of the A6 (step/direction with Modbus).
+This app needs EtherCAT. Modbus is too slow to show ringing or overshoot, so
+the tuner would be working blind. The drive's USB port may be fast enough, but
+nobody has worked out its protocol yet
+([issue #8](https://github.com/jayem1427/djr_a6_autotune/issues/8)).
+
 > **This moves real machinery, and it is not ready for other people's
 > machines yet.** It is a pre-release that has run on one mill, over a few
 > evenings. Keep a hand on the E-stop, start with short travel limits, and try
@@ -48,13 +54,13 @@ To see real tuning runs instead of simulated ones, run
 
 | | |
 |---|---|
-| ![Start](docs/screenshots/00-start-1366.png) | **1. Connect.** One button: **Find drives** looks on each network card and stops at the one with servo drives on it. No hardware? The simulator is one click away. |
+| ![Start](docs/screenshots/00-start-1366.png) | **1. Connect.** One button: **Find drives** looks on each network card, stops at the one with servo drives on it and connects. No hardware? The simulator is one click away. |
 | ![Found drives](docs/screenshots/01-connect-scan-1366.png) | The drives appear in cable order with a first guess at their axis letters. Vendor, product and serial numbers are behind *Show hardware details*. |
 | ![Set up, first visit](docs/screenshots/03a-setup-first-1366.png) | **2. Set up.** A LinuxCNC user imports their config in one click: the app finds the INI files on the PC and fills in axes, scale, speeds and limit switches. |
 | ![Set up](docs/screenshots/03-setup-1366.png) | By hand, only three things need an answer per axis: what it is, how far it may move, and where its limit switches are (including a switch wired to another drive). Speeds, the test move, the following-error trip, direction and bus cycle have safe starting values under *More settings*. Turn a motor by hand and its row says "moving", which settles which drive is which. |
 | ![Jog](docs/screenshots/04-jog-1366.png) | **Jog.** Arm an axis where it stands (that spot becomes zero for the session, there is no homing) and nudge it to check direction and scale before anything automatic runs. |
 | ![Limits](docs/screenshots/05-limits-1366.png) | **Limits.** Live view of every drive input and end stop, with a log of each edge. Useful on its own when wiring a machine. |
-| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **3. Tune.** Arm the axes right here, pick how far to push (Balanced is recommended), and start. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. The numbers behind each profile are under *Advanced*. |
+| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **3. Tune.** Tick the axes, pick how far to push (Balanced is recommended), and start. The motors are switched on when you press Start, after the confirmation. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. The numbers behind each profile are under *Advanced*. |
 | ![Tune finished](docs/screenshots/11-tune-finished-1366.png) | The result in one line per axis ("3.2× closer"), with **Undo** to put the old gains back. Every gain and measurement, before and after, is one click below. |
 | ![Compare](docs/screenshots/14-compare-result-1366.png) | **Compare.** A/B testing for a machine that is already tuned: the same test move on up to four saved gain sets (your current tune, a tune run's result, a preset from the LinuxCNC tuning tab), back to back in both orders, scored side by side. The drive ends as it started; **Keep this one** writes the winner. [docs/COMPARE.md](docs/COMPARE.md) |
 | ![Engines head to head](docs/screenshots/16-engines-result-1366.png) | **Engine against engine.** Each tuning engine tunes the axis from the same start, then all results are judged on the same moves. Plus a simulator bench (`python3 -m djr_a6_autotune.bench`) that runs every engine on eight simulated machines. [docs/ENGINES.md](docs/ENGINES.md) |

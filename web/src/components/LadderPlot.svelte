@@ -3,7 +3,7 @@
   // Marker shape and colour give the verdict.
   import Canvas from './Canvas.svelte';
   import { C, FONT, VERDICT_COLOR, marker, text } from '../lib/plot';
-  import { VERDICT_TEXT, errUnit, gainLabel, gainValue, nice, trim } from '../lib/fmt';
+  import { VERDICT_TEXT, errUnit, gainLabel, gainValue, nice, stepName, trim } from '../lib/fmt';
   import type { Measurement, Unit } from '../lib/types';
 
   let { steps, baseline = undefined, start = undefined, unit = 'mm', selected = '', onpick = undefined }: {
@@ -117,7 +117,7 @@
   }
 
   function describe(m: Measurement, i: number) {
-    const g = key_ ? `${gainLabel(key_)[0]} ${gainValue(key_, m.gains?.[key_])} ${gainLabel(key_)[1]}`.trim() : m.label;
+    const g = key_ ? `${gainLabel(key_)[0]} ${gainValue(key_, m.gains?.[key_])} ${gainLabel(key_)[1]}`.trim() : stepName(m.label);
     return `Step ${i + 1} of ${steps.length}, ${g}, score ${trim((m.metrics?.score ?? 0) * 1000, 1)} ${errUnit(unit)}, ${VERDICT_TEXT[m.verdict] ?? m.verdict}`;
   }
 </script>

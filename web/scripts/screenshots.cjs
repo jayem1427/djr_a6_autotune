@@ -70,19 +70,19 @@ async function main() {
       await page.getByRole('button', { name: 'Find drives' }).waitFor();
       await shot('00-start');
 
-      // 1. Find drives: looks on each network card and stops at the one with drives (one of them unknown)
+      // 1. Find drives: looks on each network card, stops at the one with drives
+      // (one of them unknown) and connects to them in the same step
       await click('Find drives');
-      await page.getByText('Found 5 drives').waitFor();
+      await page.getByText(/Connected to \d drives/).waitFor();
       await shot('01-connect-scan');
       await click('Show hardware details');
       await shot('01b-connect-details');
       await click('Hide hardware details');
 
       // 2. The simulator, connected
+      await click('Disconnect');
       await click('Look somewhere else');
       await click('No hardware here');
-      await page.getByText('Found 4 drives').waitFor();
-      await click('Connect', { exact: true });
       await page.getByText('Connected to 4 drives').waitFor();
       await sleep(600);
       await shot('02-connect');
@@ -152,11 +152,10 @@ async function main() {
       await go('tune');
       await go('jog'); await click('Disarm all'); await sleep(400);
       await go('tune');
-      await click('Arm X');
-      await page.getByLabel('Tune X').waitFor({ state: 'attached' });
+      await page.getByLabel('Tune X').check();
       await sleep(300);
       await shot('08a-tune-arm');
-      await click('Arm Y');
+      await page.getByLabel('Tune Y').check();
       await sleep(500);
       await shot('08-tune-setup');
       await click('Review and start');
@@ -245,8 +244,6 @@ async function replayPass(browser, base, vp) {
   // The replay bus: the three drives of the mill the runs were recorded on
   await page.goto(base + '/');
   await click('Find drives');
-  await page.getByText('Found 3 drives').waitFor();
-  await click('Connect', { exact: true });
   await page.getByText('Connected to 3 drives').waitFor();
   await sleep(600);
   await shot('20-replay-connect');
@@ -258,11 +255,10 @@ async function replayPass(browser, base, vp) {
 
   // Tune X then Y: the two runs of 2026-11-27
   await go('tune');
-  await click('Arm X');
-  await page.getByLabel('Tune X').waitFor({ state: 'attached' });
+  await page.getByLabel('Tune X').check();
   await sleep(300);
   await shot('08a-tune-arm');
-  await click('Arm Y');
+  await page.getByLabel('Tune Y').check();
   await sleep(500);
   await shot('08-tune-setup');
   await start();
@@ -283,8 +279,9 @@ async function replayPass(browser, base, vp) {
   // Z on its own: the run whose result was later undone by ear
   await go('jog'); await click('Disarm all'); await sleep(400);
   await go('tune');
-  await click('Arm Z');
-  await page.getByLabel('Tune Z').waitFor({ state: 'attached' });
+  await page.getByLabel('Tune X').uncheck();
+  await page.getByLabel('Tune Y').uncheck();
+  await page.getByLabel('Tune Z').check();
   await sleep(300);
   await start();
   await click('Start: the axes move now');

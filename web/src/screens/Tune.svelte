@@ -2,7 +2,7 @@
   import { api, msg } from '../lib/api';
   import { live } from '../lib/live.svelte';
   import { compareState, tuneCfg as cfg } from '../lib/draft.svelte';
-  import { PHASES, PHASE_TEXT, STATUS_TEXT, clock, duration, errUnit, num, splitSide, trim, unitLabel } from '../lib/fmt';
+  import { PHASES, PHASE_TEXT, STATUS_TEXT, clock, duration, errUnit, num, say, splitSide, trim, unitLabel } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
   import RunCharts from '../components/RunCharts.svelte';
   import SummaryTable from '../components/SummaryTable.svelte';
@@ -49,27 +49,27 @@
   const running = $derived(!!run && !run.finished);
   const runAxes = $derived(run?.request?.axes ?? [...new Set([...Object.keys(run?.progress ?? {}), ...(run?.measurements ?? []).map((m) => m.axis)])]);
 
-  // keep the selection valid as axes arm and disarm
-  const wanted = new Set<string>(); // armed from this screen, waiting for the drive to report it
+  // Keep the selection valid as the bus changes. An axis does not have to be
+  // armed to be chosen: Start arms the chosen ones, after the confirmation.
+  let preselected = false;
   $effect(() => {
     live.status; // re-check on every state, even with nothing selected yet
-    const good = (n: string) => !!live.axis(n)?.armed && live.axis(n)?.tunable !== false;
-    const ok = cfg.axes.filter(good);
-    let add = false;
-    for (const n of [...wanted]) if (good(n)) { wanted.delete(n); if (!ok.includes(n)) { ok.push(n); add = true; } }
-    if (add || ok.length !== cfg.axes.length) cfg.axes = live.axes.map((a) => a.name).filter((n) => ok.includes(n));
+    const good = (n: string) => !!live.axis(n) && live.axis(n)?.tunable !== false;
+    let ok = cfg.axes.filter(good);
+    // First visit: an axis that is already armed is one you mean to tune, and
+    // a machine with one tunable axis has only one choice.
+    if (!preselected && live.connected && live.axes.length) {
+      preselected = true;
+      if (!ok.length) {
+        const tunable = live.axes.filter((a) => a.tunable !== false);
+        const armed = tunable.filter((a) => a.armed);
+        ok = (armed.length ? armed : tunable.length === 1 ? tunable : []).map((a) => a.name);
+      }
+    }
+    if (ok.length !== cfg.axes.length) cfg.axes = live.axes.map((a) => a.name).filter((n) => ok.includes(n));
   });
-  // Arming here saves a trip to the Jog screen. An axis you arm is one you mean to tune.
   let armBusy = $state<Record<string, boolean>>({});
   let armError = $state<Record<string, string>>({});
-  async function arm(name: string) {
-    armBusy = { ...armBusy, [name]: true };
-    try {
-      await api.arm(name);
-      armError = { ...armError, [name]: '' };
-      wanted.add(name);
-    } catch (e) { armError = { ...armError, [name]: msg(e) }; } finally { armBusy = { ...armBusy, [name]: false }; }
-  }
   async function disarm(name: string) {
     armBusy = { ...armBusy, [name]: true };
     try { await api.disarm(name); armError = { ...armError, [name]: '' }; }
@@ -121,8 +121,7 @@
     !live.connected ? 'Connect to a bus first.'
       : live.stopLatched ? 'A stop is latched. Clear it first.'
       : !live.axes.some((a) => a.tunable !== false) ? 'None of these drives has a gain map, so there is nothing to tune. They can still be jogged and monitored.'
-      : !live.axes.some((a) => a.armed && a.tunable !== false) ? 'Arm the axes you want to tune.'
-      : !cfg.axes.length ? 'Choose at least one axis.'
+      : !cfg.axes.length ? 'Choose the axes to tune.'
       : '',
   );
 
@@ -138,15 +137,28 @@
     };
   }));
 
+  const toArm = $derived.by(() => { live.status; return cfg.axes.filter((n) => !live.axis(n)?.armed); });
+
   function openConfirm() { atMachine = false; startError = ''; confirmOpen = true; }
 
+  // Start arms the chosen axes that are not armed yet, then starts the run.
+  // If either step is refused, the axes this press armed are disarmed again.
   async function start() {
     starting = true; startError = '';
+    const armedHere: string[] = [];
     try {
       picked = null;
+      for (const name of cfg.axes) {
+        if (live.axis(name)?.armed) continue;
+        await api.arm(name);
+        armedHere.push(name);
+      }
       await api.tune(cfg.request());
       confirmOpen = false;
-    } catch (e) { startError = msg(e); } finally { starting = false; }
+    } catch (e) {
+      startError = msg(e);
+      for (const name of armedHere) { try { await api.disarm(name); } catch { /* reported by the axis row */ } }
+    } finally { starting = false; }
   }
 
   async function cancel() {
@@ -183,7 +195,7 @@
           <h1>Tuning {runAxes.join(', ')}</h1>
           <p class="now">
             {#if active && run.progress[active]}
-              <strong>{active}, {PHASE_TEXT[run.progress[active].phase]?.toLowerCase() ?? run.progress[active].phase}.</strong> {run.progress[active].message}
+              <strong>{active}, {PHASE_TEXT[run.progress[active].phase]?.toLowerCase() ?? run.progress[active].phase}.</strong> {say(run.progress[active].message)}
             {:else if run.history === 'loading'}Reading the run so far.{:else}Starting.{/if}
           </p>
         {:else}
@@ -232,8 +244,8 @@
             {#each PHASES as p}
               {@const st = phaseState(ax, p)}
               {@const pr = run.progress[ax]}
-              <li class={st} aria-current={st === 'now' ? 'step' : undefined}>
-                {PHASE_TEXT[p]}
+              <li class={st} aria-current={st === 'now' ? 'step' : undefined} title={PHASE_TEXT[p]}>
+                <span class="ph">{PHASE_TEXT[p]}</span>
                 {#if st === 'now' && pr?.of}<span class="num">{pr.step}/{pr.of}</span>{/if}
               </li>
             {/each}
@@ -265,7 +277,7 @@
       {#snippet aside()}
         <div class="log" bind:this={logEl} role="log" aria-label="Run events">
           {#each lines as l}
-            <div class="ln {l.level}"><span class="num t">{clock(l.wall)}</span><span>{l.message}</span></div>
+            <div class="ln {l.level}"><span class="num t">{clock(l.wall)}</span><span>{say(l.message)}</span></div>
           {:else}
             <p class="muted small">Waiting for the first event.</p>
           {/each}
@@ -293,7 +305,7 @@
               {@const fixed = a.tunable === false}
               {@const on = cfg.axes.includes(a.name)}
               <div class="axrow" class:on class:off={fixed}>
-                <input type="checkbox" class="ck" checked={on} disabled={!a.armed || fixed} onchange={() => toggle(a.name)} aria-label="Tune {a.name}" />
+                <input type="checkbox" class="ck" checked={on} disabled={fixed} onchange={() => toggle(a.name)} aria-label="Tune {a.name}" />
                 <span class="nm">{a.name}</span>
                 <div class="what">
                   {#if fixed}
@@ -309,13 +321,13 @@
                 {:else if a.armed}
                   <span class="tag ok">armed</span>
                   <button class="btn sm quiet" onclick={() => disarm(a.name)} disabled={armBusy[a.name] || a.busy}>Disarm</button>
-                {:else}
-                  <button class="btn" onclick={() => arm(a.name)} disabled={armBusy[a.name] || live.stopLatched}>{armBusy[a.name] ? 'Arming…' : `Arm ${a.name}`}</button>
+                {:else if on}
+                  <span class="tag">armed at start</span>
                 {/if}
               </div>
             {/each}
           </div>
-          <p class="small muted">Arming switches the motor on and calls the spot it is in zero. Leave room on both sides first: <a href="#/jog">jog it</a> if it sits near an end.</p>
+          <p class="small muted">Start switches each chosen motor on and calls the spot it is in zero. Leave room on both sides first: <a href="#/jog">jog it</a> if it sits near an end.</p>
           {#if cfg.axes.length > 1}
             <div class="how">
               <div class="seg" role="group" aria-label="Several axes">
@@ -428,7 +440,7 @@
     </tbody>
   </table>
   <ul class="facts">
-    <li>Distances are from where each axis is armed now. Each move is repeated for every gain step, for a few minutes per axis.</li>
+    <li>Distances are from where each axis sits now. {#if toArm.length}{toArm.join(', ')} {toArm.length === 1 ? 'is' : 'are'} switched on when you press Start. {/if}Each move is repeated for every gain step, for a few minutes per axis.</li>
     <li>{PROFILES.find((p) => p.id === cfg.profile)?.name} profile, {cfg.mode === 'sequential' ? 'one axis at a time' : 'all axes together'}.
       {cfg.dryRun ? 'Dry run: nothing is written.' : 'Gains are written to the drives, which store them. A backup is saved first.'}</li>
     {#each plan.filter((p) => p.vertical) as p}<li><strong>{p.name} is vertical.</strong> Make sure nothing is under the tool.</li>{/each}
@@ -535,7 +547,7 @@
   .timeline { display: grid; gap: 4px; }
   .tl { display: grid; grid-template-columns: 26px 1fr; align-items: center; gap: 6px; }
   .tl .ax { font-size: 22px; font-weight: 600; line-height: 1; }
-  .tl ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px; }
+  .tl ol { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; }
   .tl li {
     height: 26px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 4px;
     font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden;
@@ -543,6 +555,10 @@
     clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 0 100%, 8px 50%);
   }
   .tl li:first-child { clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 0 100%); }
+  .tl .ph { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .tl li .num { flex: none; }
+  @media (max-width: 1500px) { .tl li { font-size: 13px; padding: 0 9px 0 11px; } }
+  @media (max-width: 1100px) { .tl li { font-size: 12px; padding: 0 9px 0 10px; justify-content: flex-start; } }
   .tl li.todo { background: var(--panel-raised); }
   .tl li.done { background: var(--ink); border-color: var(--ink); color: #fff; }
   .tl li.now { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600; }

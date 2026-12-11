@@ -107,7 +107,7 @@ and marks the ones already done. `install.sh --steps` prints them again.
 djr_a6_autotune
 ```
 
-Press Find drives on the Connect screen, connect, and set up the axes. Start with
+Press Find drives on the Connect screen (it connects when it finds them) and set up the axes. Start with
 short travel limits and a dry run.
 
 ### Updating

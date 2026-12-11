@@ -137,8 +137,18 @@
     live.loadSetup();
   }
 
-  async function save() {
+  // "Save and continue": go on to Tune once the save is through, unless it
+  // came back with something to check. Then stay, so the warnings are read.
+  let thenTune = false;
+  function onward() {
+    const go = thenTune && live.connected && !sd.warnings.length;
+    thenTune = false;
+    if (go) location.hash = '#/tune';
+  }
+
+  async function save(e?: Event, next = false) {
     if (!draft) return;
+    thenTune = next;
     sd.savedNote = '';
     const problem = localProblems();
     if (problem) { sd.error = problem; return; }
@@ -151,6 +161,7 @@
     saving = true;
     try {
       finishSave(await api.putSetup(body()), live.connected ? 'Saved. Applies at the next arm.' : 'Saved.');
+      onward();
     } catch (e) { sd.error = msg(e); } finally { saving = false; }
   }
 
@@ -174,6 +185,7 @@
         finishSave(out, 'Saved.');
       }
       reconnectOpen = false;
+      onward();
     } catch (e) {
       const where = step === 'Connecting again'
         ? 'The setup was saved, but the bus did not come back'
@@ -251,6 +263,9 @@
     {#if sd.dirty}<button class="btn" onclick={discard} disabled={saving}>Discard changes</button>{/if}
     {#if !sd.dirty && progress.setupSaved && live.connected}
       <a class="btn primary" href="#/tune">Continue to tune</a>
+    {:else if live.connected}
+      <button class="btn" onclick={save} disabled={!draft || saving}>Save</button>
+      <button class="btn primary" onclick={(e) => save(e, true)} disabled={!draft || saving}>{saving ? 'Saving…' : 'Save and continue'}</button>
     {:else}
       <button class="btn primary" onclick={save} disabled={!draft || saving}>{saving ? 'Saving…' : 'Save'}</button>
     {/if}

@@ -1,6 +1,6 @@
 // Everything that arrives over /ws, kept in one place.
 import { api, msg } from './api';
-import { phaseOfLabel, stopReason } from './fmt';
+import { PHASE_TEXT, VERDICT_TEXT, phaseOfLabel, say, stepName, stopReason } from './fmt';
 import type { AxisState, LogLine, MachineSetup, Measurement, Progress, StateEvent, Trip, TuneRequest, Unit } from './types';
 
 const JITTER_N = 1200; // one minute at 20 Hz
@@ -209,7 +209,7 @@ class Live {
           progress: { ...t.progress, [ev.axis]: ev },
           phases: { ...t.phases, [ev.axis]: seen.includes(ev.phase) ? seen : [...seen, ev.phase] },
         };
-        this.addLog('step', `${ev.axis} ${ev.phase}: ${ev.message}`, ev.t);
+        this.addLog('step', `${ev.axis} ${PHASE_TEXT[ev.phase]?.toLowerCase() ?? ev.phase}: ${say(ev.message)}`, ev.t);
         break;
       }
       case 'tune.measurement': {
@@ -219,7 +219,7 @@ class Live {
         if (t.measurements.some((m) => m.axis === ev.axis && m.label === ev.label && m.t === ev.t)) break;
         this.tune = { ...t, measurements: [...t.measurements, { ...ev, phase }] };
         this.addLog(ev.verdict === 'stable' ? 'meas' : 'warn',
-          `${ev.axis} ${ev.label}: ${ev.verdict}, score ${((ev.metrics?.score ?? NaN) * 1000).toFixed(1)}`, ev.t);
+          `${ev.axis}, ${stepName(ev.label ?? '').toLowerCase()}: ${(VERDICT_TEXT[ev.verdict] ?? ev.verdict).toLowerCase()}, score ${((ev.metrics?.score ?? NaN) * 1000).toFixed(1)}`, ev.t);
         break;
       }
       case 'tune.finished': {
@@ -271,7 +271,7 @@ class Live {
         } else if (ev.type === 'tune.measurement') {
           t.measurements.push({ ...ev, phase: t.progress[ev.axis]?.phase ?? phaseOfLabel(ev.label ?? '') });
           lines.push({ t: ev.t ?? 0, wall, level: ev.verdict === 'stable' ? 'meas' : 'warn',
-            message: `${ev.axis} ${ev.label}: ${ev.verdict}, score ${((ev.metrics?.score ?? NaN) * 1000).toFixed(1)}` });
+            message: `${ev.axis}, ${stepName(ev.label ?? '').toLowerCase()}: ${(VERDICT_TEXT[ev.verdict] ?? ev.verdict).toLowerCase()}, score ${((ev.metrics?.score ?? NaN) * 1000).toFixed(1)}` });
         } else if (ev.type === 'tune.finished') {
           t.finished = { status: ev.status, summary: ev.summary ?? {}, error: ev.error }; t.finishedWall = wall;
         }

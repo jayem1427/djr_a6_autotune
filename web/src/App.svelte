@@ -253,6 +253,22 @@
     .tools { margin-left: 10px; padding-left: 4px; }
     .tools a { padding: 0 7px; font-size: 14.5px; }
     .bus { padding: 0 10px; gap: 7px; }
-    .stop { width: 120px; font-size: 20px; }
+    .stop { width: 132px; column-gap: 8px; }
+    .stop .stop-main { font-size: 24px; }
+    .stop .stop-sub { font-size: 10px; letter-spacing: 0.04em; white-space: nowrap; }
+  }
+  /* Narrow windows: the name gives way first, then the key hint. */
+  @media (max-width: 1240px) {
+    .mark span { display: none; }
+    .mark { margin-right: 6px; }
+    .tools { margin-left: 4px; }
+  }
+  @media (max-width: 1100px) {
+    .stop kbd { display: none; }
+    .stop { width: 108px; }
+    .steps a { padding: 0 6px; font-size: 15px; }
+    .tools a { padding: 0 5px; font-size: 14px; }
+    .join { width: 8px; }
+    .bus { padding: 0 8px; }
   }
 </style>

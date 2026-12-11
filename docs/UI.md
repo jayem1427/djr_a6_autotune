@@ -33,6 +33,11 @@ origin, a pointer where the axis is. A tripped end turns the extension line red.
 with the yellow edge of an E-stop station. A latched stop puts a red band with
 a hazard edge across the whole window and it stays until cleared.
 
+**Plain words in the log.** The engine's lines are shown as sentences, not
+as variable dumps: "peak 4.8 µm, RMS 1.08 µm, score 7.0, stable, strongest at
+49.5 Hz", and a step is called "Position gain 269.6 rad/s", not
+`pos_269.6rads`. Values are rounded to what the measurement supports.
+
 **Calm otherwise.** Sentence case, no icons standing in for words, no toasts.
 Errors appear where they happened and stay there. Motion on screen is data
 moving, nothing else; `prefers-reduced-motion` removes the one transition
@@ -83,7 +88,11 @@ Sizes: 16 px body, 14 px labels, 17 px section headings, 22 px page titles,
 ```
 
 The top two rows never change. Screens are left aligned, split into sections
-by a 2 px rule, and sized to fit 1366x768 without sideways scrolling. Machine
+by a 2 px rule, and sized to fit 1366x768 without sideways scrolling. Below
+that the readout strip tightens by how much room each axis has (window width
+divided by the number of axes): smaller figures first, then the limit lamps
+go. Four drives fit down to 1024 px. Number boxes have no spin arrows, which
+took the room the digits need. Machine
 setup also fits that screen without scrolling down: the LinuxCNC import is a
 dialog, and the result of a save is one line in the page head.
 
@@ -94,8 +103,14 @@ when it is done. Compare, Jog, Drive parameters, Limits and History sit beside t
 tools. The rules the screens follow:
 
 - One main action per screen, in the same place (top right, or the centre of
-  an empty screen): Find drives, Connect, Continue to set up, Save, Continue
-  to tune, Review and start, Done.
+  an empty screen): Find drives, Continue to set up, Save and continue,
+  Review and start, Done.
+- No step that only repeats the one before it. Find drives connects when it
+  finds them. Save and continue goes on to Tune unless the save came back
+  with warnings to read. Start arms the chosen axes. A machine that was set
+  up before goes from Connect straight to Tune. A first run in the simulator
+  is 8 clicks from launch to a moving axis (it was 10), 6 once the machine is
+  set up. The count is checked by walking the screens, not by reading the code.
 - Ask only what cannot be guessed. Everything else has a safe starting value
   and sits one click away, showing its current value while closed.
 - Plain words first, numbers behind them: "4.1x closer" before the gain
@@ -110,10 +125,10 @@ tools. The rules the screens follow:
 
 | Screen | Route | What it is for |
 |---|---|---|
-| Connect | `#/connect` | Step 1. **Find drives** scans each real network card in turn and stops at the first with a servo drive; the simulator and a manual card chooser are below it. The bus is drawn as a rail of drives in cable order. Identity numbers and bus health are behind *Show hardware details*; bus health is also in the chip in the top bar |
+| Connect | `#/connect` | Step 1. **Find drives** scans each real network card in turn, stops at the first with a servo drive and connects to it (connecting makes the app the EtherCAT master; it enables no drive and changes no setting). Choosing a card by hand keeps a separate Connect key. The simulator and a manual card chooser are below it. The bus is drawn as a rail of drives in cable order. Identity numbers and bus health are behind *Show hardware details*; bus health is also in the chip in the top bar |
 | Set up | `#/setup` | Step 2. Offers a LinuxCNC import first (configs found on the PC are listed, `GET /api/import/linuxcnc/configs`). Per axis, three things are in view: the axis (name, drive, linear or rotary, scale with a calculator behind a disclosure), its travel window, and its limit switches with live lamps and a *Wired to* choice for a switch on another drive (`LimitInput.source_slave`). Motion limits, test move, following-error trip, direction and bus cycle are rows under *More settings* that show their value closed and open in place. A motor turned by hand marks its row "moving". A prompt when a change needs the bus reopened. Warnings from the service appear on the axis they belong to |
 | Jog | `#/jog` | Arm and disarm, position from origin on the travel dimension, step jogs, a live error/torque strip, and a single test move with its trace |
-| Tune | `#/tune` | Step 3. Arm and choose axes in one list (an axis armed here is selected), one at a time or all together when there are several, and one of three profiles in plain words with their numbers under *Advanced*; a confirmation that lists every move; then the live run: phase timeline per axis, gain ladder, last move, spectrum with resonance and notch, event log, Cancel; then one headline per axis, **Undo**, and the full before and after behind a disclosure |
+| Tune | `#/tune` | Step 3. Choose axes in one list (an axis does not have to be armed: Start arms the chosen ones after the confirmation, and disarms them again if the run is refused), one at a time or all together when there are several, and one of three profiles in plain words with their numbers under *Advanced*; a confirmation that lists every move; then the live run: phase timeline per axis, gain ladder, last move, spectrum with resonance and notch, event log, Cancel; then one headline per axis, **Undo**, and the full before and after behind a disclosure |
 | Compare | `#/compare` | A/B. Pick an axis and two to four gain sets (what is on the drive, any backup, imported tuning-tab presets), run the same test move on each in both orders, read them side by side, Keep one. Details: [COMPARE.md](COMPARE.md) |
 | Drive parameters | `#/params` | The drive's parameter table by group with units and ranges. Edits collect in a diff, are confirmed, then written. Backups with restore |
 | Limits | `#/limits` | Every digital input as a lamp, which ones are limits, trip history, bus timing strip chart. On synthetic data there are buttons that stand in for pressing a switch |

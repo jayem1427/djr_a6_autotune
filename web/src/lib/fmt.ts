@@ -53,7 +53,7 @@ export function gainLabel(key: string): [string, string] {
 export function gainValue(key: string, v: number | undefined): string {
   if (v === undefined || v === null) return '--';
   if (/notch/.test(key) && v >= 5000) return 'off';
-  return trim(v, 2);
+  return trim(v, Math.abs(v) >= 100 ? 1 : 2);
 }
 
 export const METRIC_ROWS: { key: keyof Metrics & string; label: string; err?: boolean; unit?: string; digits: number }[] = [
@@ -102,6 +102,51 @@ export const PHASE_TEXT: Record<string, string> = {
 export function phaseOfLabel(label: string): string {
   const p = label.replace(/_(\d+|settle|warmup|backoff)$/, '');
   return p in PHASE_TEXT ? p : label.split('_')[0];
+}
+
+/** A line from the engine for the screen: long decimals rounded, dashes used as separators removed. */
+export function say(message: string): string {
+  const k = (v: string) => trim(Number(v) * 1000, 2);
+  return message
+    // older recordings: "(pos_224.6rads: peak=0.00481 rms=0.00108 score=0.00698 stable dom=49.5Hz tq=18%)"
+    .replace(/[\w.+-]+: (?=peak=)/, '')
+    .replace(/peak=([\d.]+) rms=([\d.]+) score=([\d.]+)/, (_, p, r, s) => `peak ${k(p)}, RMS ${k(r)}, score ${k(s)},`)
+    .replace(/ dom=([\d.]+)Hz/, ', strongest at $1 Hz')
+    .replace(/ tq=(\d+)%/, ', torque $1 %')
+    .replace(/ lag=([+-]?[\d.]+) over=([\d.]+)/, (_, l, o) => `, lag ${k(l)}, overshoot ${k(o)}`)
+    .replace(/ noise=([\d.]+)%/, ', rest noise $1 %')
+    .replace(/\bUNSTABLE\b/, 'unstable')
+    // long decimals: two places, or three significant figures below 1
+    .replace(/\d+\.\d{3,}/g, (v) => String(Number(Number(v) >= 1 ? Number(v).toFixed(2) : Number(v).toPrecision(3))))
+    .replace(/\s+[—–-]\s+(?=\D)/g, '; ');
+}
+
+/** A measurement label from the engine ("pos_269.6rads") in plain words ("Position gain 269.6 rad/s"). */
+export function stepName(label: string): string {
+  const n = (v: string) => trim(Number(v), 2);
+  const rules: [RegExp, (m: RegExpMatchArray) => string][] = [
+    [/^warmup_(\d+)$/, (m) => `Warm-up move ${m[1]}`],
+    [/^baseline(?:_(\d+))?$/, (m) => (m[1] ? `Baseline ${m[1]}` : 'Baseline')],
+    [/^speed_margin_([\d.]+)hz$/i, (m) => `Speed gain ${n(m[1])} Hz, at the margin`],
+    [/^(?:speed|spd)_([\d.]+)hz_notched$/i, (m) => `Speed gain ${n(m[1])} Hz, with the notch`],
+    [/^(?:speed|spd)_([\d.]+)hz$/i, (m) => `Speed gain ${n(m[1])} Hz`],
+    [/^pos_margin_([\d.]+)rads$/i, (m) => `Position gain ${n(m[1])} rad/s, at the margin`],
+    [/^pos_([\d.]+)rads$/i, (m) => `Position gain ${n(m[1])} rad/s`],
+    [/^integral_([\d.]+)ms$/i, (m) => `Integral time ${n(m[1])} ms`],
+    [/^sff_filter_([\d.]+)hz$/i, (m) => `Speed feedforward filter ${n(m[1])} Hz`],
+    [/^sff_([\d.]+)pct$/i, (m) => `Speed feedforward ${n(m[1])} %`],
+    [/^ff_([\d.]+)pct$/i, (m) => `Torque feedforward ${n(m[1])} %`],
+    [/^rescue_notch_(\d+)$/, (m) => `Notch on the starting gains, try ${m[1]}`],
+    [/^rescue_soften_(\d+)$/, (m) => `Softer starting gains, try ${m[1]}`],
+    [/^verify_pos([+-][\d.]+)$/, (m) => `Final check at ${m[1].replace('-', '−')}`],
+    [/^verify_baseline$/, () => 'Final check, starting gains'],
+    [/^verify_backoff$/, () => 'Final check, backed off'],
+    [/^verify_best$/, () => 'Final check, best step'],
+    [/^verify$/, () => 'Final check'],
+  ];
+  for (const [re, say] of rules) { const m = label.match(re); if (m) return say(m); }
+  const t = label.replace(/_/g, ' ');
+  return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
 export function clock(wall: number): string {

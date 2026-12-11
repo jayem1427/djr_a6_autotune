@@ -232,7 +232,7 @@ class ServalSweepTuner(_KeepsCapture):
             if why:
                 self.journal.event("speed", "flagged", f"{gain:g} Hz flagged: {why}; sweep stops")
                 break
-            self.journal.event("speed", "clean", f"{gain:g} Hz clean ({m.summary()})")
+            self.journal.event("speed", "clean", f"{gain:g} Hz clean ({m.summary(False)})")
             best = (gain, m)
         if best is None:
             self.journal.event("speed", "none", "every step flagged: back to the starting gains")

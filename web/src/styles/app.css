@@ -114,6 +114,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background: var(--well); color: var(--ink);
 }
 .input.num { font-size: 14.5px; text-align: right; }
+/* No spin arrows on number boxes: they take the room the digits need. */
+input[type='number'].input { appearance: textfield; -moz-appearance: textfield; min-width: 6.5ch; }
+input[type='number'].input::-webkit-inner-spin-button, input[type='number'].input::-webkit-outer-spin-button { appearance: none; -webkit-appearance: none; margin: 0; }
 .input:hover { border-color: var(--ink-3); }
 .input:focus-visible { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(27, 82, 156, 0.3); }
 .input:disabled { background: var(--panel-raised); color: var(--ink-3); }

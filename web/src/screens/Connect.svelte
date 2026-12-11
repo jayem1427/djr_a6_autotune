@@ -2,7 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { api, msg } from '../lib/api';
   import { live } from '../lib/live.svelte';
-  import { AXIS_NAMES, blankAxis, scanCache } from '../lib/draft.svelte';
+  import { AXIS_NAMES, blankAxis, progress, scanCache } from '../lib/draft.svelte';
   import { hex, num, revision, trim } from '../lib/fmt';
   import type { BusHandover, MachineSetup, NetInterface, Slave } from '../lib/types';
 
@@ -20,6 +20,8 @@
   const drives = $derived((slaves ?? []).filter((s) => s.profile_id));
   const bus = $derived(live.status?.bus);
   const connectedHere = $derived(live.connected && live.status?.interface === selected);
+  // A machine that has been set up before goes straight on to Tune.
+  const setUp = $derived(progress.setupSaved || (!!live.setup?.source && live.setup.source !== 'manual'));
 
   // On a PC that also runs LinuxCNC: who has the EtherCAT port right now.
   let handover = $state<BusHandover | null>(null);
@@ -44,6 +46,7 @@
       if (out.interface && interfaces.some((i) => i.name === out.interface)) {
         selected = out.interface;
         await scan();
+        await connectFound();
       } else {
         await find();
       }
@@ -108,6 +111,8 @@
             selected = i.name;
             scanCache.iface = i.name;
             scanCache.slaves = found;
+            scanning = false; looking = '';
+            await connect();
             return;
           }
           log.push({ name: i.name, description: i.description, error: false,
@@ -124,6 +129,14 @@
     if (!sim) return;
     selected = sim.name;
     await scan();
+    await connectFound();
+  }
+
+  // Finding drives connects to them in the same step. Connecting makes this
+  // app the EtherCAT master on that card; it does not enable a drive or
+  // change a setting. Choosing a card by hand keeps the separate Connect key.
+  async function connectFound() {
+    if (drives.length && !live.connected) await connect();
   }
 
   function startOver() { scanCache.slaves = null; tried = []; scanError = ''; connectError = ''; }
@@ -190,8 +203,8 @@
       {:else}
         <p class="lede">Run the EtherCAT cable from this PC to the first drive and switch the drives on.{#if !shared} If LinuxCNC is running on this PC, close it first.{/if}</p>
         <div class="row center">
-          <button class="btn primary big" onclick={find} disabled={scanning || !interfaces.length || !!handing}>
-            {scanning ? `Looking on ${looking}…` : tried.length || scanError ? 'Look again' : 'Find drives'}
+          <button class="btn primary big" onclick={find} disabled={scanning || working || !interfaces.length || !!handing}>
+            {scanning ? `Looking on ${looking}…` : working ? 'Connecting…' : tried.length || scanError ? 'Look again' : 'Find drives'}
           </button>
         </div>
       {/if}
@@ -263,7 +276,12 @@
           </button>
         {/if}
         <button class="btn" onclick={disconnect} disabled={working || live.tuning} title="Disables every drive and lets go of the network card">Disconnect</button>
-        <a class="btn primary big" href="#/setup">Continue to set up</a>
+        {#if setUp}
+          <a class="btn" href="#/setup">Set up</a>
+          <a class="btn primary big" href="#/tune">Continue to tune</a>
+        {:else}
+          <a class="btn primary big" href="#/setup">Continue to set up</a>
+        {/if}
       {:else}
         {#if shared && handover?.installed && handover?.holder === 'free' && !interfaces.find((i) => i.name === selected)?.is_sim}
           <button class="btn" onclick={giveBus} disabled={working || !!handing}>{handing === 'give' ? 'Giving back…' : 'Give back to LinuxCNC'}</button>

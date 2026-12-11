@@ -5,7 +5,7 @@
   import LadderPlot from './LadderPlot.svelte';
   import TracePlot from './TracePlot.svelte';
   import SpectrumPlot from './SpectrumPlot.svelte';
-  import { PHASE_TEXT, VERDICT_TEXT, errUnit, num, phaseOfLabel } from '../lib/fmt';
+  import { PHASE_TEXT, VERDICT_TEXT, errUnit, num, phaseOfLabel, stepName } from '../lib/fmt';
   import type { Measurement, Unit } from '../lib/types';
 
   let { measurements, axes, unitOf, picked = $bindable(null), aside, asideTitle = '' }: {
@@ -81,7 +81,7 @@
     <div class="head">
       <h2>Move</h2>
       {#if current}
-        <span class="num lbl">{current.axis} {current.label}</span>
+        <span class="lbl">{current.axis}, {stepName(current.label).toLowerCase()}</span>
         <span class="verdict {current.verdict}" title={current.why || undefined}>{VERDICT_TEXT[current.verdict] ?? current.verdict}</span>
         <span class="spacer"></span>
         <span class="m">score <b class="num">{num((current.metrics.score ?? NaN) * 1000, 1)}</b></span>
@@ -118,7 +118,7 @@
 <style>
   .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 20px; }
   .cell { min-width: 0; display: grid; grid-template-rows: auto var(--plot-h, 250px) auto; gap: 6px; align-content: start; }
-  .head { display: flex; align-items: center; gap: 10px; min-height: 34px; border-top: 2px solid var(--ink); padding-top: 6px; white-space: nowrap; overflow: hidden; }
+  .head { display: flex; align-items: center; gap: 10px; min-height: 34px; border-top: 2px solid var(--ink); padding-top: 6px; white-space: nowrap; flex-wrap: wrap; row-gap: 2px; }
   .head .spacer { flex: 1; min-width: 0; }
   .head .seg button { min-height: 26px; padding: 0 9px; font-size: 14px; }
   .plot { min-height: 0; overflow: hidden; }
