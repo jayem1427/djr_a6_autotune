@@ -251,7 +251,7 @@ class MachineSetup:
 class TuneRequest:
     axes: List[str]
     mode: Literal["sequential", "simultaneous"] = "sequential"
-    profile: Literal["conservative", "balanced", "aggressive"] = "balanced"
+    profile: Literal["conservative", "balanced", "aggressive"] = "conservative"
     dry_run: bool = False
     options: Dict[str, Any] = field(default_factory=dict)  # OneClickConfig overrides
 

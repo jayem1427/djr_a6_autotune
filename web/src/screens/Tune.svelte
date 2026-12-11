@@ -10,9 +10,9 @@
   const _props: { arg?: string } = $props();
 
   const PROFILES = [
-    { id: 'conservative', name: 'Conservative', say: 'Most margin. Good for a first run.', speed: 120, pos: 250, step: 1.15, margin: 0.5, db: '6 dB' },
-    { id: 'balanced', name: 'Balanced', say: 'Right for most machines.', speed: 200, pos: 400, step: 1.25, margin: 0.55, db: '5 dB' },
-    { id: 'aggressive', name: 'Aggressive', say: 'Closest to the edge. Listen afterwards.', speed: 400, pos: 800, step: 1.4, margin: 0.65, db: '3.7 dB' },
+    { id: 'conservative', name: 'Conservative', say: 'Most margin. Start here.', speed: 120, pos: 250, step: 1.15, margin: 0.5, db: '6 dB' },
+    { id: 'balanced', name: 'Balanced', say: 'Stiffer. Listen afterwards.', speed: 200, pos: 400, step: 1.25, margin: 0.55, db: '5 dB' },
+    { id: 'aggressive', name: 'Aggressive', say: 'Closest to the edge.', speed: 400, pos: 800, step: 1.4, margin: 0.65, db: '3.7 dB' },
   ] as const;
 
   const STEPS: [string, string][] = [
@@ -349,7 +349,7 @@
             {#each PROFILES as p}
               <label class="prof" class:on={cfg.profile === p.id}>
                 <input type="radio" name="profile" value={p.id} bind:group={cfg.profile} />
-                <strong>{p.name}{#if p.id === 'balanced'}<span class="rec">recommended</span>{/if}</strong>
+                <strong>{p.name}{#if p.id === 'conservative'}<span class="rec">recommended</span>{/if}</strong>
                 <span>{p.say}</span>
               </label>
             {/each}

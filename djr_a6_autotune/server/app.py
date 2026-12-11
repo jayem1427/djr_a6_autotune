@@ -400,8 +400,23 @@ async def scan(request):
 async def connect(request):
     body = await _body(request, required=False)
     svc = _svc(request)
-    if body:
-        setup = setup_from_dict(body)
+    if body is not None:
+        if not isinstance(body, dict):
+            raise BadRequest("connect: the body must be an object")
+        if set(body) == {"interface"}:
+            # Only the port: the saved setup is used on it.
+            if not isinstance(body["interface"], str) or not body["interface"]:
+                raise BadRequest("interface must be the name of a network interface")
+            saved = await _call(request, svc.get_setup)
+            setup = dataclasses.replace(saved, interface=body["interface"])
+        elif not isinstance(body.get("axes"), list):
+            # A partial body once replaced the saved setup with an empty machine.
+            raise BadRequest(
+                'connect needs a whole setup (with its axes), or only {"interface": "<name>"} '
+                "to use the saved setup. Nothing was changed."
+            )
+        else:
+            setup = setup_from_dict(body)
     else:
         setup = await _call(request, svc.get_setup)
     await _call(request, svc.connect, setup)

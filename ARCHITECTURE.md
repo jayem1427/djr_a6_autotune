@@ -104,7 +104,7 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 |---|---|---|
 | GET | /api/interfaces | `[NetInterface]` |
 | POST | /api/scan | `{interface}` -> `[SlaveInfo + profile_id + profile_name]` |
-| POST | /api/connect | `MachineSetup` (optional; default = saved setup) |
+| POST | /api/connect | A whole `MachineSetup`, or `{interface}` alone (the saved setup on that port), or no body (the saved setup). Any other partial body is refused and nothing is saved |
 | POST | /api/disconnect | |
 | GET | /api/status | state event payload |
 | GET | /api/bus | who holds the EtherCAT port on a PC that also runs LinuxCNC: `{supported, relevant, installed, holder: linuxcnc/master/free/app, setup_hint}` |
@@ -114,8 +114,8 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | POST | /api/axes/{axis}/rigidity | Step the drive's rigidity level with the drive disabled, read back what it sets, restore. See docs/RIGIDITY.md |
 | POST | /api/compare | A/B: same test move on 2 to 4 backups, see docs/COMPARE.md (also the backup save / import / preset routes and /api/algorithms) |
 | GET | /api/import/linuxcnc/configs | machine INI files found under `~/linuxcnc/configs`: `[{path, name, machine}]`, EtherCAT configs first |
-| POST | /api/axes/{axis}/arm, /disarm | |
-| POST | /api/axes/{axis}/jog | `{distance, speed?}` |
+| POST | /api/axes/{axis}/arm, /disarm | Arm listens to the standstill torque for 0.5 s and switches a screaming drive off again (not a vertical axis) |
+| POST | /api/axes/{axis}/jog | `{distance, speed?}`; speed in units/s, 2 when left out, capped at a quarter of the axis maximum |
 | POST | /api/stop, /api/clear_stop | |
 | GET | /api/axes/{axis}/params | `{params: {key: value}, schema: [{key, label, unit, min, max, group, writable, help}]}` |
 | PUT | /api/axes/{axis}/params | `{values}` -> `{params, backup_id}` |
