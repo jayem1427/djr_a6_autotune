@@ -469,6 +469,74 @@ peak is never below 1) while the margins stay what they were. That is why
 a drive that uses feedforward. A true Ms needs a disturbance injected inside
 the loop (torque offset 0x60B2 again).
 
+## Interpolation (two-axis contour) measurement
+
+**This version only measures. It writes nothing to a drive.** Code:
+`engine/contour.py`. The numbers below are unverified on the mill.
+
+**Why.** Single-axis tuning makes each axis follow its own command. It does
+not make two axes lag by the same amount. At steady speed an axis trails its
+command by a time τ. On a 45° line or a circle at path speed v, two axes with
+different τ leave the path by about
+
+    contour error ≈ v × |τx − τy| / 2
+
+A 1 ms difference at 50 mm/s is 25 µm. Issue #10 predicts 9 to 19 µm between
+X and Y on the mill from their speed feedforward filters. That is a
+prediction, not a measurement.
+
+**The moves.** All start and end at rest on the armed point. The speed along
+the path is the same S-curve the single-axis move uses.
+
+| Move | Shape | Scored |
+|---|---|---|
+| Diagonal +45°, −45° | Out and back. One leg is as long as the single-axis stroke, so each axis moves stroke / √2 | The steady-speed part of each leg |
+| Circle, both directions | Radius = half the stroke, through the start point, centre along the first axis. Up to speed within a quarter turn, two full turns, then slows down and ends on the start | The two full turns |
+
+They run at three feeds: the single-axis test feed, half and double. Before
+that, each shape is traced once at a tenth of the top feed with nothing
+scored (the two-axis travel check). Both circle directions cover the same
+points, so one slow turn does for both.
+
+A vertical axis never goes below its start: the circle's centre is put above
+the start on that axis, and the −45° diagonal sends the other axis backwards
+instead.
+
+**Limits.** Speed, acceleration and jerk of each axis are measured on the
+final per-cycle targets and must stay under 80 % of that axis' limits. A
+circle adds v²/R of acceleration and v³/R² of jerk, so a feed that does not
+fit is lowered, and the run says so. On a short stroke the double feed is
+often not reachable; the move then runs at what it can reach.
+
+**Room to stop.** A stop mid-path ramps each axis down on its own, so the
+tool leaves the path. From every sample each axis needs v²/(2a) more in the
+direction it is moving, and all of that must be inside the travel window.
+If not, the feed is lowered, then the shape is made smaller. The Tune panel
+should show the resulting box per axis before Start: both axes move at once,
+so the tool sweeps an area, not a line.
+
+**What is measured** (from commanded and measured position of both drives,
+same capture rows):
+
+| Number | How | Tells you |
+|---|---|---|
+| Contour error, peak and RMS | Distance from the measured point to the commanded path. Needs no time alignment between axes | The headline |
+| Lag time per axis, τ | Mean following error at steady speed / axis speed, on the diagonals | Which axis is ahead |
+| Diagonal shift vs prediction | Mean sideways offset per leg, next to v × \|τx − τy\| / 2 | Whether lag explains the error |
+| Linearity | Shift against feed, line through zero | A lag difference grows in step with the feed. Anything else does not |
+| Mean radius error | Constant term of the fit below | Both axes too slow for this feed: the circle shrinks |
+| Ellipse | Least-squares fit of the 2nd harmonic of radial error against angle | Size and direction of the out-of-round |
+| Clockwise minus counter-clockwise | Half the difference of the two ellipses, and half their sum | Lag mismatch flips with direction (ellipse at 45°). Scale or geometry does not (ellipse on the axes) |
+| Reversal spikes | Largest radial error, harmonics removed, within ±5° of each quadrant point | Friction at reversal. Reported only |
+
+**What it cannot see.** The drives report the motor encoder. Backlash, screw
+error, squareness and frame flex are after the encoder and are invisible.
+This is servo matching, not a ballbar test.
+
+**Not built:** the matching stage of issue #10 (equalise the feedforward
+filter, trim feedforward, lower the faster axis' position gain). It waits
+until this measurement has been checked on the machine.
+
 ## Is the whole approach in the literature?
 
 Tuning from repeated closed-loop experiments, with no model of the machine,
