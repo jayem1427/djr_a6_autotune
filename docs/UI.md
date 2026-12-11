@@ -38,6 +38,20 @@ as variable dumps: "peak 4.8 µm, RMS 1.08 µm, score 7.0, stable, strongest at
 49.5 Hz", and a step is called "Position gain 269.6 rad/s", not
 `pos_269.6rads`. Values are rounded to what the measurement supports.
 
+**The live scope and "Magnify gap".** On a 40 mm stroke the commanded and
+actual positions are micrometres apart, less than a pixel, so at true scale
+the two lines are one line. With *Magnify gap* on (the default) the actual
+line is drawn with its distance from the command multiplied by a round factor
+(1, 2, 5 times a power of ten) picked so the largest gap in view is about half
+a division. The factor is printed on the plot ("ACT gap ×2000"); off, it
+reads "true scale". The error lane is never magnified. As a tune tightens the
+loop, the factor climbs and the error lane shrinks. Data: `cmd` and `pos` in
+the `scope` event, 100 Hz on real drives, on the readout's zero.
+
+**Few words.** A screen says what to do and what is unsafe, and little
+else. Explanations that are not needed to act go in a tooltip or a closed
+disclosure, or are left out. One short sentence beats two.
+
 **Calm otherwise.** Sentence case, no icons standing in for words, no toasts.
 Errors appear where they happened and stay there. Motion on screen is data
 moving, nothing else; `prefers-reduced-motion` removes the one transition
@@ -137,7 +151,7 @@ tools. The rules the screens follow:
 | Connect | `#/connect` | Step 1. **Find drives** scans each real network card in turn, stops at the first with a servo drive and connects to it (connecting makes the app the EtherCAT master; it enables no drive and changes no setting). Choosing a card by hand keeps a separate Connect key. The simulator and a manual card chooser are below it. The bus is drawn as a rail of drives in cable order. Identity numbers and bus health are behind *Show hardware details*; bus health is also in the chip in the top bar |
 | Set up | `#/setup` | Step 2. Offers a LinuxCNC import first (configs found on the PC are listed, `GET /api/import/linuxcnc/configs`). Per axis, three things are in view: the axis (name, drive, linear or rotary, scale with a calculator behind a disclosure), its travel window, and its limit switches with live lamps and a *Wired to* choice for a switch on another drive (`LimitInput.source_slave`). Motion limits, test move, following-error trip, direction and bus cycle are rows under *More settings* that show their value closed and open in place. A motor turned by hand marks its row "moving". A prompt when a change needs the bus reopened. Warnings from the service appear on the axis they belong to |
 | Jog | `#/jog` | Arm and disarm, position from origin on the travel dimension, step jogs, a live error/torque strip, and a single test move with its trace |
-| Tune | `#/tune` | Step 3. Choose axes in one list (an axis does not have to be armed: Start arms the chosen ones after the confirmation, and disarms them again if the run is refused), one at a time or all together when there are several, and one of three profiles in plain words with their numbers under *Advanced*; the panel on the right lists every move and holds the at-the-machine tick and Start; then the live run: phase timeline per axis, gain ladder, last move, spectrum with resonance and notch, event log, Cancel; then one headline per axis, **Undo**, and the full before and after behind a disclosure |
+| Tune | `#/tune` | Step 3. Choose axes in one list (an axis does not have to be armed: Start arms the chosen ones after the confirmation, and disarms them again if the run is refused), one at a time or all together when there are several, and one of three profiles in plain words with their numbers under *Advanced*; the panel on the right lists every move and holds the at-the-machine tick and Start; then the live run: phase timeline per axis, gain ladder, a full-width **Live** scope of the moving axis (commanded and actual position on one lane, the following error under it, torque on request, all building up as the axis moves), and under it three smaller cells: the gain ladder, the measured move or its spectrum (one cell, two tabs), and the event log. A finished run and History keep the four-cell layout without the live scope with resonance and notch, event log, Cancel; then one headline per axis, **Undo**, and the full before and after behind a disclosure |
 | Compare | `#/compare` | A/B. Pick an axis and two to four gain sets (what is on the drive, any backup, imported tuning-tab presets), run the same test move on each in both orders, read them side by side, Keep one. Details: [COMPARE.md](COMPARE.md) |
 | Drive parameters | `#/params` | The drive's parameter table by group with units and ranges. Edits collect in a diff, are confirmed, then written. Backups with restore |
 | Limits | `#/limits` | Every digital input as a lamp, which ones are limits, trip history, bus timing strip chart. On synthetic data there are buttons that stand in for pressing a switch |

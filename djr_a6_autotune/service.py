@@ -767,7 +767,18 @@ class AutotuneService:
                 if a is None or rt is None:
                     continue
                 k = (1.0 if axis.direction >= 0 else -1.0) / axis.counts_per_unit
-                row = batch.setdefault(axis.name, {"ferr": [], "torque_pct": [], "vel": []})
+                row = batch.setdefault(
+                    axis.name, {"ferr": [], "torque_pct": [], "vel": [], "cmd": [], "pos": []}
+                )
+                # commanded and actual position on the same zero as the readout: the
+                # session origin once armed, the display zero before that
+                zero = (
+                    rt.origin_counts
+                    if rt.armed and rt.origin_counts is not None
+                    else rt.zero_counts
+                )
+                row["cmd"].append(round((a.cmd_counts - zero) * k, 5))
+                row["pos"].append(round((a.pos_counts - zero) * k, 5))
                 row["ferr"].append(round(a.ferr_counts * k, 6))
                 row["torque_pct"].append(
                     round(float(rt.profile.torque_pct(a.torque_raw)) * (1 if k > 0 else -1), 2)

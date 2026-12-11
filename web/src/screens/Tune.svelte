@@ -10,9 +10,9 @@
   const _props: { arg?: string } = $props();
 
   const PROFILES = [
-    { id: 'conservative', name: 'Conservative', say: 'Leaves the most margin. A good first run on a machine you do not know yet.', speed: 120, pos: 250, step: 1.15, margin: 0.5, db: '6 dB' },
-    { id: 'balanced', name: 'Balanced', say: 'Tight following with a healthy margin. Right for most machines.', speed: 200, pos: 400, step: 1.25, margin: 0.55, db: '5 dB' },
-    { id: 'aggressive', name: 'Aggressive', say: 'Pushes closest to the edge. For stiff machines, and worth a listen afterwards.', speed: 400, pos: 800, step: 1.4, margin: 0.65, db: '3.7 dB' },
+    { id: 'conservative', name: 'Conservative', say: 'Most margin. Good for a first run.', speed: 120, pos: 250, step: 1.15, margin: 0.5, db: '6 dB' },
+    { id: 'balanced', name: 'Balanced', say: 'Right for most machines.', speed: 200, pos: 400, step: 1.25, margin: 0.55, db: '5 dB' },
+    { id: 'aggressive', name: 'Aggressive', say: 'Closest to the edge. Listen afterwards.', speed: 400, pos: 800, step: 1.4, margin: 0.65, db: '3.7 dB' },
   ] as const;
 
   const STEPS: [string, string][] = [
@@ -210,7 +210,7 @@
             {#if undone === run.runId}The gains from before the run are back on the drives.
             {:else if run.finished?.status === 'dry_run'}Nothing was written to the drives.
             {:else if run.finished?.status === 'cancelled' || run.finished?.status === 'failed'}The gains from before the run are back on the drives.
-            {:else}The new gains are on the drives and the drives remember them. A backup from before the run is kept.{/if}
+            {:else}The new gains are stored on the drives.{/if}
             {#if run.finished?.error}<br />{run.finished.error}{/if}
           </p>
         {/if}
@@ -239,7 +239,7 @@
     </div>
     {#if cancelError}<p class="note error">{cancelError}</p>{/if}
     {#if run.history === 'partial' && running}
-      <p class="note">This page joined the run part way through and could not read the earlier steps back from the server, so only what happens from here on is shown. The whole run will be under Runs when it finishes.</p>
+      <p class="note">Earlier steps of this run could not be read back. The whole run will be under History when it finishes.</p>
     {/if}
 
     <div class="timeline" aria-label="Phases">
@@ -279,7 +279,7 @@
       </details>
     {/if}
 
-    <RunCharts measurements={run.measurements} axes={runAxes} unitOf={(a) => live.unitOf(a)} bind:picked asideTitle="Event log">
+    <RunCharts measurements={run.measurements} axes={runAxes} unitOf={(a) => live.unitOf(a)} bind:picked asideTitle="Event log" liveAxis={running ? (active || runAxes[0] || '') : ''}>
       {#snippet aside()}
         <div class="log" bind:this={logEl} role="log" aria-label="Run events">
           {#each lines as l}
@@ -295,7 +295,6 @@
   <div class="page">
     <div class="page-head">
       <h1>Tune</h1>
-      <p>Each axis moves back and forth while the app finds the tightest gains that stay stable.</p>
     </div>
     {#if !live.connected}
       <div class="empty"><p>Connect to the drives first.</p><a class="btn primary" href="#/connect">Go to Connect</a></div>
@@ -317,7 +316,7 @@
                   {#if fixed}
                     <span>This drive has no gain map, so there is nothing to tune. It can still be jogged and watched.</span>
                   {:else}
-                    <span class="num">{s?.stimulus?.stroke ? `${trim(s.stimulus.stroke, 3)} ${u} test move` : 'automatic test move'}, stays within {num(a.travel[0], 1)} to {num(a.travel[1], 1, true)} {u}</span>
+                    <span class="num">{s?.stimulus?.stroke ? `${trim(s.stimulus.stroke, 3)} ${u} test move` : 'automatic test move'}</span>
                     {#if showDrive && a.profile_name}<span class="drv">{a.profile_name}</span>{/if}
                   {/if}
                   {#if armError[a.name]}<span class="err">{armError[a.name]}</span>{/if}
@@ -333,17 +332,13 @@
               </div>
             {/each}
           </div>
-          <p class="small muted">Start switches each chosen motor on and calls the spot it is in zero. Leave room on both sides first: <a href="#/jog">jog it</a> if it sits near an end.</p>
+          <p class="small muted">Where an axis sits at Start is its zero. <a href="#/jog">Jog it</a> first if it sits near an end.</p>
           {#if cfg.axes.length > 1}
             <div class="how">
               <div class="seg" role="group" aria-label="Several axes">
-                <button aria-pressed={cfg.mode === 'sequential'} onclick={() => (cfg.mode = 'sequential')}>One at a time</button>
-                <button aria-pressed={cfg.mode === 'simultaneous'} onclick={() => (cfg.mode = 'simultaneous')}>All together</button>
+                <button aria-pressed={cfg.mode === 'sequential'} onclick={() => (cfg.mode = 'sequential')} title="Each axis is tuned in turn while the others hold still">One at a time</button>
+                <button aria-pressed={cfg.mode === 'simultaneous'} onclick={() => (cfg.mode = 'simultaneous')} title="All move in the same step, so a change on one that upsets another shows up">All together</button>
               </div>
-              <p class="small muted">
-                {#if cfg.mode === 'sequential'}Each axis is tuned in turn while the others hold still.
-                {:else}They all move in the same step, so a change on one that upsets another shows up.{/if}
-              </p>
             </div>
           {/if}
         </section>
@@ -415,14 +410,10 @@
             </tbody>
           </table>
           <ul class="facts">
-            <li>Distances are from where each axis sits now. {#if toArm.length}{toArm.join(', ')} {toArm.length === 1 ? 'is' : 'are'} switched on when you press Start.{' '}{/if}Each move is repeated for every gain step, for a few minutes per axis.</li>
-            <li>{PROFILES.find((p) => p.id === cfg.profile)?.name} profile{cfg.axes.length > 1 ? (cfg.mode === 'sequential' ? ', one axis at a time' : ', all axes together') : ''}.
-              {cfg.dryRun ? 'Dry run: nothing is written.' : 'Gains are written to the drives, which store them. A backup is saved first.'}</li>
+            <li>{cfg.dryRun ? 'Dry run: nothing is written to the drives.' : 'New gains are written to the drives. A backup is saved first.'}</li>
             {#each plan.filter((p) => p.vertical) as p}<li><strong>{p.name} is vertical.</strong> Make sure nothing is under the tool.</li>{/each}
             {#each plan.filter((p) => p.short) as p}<li><strong>{p.name}: the stroke is longer than its positive travel.</strong> The engine shortens it or refuses.</li>{/each}
             {#each plan.filter((p) => p.noLimit) as p}<li><strong>{p.name} has no limit input.</strong> Only the travel window protects it.</li>{/each}
-            {#each plan.filter((p) => !p.stroke) as p}<li>{p.name}: no stroke is set in Machine setup, so the engine picks its default for this axis.</li>{/each}
-            <li>Stop or Esc halts everything at any moment.</li>
           </ul>
           <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> I am at the machine, the path is clear, and I can reach the E&#8209;stop.</label>
           {#if startError}<p class="note error">{startError}</p>{/if}
@@ -435,7 +426,6 @@
           <ol class="steps">
             {#each STEPS as [name, text]}<li><strong>{name}.</strong> {text}</li>{/each}
           </ol>
-          <p class="small muted">Cancel, an error or a failed final check puts the original gains back. Every step is recorded under History.</p>
         </details>
       </section>
     </div>
@@ -444,7 +434,7 @@
 {/if}
 
 <Dialog bind:open={undoOpen} title="Put the old gains back?">
-  <p>The gains saved just before this run are written back to {undoable.map(([a]) => a).join(', ')}. The tuned gains stay in the run record, and in a backup on the Drive parameters screen, if you want them again.</p>
+  <p>The gains from before this run are written back to {undoable.map(([a]) => a).join(', ')}. The tuned gains stay in the run record.</p>
   {#if undoError}<p class="note error">{undoError}</p>{/if}
   {#snippet footer()}
     <button class="btn" onclick={() => (undoOpen = false)} disabled={undoing}>Back</button>

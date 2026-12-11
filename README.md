@@ -13,6 +13,8 @@ made and why.
 *Real data, replayed. The gains, scores and following-error traces in this
 picture were recorded on a real mill on 2026-11-27 by the Probe Basic tuner
 this app was ported from, and are played back through this app's screens.
+The live scope across the top is simulated: the recordings hold measured
+moves, not a live stream.
 [Where the pictures come from](#where-the-pictures-come-from).*
 
 First drive family: **StepperOnline A6-EC**. Other CiA402 drives can be

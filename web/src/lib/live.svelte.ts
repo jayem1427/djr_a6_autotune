@@ -21,7 +21,7 @@ class Ring {
   clear() { this.n = 0; this.head = 0; }
 }
 
-export interface ScopeBuf { ferr: Ring; torque: Ring; vel: Ring; dt: number }
+export interface ScopeBuf { ferr: Ring; torque: Ring; vel: Ring; cmd: Ring; pos: Ring; hasCmd: boolean; armed?: boolean; dt: number }
 
 export interface TuneLive {
   runId: string;
@@ -168,13 +168,20 @@ class Live {
       }
       case 'scope': {
         for (const [name, d] of Object.entries<any>(ev.axes ?? {})) {
-          const buf = (this.scope[name] ??= { ferr: new Ring(SCOPE_N), torque: new Ring(SCOPE_N), vel: new Ring(SCOPE_N), dt: ev.dt });
+          const buf = (this.scope[name] ??= { ferr: new Ring(SCOPE_N), torque: new Ring(SCOPE_N), vel: new Ring(SCOPE_N), cmd: new Ring(SCOPE_N), pos: new Ring(SCOPE_N), hasCmd: false, dt: ev.dt });
+          if (d.cmd?.length && d.pos?.length) buf.hasCmd = true;
+          // Arming moves the zero of the commanded position to where the axis
+          // sits. Start that trace again, or the jump would set its scale.
+          const armed = !!this.axis(name)?.armed;
+          if (buf.armed !== armed) { buf.armed = armed; buf.cmd.clear(); buf.pos.clear(); }
           buf.dt = ev.dt;
           const n = d.ferr?.length ?? 0;
           for (let i = 0; i < n; i++) {
             buf.ferr.push(d.ferr[i]);
             buf.torque.push(d.torque_pct?.[i] ?? 0);
             buf.vel.push(d.vel?.[i] ?? 0);
+            buf.cmd.push(d.cmd?.[i] ?? 0);
+            buf.pos.push(d.pos?.[i] ?? 0);
           }
         }
         break;

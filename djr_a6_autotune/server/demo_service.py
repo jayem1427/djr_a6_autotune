@@ -1501,7 +1501,11 @@ class DemoService:
                 tq = base_t + self._rng.normal(0, 0.3, n) * (1.0 if ax.armed else 0.0) \
                     + moving * 7.0 * math.copysign(1.0, ax.vel or 1.0)
                 vel = np.full(n, ax.vel) + self._rng.normal(0, 0.002, n) * (1.0 if ax.armed else 0.0)
+                # commanded position from the session origin, filled in between states from the velocity
+                cmd = (ax.cmd - (ax.origin if ax.armed else 0.0)) - ax.vel * dt * np.arange(n - 1, -1, -1)
                 axes[s.name] = {
+                    "cmd": [round(float(x), 5) for x in cmd],
+                    "pos": [round(float(x), 6) for x in cmd - ferr],  # following error = command - actual
                     "ferr": [round(float(x), 6) for x in ferr],
                     "torque_pct": [round(float(x), 2) for x in tq],
                     "vel": [round(float(x), 4) for x in vel],

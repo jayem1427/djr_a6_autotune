@@ -141,7 +141,7 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
  "tune": {"running": false, "run_id": "", "phase": "", "axis": ""}}
 // ~20 Hz
 
-{"type": "scope", "t0": 12.3, "dt": 0.001, "axes": {"X": {"ferr": [...], "torque_pct": [...], "vel": [...]}}}
+{"type": "scope", "t0": 12.3, "dt": 0.001, "axes": {"X": {"ferr": [...], "torque_pct": [...], "vel": [...], "cmd": [...], "pos": [...]}}}
 // live strip-chart data, decimated, ~10 Hz batches
 
 {"type": "tune.started", "run_id": "...", "request": {...}, "estimate_s": 340}

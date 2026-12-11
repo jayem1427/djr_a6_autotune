@@ -275,7 +275,7 @@
     <div class="import">
       <div class="txt">
         <strong>Already run this machine with LinuxCNC?</strong>
-        <span>Import its config and the axes, scale, speeds and limit switches are filled in for you. The file is only read.</span>
+        <span>Import its config to fill in axes, scale, speeds and limit switches.</span>
       </div>
       {#each candidates.slice(0, 2) as c}
         <button class="btn" onclick={() => importFrom(c.path)} disabled={importing} title={c.path}>Import {c.name}</button>
@@ -339,7 +339,7 @@
                 <button aria-pressed={axis.unit === 'deg'} onclick={() => (axis.unit = 'deg')}>Around, degrees</button>
               </div>
             </div>
-            {#if fixedGains}<p class="small muted">This drive has no gain map, so it can be jogged and monitored but not tuned.</p>{/if}
+            {#if fixedGains}<p class="small muted">This drive can be jogged and watched, not tuned.</p>{/if}
             <label class="check"><input type="checkbox" bind:checked={axis.vertical} /> Vertical axis, loaded by gravity</label>
             {#if axis.vertical}<p class="small muted">Test moves start upward, and holding torque is not counted as noise.</p>{/if}
 
@@ -368,7 +368,7 @@
 
           <section class="section">
             <h2>How far it may move</h2>
-            <p class="small muted lead">There is no homing. Where the axis sits when you arm it becomes zero, and every move stays inside this window.</p>
+            <p class="small muted lead">No homing: where the axis sits at Start is zero. Moves stay inside this window.</p>
             <div class="g2">
               <label class="field"><span>Toward negative</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.travel_neg} /><span class="unit">{u}</span></div></label>
               <label class="field"><span>Toward positive</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.travel_pos} /><span class="unit">{u}</span></div></label>
@@ -426,7 +426,6 @@
 
           <section class="section more">
             <h2>More settings</h2>
-            <p class="small muted lead">These have safe starting values. Open one to change it.</p>
             <details class="set">
               <summary><span>Speed and acceleration</span><span class="val num">{fmtv(axis.max_vel)} {u}/s, {fmtv(axis.max_accel)} {u}/s&sup2;</span></summary>
               <div class="g3">
@@ -445,14 +444,14 @@
                 <label class="field"><span>Feed</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.feed} placeholder="auto" /><span class="unit">{u}/min</span></div></label>
                 <label class="field"><span>Cycles</span><input class="input num" type="number" min="1" max="20" bind:value={axis.stimulus.cycles} placeholder="auto" /></label>
               </div>
-              <p class="small muted">The back-and-forth move a tune repeats. Leave a box empty and the app picks a value that fits the travel.</p>
+              <p class="small muted">Leave a box empty and the app picks a value.</p>
             </details>
             <details class="set">
               <summary><span>Following error trip</span><span class="val num">{fmtv(axis.ferr_trip)} {u}</span></summary>
               <label class="field"><span>Stop when the error exceeds</span>
                 <div class="with-unit" style="max-width: 190px"><input class="input num" type="number" step="any" min="0" bind:value={axis.ferr_trip} /><span class="unit">{u}</span></div>
               </label>
-              <p class="small muted">Checked by this PC every cycle, on top of the drive's own window (0x6065).</p>
+              <p class="small muted">Checked by this PC every cycle, on top of the drive's own (0x6065).</p>
             </details>
             <details class="set">
               <summary><span>Motor datasheet</span><span class="val num">{axis.motor_rated_torque_nm && axis.motor_rotor_inertia_kgm2 ? `${fmtv(axis.motor_rated_torque_nm)} N·m, ${axis.motor_rotor_inertia_kgm2} kg·m²` : 'not given'}</span></summary>
@@ -464,7 +463,7 @@
                 <button class="link" onclick={() => { axis.motor_rated_torque_nm = 1.27; axis.motor_rotor_inertia_kgm2 = 0.000059; }}>StepperOnline A6 400 W (A6M60-400H2A1)</button>
                 <button class="link" onclick={() => { axis.motor_rated_torque_nm = 1.27; axis.motor_rotor_inertia_kgm2 = 0.00006; }}>same, with brake (H2B1)</button>
               </div>
-              <p class="small muted">From the motor's nameplate or datasheet. Only the "measure the inertia" engine uses them, to turn measured torque into the load inertia ratio (C00.06).</p>
+              <p class="small muted">From the motor's datasheet. Only the inertia engine uses them.</p>
             </details>
             <details class="set">
               <summary><span>Direction</span><span class="val">{axis.direction === -1 ? 'Reversed' : 'Normal'}</span></summary>
@@ -481,7 +480,7 @@
                   {#each [500, 1000, 2000, 4000] as c}<option value={c}>{c} &micro;s</option>{/each}
                 </select>
               </label>
-              <p class="small muted">How often this PC talks to the drives. 1000 &micro;s suits most PCs. Changing it reconnects the bus.</p>
+              <p class="small muted">1000 &micro;s suits most PCs. Changing it reconnects the bus.</p>
             </details>
           </section>
         </div>
@@ -491,7 +490,7 @@
 </div>
 
 <Dialog bind:open={importOpen} title="Start from a LinuxCNC config">
-  <p>Reads the axes, scale, travel and motion limits from a LinuxCNC INI file on this PC. Nothing is saved until you press Save, and the file is not changed.</p>
+  <p>Reads axes, scale, travel and limits from a LinuxCNC INI file. The file is not changed.</p>
   {#if candidates.length}
     <div class="cands" role="listbox" aria-label="Configs found on this PC">
       {#each candidates as c}
@@ -593,7 +592,6 @@
   .tabs .sub em { font-style: normal; font-weight: 700; color: var(--green); }
   .more { gap: 0 !important; }
   .more > h2 { margin-bottom: 6px !important; }
-  .more .lead { margin: 0 0 8px; }
   .set { border-top: 1px solid var(--rule); }
   .set:last-child { border-bottom: 1px solid var(--rule); }
   .set > summary {

@@ -196,22 +196,22 @@
       </svg>
       <h1>Find your drives</h1>
       {#if blocked && handover?.holder === 'linuxcnc'}
-        <p class="lede">LinuxCNC is running on this PC and is using the drives. Only one program can talk to them at a time.</p>
-        <p class="note warn left"><strong>Close LinuxCNC first.</strong> This app never closes it for you. This page notices when it is gone.</p>
+        <p class="lede">LinuxCNC is using the drives.</p>
+        <p class="note warn left"><strong>Close LinuxCNC first.</strong> This page notices when it is gone.</p>
       {:else if blocked}
-        <p class="lede">LinuxCNC is closed, but its EtherCAT master still holds the network port the drives are on.</p>
+        <p class="lede">LinuxCNC's EtherCAT master still holds the drives' network port.</p>
         {#if handover?.installed}
           <div class="row center">
             <button class="btn primary big" onclick={takeBus} disabled={!!handing || scanning}>
               {handing === 'take' ? 'Taking the bus…' : 'Take the bus'}
             </button>
           </div>
-          <p class="small muted">Stops LinuxCNC's EtherCAT master and looks for the drives. Nothing moves. Give it back from this page before you start LinuxCNC again.</p>
+          <p class="small muted">Stops LinuxCNC's EtherCAT master. Nothing moves. Give it back here before you start LinuxCNC again.</p>
         {:else}
           <p class="note warn left">{handover?.setup_hint} Until then, stop the master in a terminal: <span class="num">sudo systemctl stop ethercat</span></p>
         {/if}
       {:else}
-        <p class="lede">Run the EtherCAT cable from this PC to the first drive and switch the drives on.{#if !shared} If LinuxCNC is running on this PC, close it first.{/if}</p>
+        <p class="lede">Plug this PC into the first drive and switch the drives on.{#if !shared} Close LinuxCNC first.{/if}</p>
         <div class="row center">
           <button class="btn primary big" onclick={find} disabled={scanning || working || !interfaces.length || !!handing}>
             {scanning ? `Looking on ${looking}…` : working ? 'Connecting…' : tried.length || scanError ? 'Look again' : 'Find drives'}
@@ -232,7 +232,7 @@
       {/if}
 
       {#if slaves && !slaves.length && !tried.length}
-        <p class="note warn left">No EtherCAT device answered on {selected}. Check that the drives have power, that the cable goes to the first drive's IN port, and that this is the right network card.</p>
+        <p class="note warn left">Nothing answered on {selected}. Check drive power, the cable to the first drive's IN port, and the network card.</p>
       {/if}
       {#if scanError}<p class="note error left">{scanError}</p>{/if}
       {#if tried.length}
@@ -242,7 +242,7 @@
             <ul class="tried">
               {#each tried as t}<li><span class="num">{t.name}</span> <span class="muted">{t.description}</span>: <span class:err={t.error}>{t.result}</span></li>{/each}
             </ul>
-            <p>Check that the drives have power, that the cable goes to the first drive's IN port, and that no other EtherCAT master (LinuxCNC, TwinCAT) is using the card.</p>
+            <p>Check drive power, the cable to the first drive's IN port, and that no other EtherCAT master is using the card.</p>
           </div>
         </div>
       {/if}
@@ -271,7 +271,7 @@
         </h1>
         <p>
           {#if live.connected}
-            {#if live.status?.replay}This replays tuning runs recorded on a real mill. Nothing moves.{:else if live.status?.sim}These are simulated drives. Nothing moves.{:else}The drives are online and idle. Nothing moves until you arm an axis.{/if}
+            {#if live.status?.replay}Recorded runs. Nothing moves.{:else if live.status?.sim}Simulated drives. Nothing moves.{:else}Online and idle.{/if}
           {:else}
             On <span class="num">{selected}</span>{#if interfaces.find((i) => i.name === selected)?.description}, {interfaces.find((i) => i.name === selected)?.description}{/if}. Shown in the order the cable visits them.
           {/if}
@@ -305,7 +305,7 @@
     {#if connectError}<p class="note error gap">{connectError}</p>{/if}
     {#if handoverError}<p class="note error gap">{handoverError}</p>{/if}
     {#if !live.connected}
-      <p class="small muted gap">Connecting makes this app the EtherCAT master on that card. It does not enable a drive or change a setting.</p>
+      <p class="small muted gap">Connecting enables no drive and changes no setting.</p>
     {/if}
 
     <div class="rail">
@@ -328,9 +328,9 @@
           <div class="nm">{s.name ?? 'Drive'}</div>
           {#if s.profile_id === 'a6ec' || (s.profile_id && s.profile_id !== 'generic-cia402')}
             <div class="prof">{s.profile_name ?? s.profile_id}</div>
-            {#if s.tunable === false}<div class="prof warn">No gain map for this drive: jog and monitor only.</div>{/if}
+            {#if s.tunable === false}<div class="prof warn">Jog and watch only.</div>{/if}
           {:else if s.profile_id === 'generic-cia402'}
-            <div class="prof warn">A servo drive this app does not know. It can be jogged and watched, not tuned.</div>
+            <div class="prof warn">Unknown servo drive. Jog and watch only.</div>
           {:else if slaves}
             <div class="prof warn">Not a servo drive. Left alone.</div>
           {/if}
@@ -350,7 +350,7 @@
       {/each}
     </div>
     <p class="small muted under">
-      {#if !live.connected && drives.length}Axis letters are a first guess in cable order. You can change which drive is which in the next step.{/if}
+      {#if !live.connected && drives.length}Axis letters are a guess. Change them in Set up.{/if}
       {#if slaves?.some((s) => s.vendor_id !== undefined)}
         <button class="link inline" onclick={() => (showIds = !showIds)}>{showIds ? 'Hide hardware details' : 'Show hardware details'}</button>
       {/if}

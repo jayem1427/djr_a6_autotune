@@ -71,7 +71,7 @@
 <div class="page">
   <div class="page-head">
     <h1>Jog</h1>
-    <p>Arming enables the drive and makes the current position zero. Moves stay inside the travel window.</p>
+    <p>Arming switches the drive on and makes this spot zero.</p>
   </div>
 
   {#if !live.connected}
@@ -132,7 +132,7 @@
         <div class="row all">
           <button class="btn" onclick={() => armAll(true)} disabled={live.stopLatched || axes.every((a) => a.armed)}>Arm all</button>
           <button class="btn" onclick={() => armAll(false)} disabled={live.tuning || !axes.some((a) => a.armed)}>Disarm all</button>
-          <span class="small muted">Limit inputs block motion toward the switch. A tripped input latches a stop.</span>
+          <span class="small muted">A tripped limit latches a stop.</span>
         </div>
       </section>
 

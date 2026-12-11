@@ -5,13 +5,27 @@
   import LadderPlot from './LadderPlot.svelte';
   import TracePlot from './TracePlot.svelte';
   import SpectrumPlot from './SpectrumPlot.svelte';
+  import LiveScope from './LiveScope.svelte';
+  import { live } from '../lib/live.svelte';
+  import { unitLabel } from '../lib/fmt';
   import { PHASE_TEXT, VERDICT_TEXT, errUnit, num, phaseOfLabel, stepName } from '../lib/fmt';
   import type { Measurement, Unit } from '../lib/types';
 
-  let { measurements, axes, unitOf, picked = $bindable(null), aside, asideTitle = '' }: {
+  let { measurements, axes, unitOf, picked = $bindable(null), aside, asideTitle = '', liveAxis = '' }: {
     measurements: Measurement[]; axes: string[]; unitOf: (axis: string) => Unit;
     picked?: { axis: string; label: string } | null; aside?: Snippet; asideTitle?: string;
+    /** The axis moving now, during a run: the Move cell can then show it live. */
+    liveAxis?: string;
   } = $props();
+
+  // During a run the live scope is the main plot: commanded and actual
+  // position together, the following error under it. The ladder, the measured
+  // move and its spectrum sit in a row below, smaller.
+  let magnify = $state(true);
+  let torque = $state(false);
+  let detail = $state<'move' | 'spectrum'>('move');
+  const lu = $derived(unitOf(liveAxis));
+  const buf = $derived(liveAxis ? live.scope[liveAxis] : undefined);
 
   const LADDERS = ['speed_ff', 'speed', 'position', 'integral', 'feedforward'];
   const ladderOf = (m: Measurement) => {
@@ -49,8 +63,7 @@
   function follow() { pinAxis = ''; pinPhase = ''; picked = null; }
 </script>
 
-<div class="grid">
-  <section class="cell">
+{#snippet ladderCell()}
     <div class="head">
       <h2>Gain ladder</h2>
       {#if axes.length > 1}
@@ -73,36 +86,26 @@
       <span><i class="mk ringing"></i>ringing</span>
       <span><i class="mk hf"></i>high-frequency noise</span>
       <span><i class="mk fault"></i>fault</span>
-      <span class="muted">Lower score is better. Click a step, or use the arrow keys, to see its move.</span>
+      <span class="muted">Lower is better. Click a step to see its move.</span>
     </div>
-  </section>
+{/snippet}
 
-  <section class="cell">
-    <div class="head">
-      <h2>Move</h2>
-      {#if current}
-        <span class="lbl">{current.axis}, {stepName(current.label).toLowerCase()}</span>
-        <span class="verdict {current.verdict}" title={current.why || undefined}>{VERDICT_TEXT[current.verdict] ?? current.verdict}</span>
-        <span class="spacer"></span>
-        <span class="m">score <b class="num">{num((current.metrics.score ?? NaN) * 1000, 1)}</b></span>
-        <span class="m">peak <b class="num">{num((current.metrics.ferr_peak ?? NaN) * 1000, 1)}</b></span>
-        <span class="m">RMS <b class="num">{num((current.metrics.ferr_rms ?? NaN) * 1000, 2)}</b><span class="unit">{errUnit(u)}</span></span>
-        <span class="m">torque <b class="num">{num(current.metrics.torque_peak_pct, 0)}</b><span class="unit">%</span></span>
-        <span class="m">Ms <b class="num">{num(current.metrics.ms, 2)}</b></span>
-      {/if}
-    </div>
-    <div class="screen plot"><TracePlot trace={current?.trace ?? null} {ghost} unit={u} /></div>
-  </section>
+{#snippet moveStats()}
+  {#if current}
+    <span class="lbl">{current.axis}, {stepName(current.label).toLowerCase()}</span>
+    <span class="verdict {current.verdict}" title={current.why || undefined}>{VERDICT_TEXT[current.verdict] ?? current.verdict}</span>
+    <span class="spacer"></span>
+    {#if !liveAxis}<span class="m">score <b class="num">{num((current.metrics.score ?? NaN) * 1000, 1)}</b></span>{/if}
+    <span class="m">peak <b class="num">{num((current.metrics.ferr_peak ?? NaN) * 1000, 1)}</b></span>
+    <span class="m">RMS <b class="num">{num((current.metrics.ferr_rms ?? NaN) * 1000, 2)}</b><span class="unit">{errUnit(u)}</span></span>
+    {#if !liveAxis}
+      <span class="m">torque <b class="num">{num(current.metrics.torque_peak_pct, 0)}</b><span class="unit">%</span></span>
+      <span class="m">Ms <b class="num">{num(current.metrics.ms, 2)}</b></span>
+    {/if}
+  {/if}
+{/snippet}
 
-  <section class="cell">
-    <div class="head"><h2>{asideTitle}</h2></div>
-    <div class="aside">{#if aside}{@render aside()}{/if}</div>
-  </section>
-
-  <section class="cell">
-    <div class="head">
-      <h2>Spectrum of the following error</h2>
-      <span class="spacer"></span>
+{#snippet specNote()}
       {#if current?.resonance && judged}
         <span class="m">resonance <b class="num">{num(current.resonance.freq_hz, 1)}</b><span class="unit">Hz</span></span>
       {:else if current?.resonance}
@@ -110,10 +113,64 @@
       {:else if current}
         <span class="m muted">no resonance found</span>
       {/if}
-    </div>
-    <div class="screen plot"><SpectrumPlot spectrum={current?.spectrum ?? null} resonance={current?.resonance ?? null} {judged} gains={current?.gains ?? {}} unit={u} /></div>
-  </section>
-</div>
+{/snippet}
+
+{#snippet movePlot()}<div class="screen plot"><TracePlot trace={current?.trace ?? null} {ghost} unit={u} /></div>{/snippet}
+{#snippet specPlot()}<div class="screen plot"><SpectrumPlot spectrum={current?.spectrum ?? null} resonance={current?.resonance ?? null} {judged} gains={current?.gains ?? {}} unit={u} /></div>{/snippet}
+
+{#if liveAxis}
+  <div class="grid live">
+    <section class="cell hero">
+      <div class="head">
+        <h2>Live</h2>
+        <span class="lbl">{liveAxis}, commanded and actual position, following error</span>
+        <span class="spacer"></span>
+        <div class="seg" role="group" aria-label="Live plot options">
+          <button aria-pressed={magnify} onclick={() => (magnify = !magnify)} title="The two position lines are micrometres apart. This draws the distance between them larger, by the factor shown on the plot.">Magnify gap</button>
+          <button aria-pressed={torque} onclick={() => (torque = !torque)}>Torque</button>
+        </div>
+      </div>
+      <div class="screen plot"><LiveScope {buf} unit={unitLabel(lu)} errUnit={errUnit(lu)} {magnify} {torque} /></div>
+    </section>
+
+    <section class="cell">{@render ladderCell()}</section>
+
+    <section class="cell">
+      <div class="head">
+        <div class="seg" role="group" aria-label="Measured move or its spectrum">
+          <button aria-pressed={detail === 'move'} onclick={() => (detail = 'move')}>Move</button>
+          <button aria-pressed={detail === 'spectrum'} onclick={() => (detail = 'spectrum')}>Spectrum</button>
+        </div>
+        {#if detail === 'move'}{@render moveStats()}{:else}<span class="spacer"></span>{@render specNote()}{/if}
+      </div>
+      {#if detail === 'move'}{@render movePlot()}{:else}{@render specPlot()}{/if}
+    </section>
+
+    <section class="cell">
+      <div class="head"><h2>{asideTitle}</h2></div>
+      <div class="aside">{#if aside}{@render aside()}{/if}</div>
+    </section>
+  </div>
+{:else}
+  <div class="grid">
+    <section class="cell">{@render ladderCell()}</section>
+
+    <section class="cell">
+      <div class="head"><h2>Move</h2>{@render moveStats()}</div>
+      {@render movePlot()}
+    </section>
+
+    <section class="cell">
+      <div class="head"><h2>{asideTitle}</h2></div>
+      <div class="aside">{#if aside}{@render aside()}{/if}</div>
+    </section>
+
+    <section class="cell">
+      <div class="head"><h2>Spectrum of the following error</h2><span class="spacer"></span>{@render specNote()}</div>
+      {@render specPlot()}
+    </section>
+  </div>
+{/if}
 
 <style>
   .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px 20px; }
@@ -122,6 +179,11 @@
   .head .spacer { flex: 1; min-width: 0; }
   .head .seg button { min-height: 26px; padding: 0 9px; font-size: 14px; }
   .plot { min-height: 0; overflow: hidden; }
+  .grid.live { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .grid.live .cell { grid-template-rows: auto var(--plot-h-small, clamp(190px, 24vh, 320px)) auto; }
+  .grid.live .hero { grid-column: 1 / -1; grid-template-rows: auto var(--plot-h-live, clamp(240px, 30vh, 420px)); }
+  .grid.live .legend .muted { display: none; }
+  @media (max-width: 1100px) { .grid.live { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .aside { min-height: 0; overflow: auto; }
   .lbl { font-size: 13.5px; }
   .m { font-size: 14.5px; color: var(--ink-2); }

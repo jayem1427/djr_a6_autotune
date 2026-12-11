@@ -121,7 +121,7 @@
   {#if live.status?.replay}
     <div class="notice replay" role="status">
       <strong>Replay.</strong>
-      <span>The tuning runs, their history and the drive parameters were recorded on a real mill by the Probe Basic tuner this app was ported from. No drive is connected and nothing moves. The live readouts above are simulated.</span>
+      <span>Runs recorded on a real mill. The live readouts and scope are simulated. Nothing moves.</span>
     </div>
   {/if}
   {#if fallback && fallbackSeen !== fallback}
