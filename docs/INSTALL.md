@@ -4,7 +4,63 @@ Linux is the primary platform. Windows works for looking at drives and gentle
 moves. Everything can be tried on the built-in simulator with no hardware and
 no special permissions.
 
-## Linux
+## Linux: the package
+
+**Not yet tested on a real machine.** The package is built and exercised by
+CI on Ubuntu 24.04 with simulated drives (install, run, remove). Nobody has
+used it with a real network card, on a fresh PC that never had LinuxCNC, or
+on a LinuxCNC ISO install. Until that is done, the source install below is
+the one that has run on the mill.
+
+```sh
+sudo apt install ./djr-a6-autotune_<version>_amd64.deb
+djr_a6_autotune
+```
+
+Get the `.deb` from the **djr-a6-autotune-deb** artifact of the branch's CI
+run on GitHub (Actions tab), or build it: `packaging/build-deb.sh`.
+
+No compiler, no `git`, no download and no log out. It needs Ubuntu 24.04 or
+Debian 13 or newer (Debian 12's `python3-aiohttp` is 3.8; the app needs 3.9).
+
+To check the PC afterwards: `djr_a6_autotune check`. The Connect screen shows
+the same list when something is missing, with the command that fixes it.
+
+### What the package changes
+
+| What | Where | Why |
+|---|---|---|
+| The app and the prebuilt real-time core | `/usr/lib/djr_a6_autotune` | |
+| The command, a menu entry and an icon | `/usr/bin/djr_a6_autotune`, `/usr/share/applications`, `/usr/share/icons` | |
+| A group, `djr-a6-autotune`, with the person who ran the install in it | `/etc/group` | Only its members may use real drives |
+| Four capabilities on the launcher (not on Python) | `/usr/lib/djr_a6_autotune/djr_a6_autotune-launch` | Open the EtherCAT port, real-time priority, locked memory |
+| The bus handover helper and its sudoers rule | `/usr/sbin/djr_a6_autotune-bus`, `/etc/sudoers.d/djr_a6_autotune-bus` | The Take the bus and Give back to LinuxCNC buttons |
+
+It never touches `/etc/ethercat.conf` and never stops or starts LinuxCNC's
+EtherCAT master while installing. What each of these allows is in
+[PERMISSIONS.md](PERMISSIONS.md).
+
+Another person on the same PC: `sudo adduser NAME djr-a6-autotune`, then
+start the app again.
+
+With `python3-webview` installed (apt does this by default) the app opens its
+own window. Without it the app opens in your browser, and a menu-entry start
+has no window of its own: start it from a terminal then.
+
+### Removing
+
+```sh
+sudo apt purge djr-a6-autotune
+```
+
+This takes away everything in the table, the group included. Your setup,
+backups and run history in `~/.config/djr_a6_autotune` and
+`~/.local/share/djr_a6_autotune` are kept.
+
+## Linux: from source
+
+For development, for Debian 12, or for a distribution without `apt`. This is
+the install that has run on the mill.
 
 ### 1. What you need first
 
@@ -67,7 +123,8 @@ terminal, or run `~/.local/bin/djr_a6_autotune`.
 ### 4. The steps that need sudo (real drives only)
 
 The installer ends by printing these with the right paths for your machine,
-and marks the ones already done. `install.sh --steps` prints them again.
+and marks the ones already done. `install.sh --steps` prints them again, and
+`djr_a6_autotune check` (or the Connect screen) says which are still missing.
 [PERMISSIONS.md](PERMISSIONS.md) explains each one and the alternatives.
 
 1. **Raw socket.** Lets DJR A6 Autotune's private Python open the EtherCAT port.
@@ -129,6 +186,9 @@ sudo rm /etc/security/limits.d/99-djr_a6_autotune.conf     # if you installed it
 sudo rm /etc/sudoers.d/djr_a6_autotune-bus /usr/local/sbin/djr_a6_autotune-bus   # the handover helper
 ```
 
+Do not keep both installs for long: with both, `djr_a6_autotune` on your
+`PATH` may be either one. `djr_a6_autotune check` says which it is.
+
 ## Windows
 
 Best effort. Windows is not a real-time system, so use a 2 to 4 ms cycle and
@@ -145,7 +205,9 @@ powershell -ExecutionPolicy Bypass -File djr_a6_autotune\packaging\install.ps1
 It installs into `%LOCALAPPDATA%\djr_a6_autotune` and adds a Start menu entry. Add
 `-SimOnly` for a simulator-only build that needs neither SOEM nor Npcap.
 
-For real drives, install [Npcap](https://npcap.com) with "WinPcap
+There is no Windows installer package and Npcap is not bundled (its free
+licence does not allow that). For real drives, download
+[Npcap](https://npcap.com) yourself and install it with "WinPcap
 API-compatible mode" ticked. Until Npcap is installed, a full (non
 `-SimOnly`) build cannot start at all, including its simulator, because the
 core library needs Npcap's `wpcap.dll` to load. More in
@@ -153,8 +215,13 @@ core library needs Npcap's `wpcap.dll` to load. More in
 
 ## Troubleshooting
 
+The rows about the installer and `~/.local` are for the source install.
+With the package, start with `djr_a6_autotune check`.
+
 | Symptom | Cause and fix |
 |---|---|
+| Package: "You are not in the djr-a6-autotune group" | `sudo adduser $USER djr-a6-autotune`, then start the app again. No log out |
+| Package: `apt` says `python3-aiohttp (>= 3.9)` is not installable | Debian 12 or older. Use the source install |
 | Installer: "the core did not build" | Read the last lines it printed, or `~/.local/lib/djr_a6_autotune/build.log`. With no internet the SOEM download fails: use `--sim-only` |
 | Installer: "Missing packages" | Run the one command it prints, then the installer again |
 | Connect fails with a permissions message | Step 1 above was skipped, or the environment was recreated since. `/usr/sbin/getcap ~/.local/lib/djr_a6_autotune/venv/bin/python3` should show `cap_net_admin,cap_net_raw=ep` (both: with only `cap_net_raw` the message is the same) |

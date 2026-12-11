@@ -446,3 +446,12 @@ def test_engine_head_to_head_on_the_demo():
             assert (await h.get("/api/axes/X/params"))["params"] == before
             await h.post("/api/head_to_head", {"axis": "X", "contenders": [{"algorithm": "nope"}]}, expect=400)
     run(go())
+
+
+def test_system_check_route():
+    async def go():
+        async with Harness() as h:
+            out = await h.get("/api/system/check")
+            assert {"version", "platform", "install", "worst", "ok", "items"} <= set(out)
+            assert out["ok"] is True and out["items"] == []  # the demo has no hardware to check
+    run(go())

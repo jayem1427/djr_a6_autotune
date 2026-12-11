@@ -48,6 +48,12 @@ export interface BusHandover {
   linuxcnc?: string[]; master_running?: boolean; setup_hint?: string;
 }
 
+export interface SystemCheckItem { id: string; label: string; status: 'ok' | 'warn' | 'fail'; detail: string; fix: string }
+export interface SystemCheck {
+  version: string; platform: string; install: 'package' | 'source';
+  worst: 'ok' | 'warn' | 'fail'; ok: boolean; items: SystemCheckItem[];
+}
+
 export interface StateEvent {
   type: 'state'; t: number; connected: boolean; sim: boolean; demo?: boolean; replay?: boolean; interface: string;
   backend?: string; fallback?: boolean; fallback_reason?: string;

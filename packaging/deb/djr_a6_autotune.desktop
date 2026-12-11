@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=DJR A6 Autotune
+GenericName=Servo tuning
+Comment=EtherCAT servo tuning for CiA402 drives
+Exec=/usr/bin/djr_a6_autotune
+Icon=djr_a6_autotune
+Terminal=false
+Categories=Development;Engineering;Electronics;
+Keywords=servo;ethercat;cia402;tuning;cnc;

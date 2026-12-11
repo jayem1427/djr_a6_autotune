@@ -1,0 +1,20 @@
+#!/bin/sh
+# DJR A6 Autotune: put back what the postinst changed. The user's setup,
+# backups and run history in their home folder are never touched.
+set -e
+GROUP=@GROUP@
+LIBDIR=@LIBDIR@
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+case "$1" in
+  remove|purge)
+    rm -f /etc/sudoers.d/djr_a6_autotune-bus
+    if getent group "$GROUP" >/dev/null; then
+      delgroup --system "$GROUP" >/dev/null 2>&1 || groupdel "$GROUP" 2>/dev/null || true
+    fi
+    rmdir "$LIBDIR" 2>/dev/null || true
+    if command -v update-desktop-database >/dev/null 2>&1; then
+      update-desktop-database -q /usr/share/applications 2>/dev/null || true
+    fi
+    ;;
+esac
+exit 0

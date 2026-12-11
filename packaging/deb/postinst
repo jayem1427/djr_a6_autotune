@@ -1,0 +1,60 @@
+#!/bin/sh
+# DJR A6 Autotune: the steps that need root, done once by the package.
+# Never touches /etc/ethercat.conf and never stops or starts an EtherCAT master.
+set -e
+GROUP=@GROUP@
+LIBDIR=@LIBDIR@
+LAUNCHER=$LIBDIR/djr_a6_autotune-launch
+CAPS=cap_net_raw,cap_net_admin,cap_sys_nice,cap_ipc_lock
+RULE=/etc/sudoers.d/djr_a6_autotune-bus
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+case "$1" in
+  configure) ;;
+  *) exit 0 ;;
+esac
+
+# 1. The group whose members may use real drives.
+if ! getent group "$GROUP" >/dev/null; then
+  addgroup --system "$GROUP" >/dev/null
+fi
+
+# 2. Capabilities on the launcher (not on Python): raw socket, promiscuous
+#    mode, real-time priority, locked memory. Only group members get them.
+chown root:root "$LAUNCHER"
+chmod 755 "$LAUNCHER"
+if ! setcap "$CAPS+p" "$LAUNCHER" 2>/dev/null; then
+  echo "djr-a6-autotune: could not set capabilities on $LAUNCHER (filesystem without"
+  echo "  extended attributes or mounted nosuid?). The simulator works; real drives will not."
+fi
+
+# 3. Bus handover helper: group members may run it as root with one of three fixed words.
+if visudo -cf /usr/share/djr_a6_autotune/djr_a6_autotune-bus.sudoers >/dev/null 2>&1 && [ -d /etc/sudoers.d ]; then
+  install -m 440 -o root -g root /usr/share/djr_a6_autotune/djr_a6_autotune-bus.sudoers "$RULE"
+else
+  echo "djr-a6-autotune: sudoers rule not installed (visudo refused it or /etc/sudoers.d is missing)."
+  echo "  The Take the bus / Give back buttons will not work."
+fi
+
+# 4. Byte-compile, so the app starts fast without writing into /usr as a user.
+@PYTHON@ -m compileall -q "$LIBDIR" >/dev/null 2>&1 || true
+
+# 5. Add the person who ran the install. Takes effect at the next start of the
+#    app: the launcher reads the group database, so no log out is needed.
+user=${SUDO_USER:-}
+if [ -z "$user" ] && [ -n "${PKEXEC_UID:-}" ]; then
+  user=$(getent passwd "$PKEXEC_UID" | cut -d: -f1)
+fi
+if [ -n "$user" ] && [ "$user" != root ] && getent passwd "$user" >/dev/null; then
+  if ! id -nG "$user" | tr ' ' '\n' | grep -qx "$GROUP"; then
+    adduser "$user" "$GROUP" >/dev/null && echo "djr-a6-autotune: added $user to the $GROUP group."
+  fi
+else
+  echo "djr-a6-autotune: to use real drives, add yourself to the group:"
+  echo "  sudo adduser YOUR_USER $GROUP"
+fi
+if command -v update-desktop-database >/dev/null 2>&1; then
+  update-desktop-database -q /usr/share/applications 2>/dev/null || true
+fi
+echo "djr-a6-autotune: installed. Try: djr_a6_autotune serve --sim    Check this PC: djr_a6_autotune check"
+exit 0

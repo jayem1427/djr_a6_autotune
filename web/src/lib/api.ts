@@ -1,4 +1,4 @@
-import type { Backup, BusHandover, CompareResult, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, TuneRequest } from './types';
+import type { Backup, BusHandover, CompareResult, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -30,6 +30,7 @@ export const api = {
   connect: (setup?: MachineSetup) => call<StateEvent>('POST', '/api/connect', setup),
   disconnect: () => call<StateEvent>('POST', '/api/disconnect'),
   status: () => call<StateEvent>('GET', '/api/status'),
+  systemCheck: () => call<SystemCheck>('GET', '/api/system/check'),
   busHandover: () => call<BusHandover>('GET', '/api/bus'),
   busTake: () => call<{ interface: string; handover: BusHandover }>('POST', '/api/bus/take'),
   busGive: () => call<{ handover: BusHandover }>('POST', '/api/bus/give'),

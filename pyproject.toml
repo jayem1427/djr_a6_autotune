@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "djr_a6_autotune"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Standalone EtherCAT servo tuning for CiA402 drives (StepperOnline A6-EC first)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -17,6 +17,9 @@ dev = ["pytest>=8", "pytest-asyncio>=0.23"]
 
 [project.scripts]
 djr_a6_autotune = "djr_a6_autotune.cli:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "djr_a6_autotune.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["djr_a6_autotune*"]
