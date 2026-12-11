@@ -303,14 +303,13 @@ Things to look at in each run's History page:
    "StepperOnline A6 400 W" (1.27 N·m, 0.59 × 10⁻⁴ kg·m²; the brake version is
    0.60). Save the setup.
 3. **Head to head on X** (Compare, Tuning engines): `ladder`,
-   `ladder_notch_limit`, `ladder_measured_inertia`. About 15 to 20 minutes.
-   **Pass:** three tunes in History, a verdict, drive back on its start.
-   Write down the C00.06 that `ladder_measured_inertia` measured: it should
-   be near what the mill has (100 to 160 %).
+   `ladder_notch_limit`, `ladder_yaskawa_limits`. About 15 to 20 minutes.
+   **Pass:** three tunes in History, a verdict that lists rest noise for
+   each, drive back on its start.
 4. Same on **Y** (the axis whose 3 ms integral is past Yaskawa's critical
    limit): add `ladder_critical_integral` as the third engine if you prefer.
-5. Optional: `serval_sweep` once, to see the simulator's verdict (it loses)
-   hold on real iron.
+5. `serval_sweep` and `ladder_measured_inertia` are not in the list: they
+   run on the simulator bench only ([ENGINES.md](ENGINES.md)).
 6. **Keep** the winner only after listening to it.
 
 ## Stage 10: hand back and check LinuxCNC

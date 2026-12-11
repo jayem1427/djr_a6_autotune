@@ -581,3 +581,17 @@ def test_head_to_head_tunes_each_engine_from_the_same_start(harness):
         h.svc.head_to_head("X", [{"algorithm": "ladder"}] * 4)
     with pytest.raises(BadRequest, match="same name"):
         h.svc.head_to_head("X", [{"algorithm": "ladder"}, {"algorithm": "ladder"}])
+
+
+def test_bench_only_engines_cannot_tune_a_machine(harness):
+    """Issue 3: serval's sweep and the inertia fit are baselines for the bench."""
+    h = harness().connect()
+    h.svc.arm("X")
+    ids = [a["id"] for a in h.svc.algorithms()]
+    assert "serval_sweep" not in ids and "ladder_measured_inertia" not in ids
+    for algo in ("serval_sweep", "ladder_measured_inertia"):
+        with pytest.raises(Exception, match="bench only"):
+            h.svc.start_tune(TuneRequest(axes=["X"], options={"algorithm": algo}))
+        with pytest.raises(Exception, match="unknown engine|bench only|not a known"):
+            h.svc.head_to_head("X", [{"algorithm": "ladder"}, {"algorithm": algo}], 1)
+    assert not h.svc.status()["tune"]["running"]

@@ -39,8 +39,72 @@ def test_inertia_fit_recovers_mass_friction_and_gravity():
     assert ratio == pytest.approx(100 * (j / 4e-5 - 1), rel=0.05)
 
 
-def test_both_engines_are_registered():
-    from djr_a6_autotune.engine.algorithms import available
+def test_both_engines_are_bench_only():
+    """Issue 3: neither may be picked for a run on a machine; the bench keeps them."""
+    from djr_a6_autotune.engine.algorithms import available, factory_for
 
     ids = [a["id"] for a in available()]
-    assert "serval_sweep" in ids and "ladder_measured_inertia" in ids
+    assert "serval_sweep" not in ids and "ladder_measured_inertia" not in ids
+    assert ids[0] == "ladder"
+    bench = [a["id"] for a in available(bench=True)]
+    assert "serval_sweep" in bench and "ladder_measured_inertia" in bench
+    for algo in ("serval_sweep", "ladder_measured_inertia"):
+        with pytest.raises(ValueError, match="bench only"):
+            factory_for(algo)
+        assert callable(factory_for(algo, bench=True))
+
+
+def _fit(m=0.05, accel_peak=1200.0, residual=0.5, condition=20.0):
+    return serval.InertiaFit(m, 0.02, 1.5, 0.0, 400, residual, condition, accel_peak)
+
+
+def test_a_sound_inertia_fit_is_accepted():
+    assert serval.inertia_fit_problem(_fit(), 140.0, 100.0) == ""
+
+
+@pytest.mark.parametrize(
+    "fit,ratio,drive,word",
+    [
+        (_fit(m=-0.004), -149.0, 100.0, "cannot be"),          # torque falls with acceleration
+        (_fit(m=0.02), -49.0, 100.0, "cannot be"),             # the mill's Y: less than the bare rotor
+        (_fit(m=0.0055, accel_peak=1200.0, residual=4.36), 60.0, 100.0, "poor"),  # the mill: 6.6 % against 4.36 %
+        (_fit(m=0.001, accel_peak=1200.0, residual=0.05), 120.0, 100.0, "too gentle"),  # 1.2 % torque
+        (_fit(m=0.02, residual=6.0), 120.0, 100.0, "poor"),    # 24 % against a 6 % residual
+        (_fit(condition=5000.0), 120.0, 100.0, "friction"),
+        (_fit(), 900.0, 100.0, "times away"),
+        (_fit(), 0.0, 600.0, "times away"),
+        (_fit(m=float("nan")), 100.0, 100.0, "not a number"),
+    ],
+)
+def test_an_impossible_or_weak_inertia_fit_is_refused(fit, ratio, drive, word):
+    assert word in serval.inertia_fit_problem(fit, ratio, drive)
+
+
+def test_a_negative_fit_gives_a_negative_ratio_not_its_mirror():
+    """The sign used to be dropped, which turned an impossible fit into a plausible one."""
+    assert serval.inertia_ratio_pct(_fit(m=-0.05), 1.27, 4e-5, 13107.2, 131072.0) < -100.0
+
+
+def test_the_engine_writes_nothing_from_a_fit_like_the_mills(rig):
+    """Run 20261209_023452_Y: the fit gave -49 % and 0 % was written. Now nothing is."""
+    from djr_a6_autotune.engine.algorithms import factory_for
+
+    r = rig("X")
+    engine = r.engine("X", options={"motor_rated_torque_nm": 1.27, "motor_rotor_inertia_kgm2": 4e-5})
+    engine = factory_for("ladder_measured_inertia", bench=True)(engine.cfg, r.io("X", engine.cfg))
+    serval_fit = serval.fit_inertia
+
+    def weak_fit(*a, **k):
+        fit = serval_fit(*a, **k)
+        return serval.InertiaFit(0.02 * abs(fit.torque_per_accel) / max(abs(fit.torque_per_accel), 1e-12),
+                                 fit.viscous, fit.coulomb, fit.offset, fit.samples, 4.36, fit.condition, 300.0)
+
+    serval.fit_inertia = weak_fit
+    try:
+        engine.run()
+    finally:
+        serval.fit_inertia = serval_fit
+    inertia = [e for e in engine.journal.events if e["phase"] == "inertia"]
+    assert [e["kind"] for e in inertia] == ["fit", "reject"], inertia
+    assert "C00.06 left at" in inertia[-1]["message"]
+    assert not [w for w in r.bus.sdo_write_log if (w[1], w[2]) == (0x2000, 0x07)]  # C00.06

@@ -124,13 +124,17 @@ branch, and the discussion is in
   never had to fire, and a faint ring could still be heard on every set,
   including the hand-made tune. Use the **conservative** profile, listen to
   the axis after every run, and press Undo if it whines or rings.
-- **Do not use the `ladder_measured_inertia` engine.** On the mill it fitted
-  an impossible inertia (-49 %), wrote 0 % to the drive, and the axis went
-  unstable before the engine put it back.
-- **A stop while the drive is being re-enabled can leave one parameter
-  changed.** The run's own restore missed a position gain it had just
-  written. After a stopped or failed run, check the gains on the Drive
-  parameters screen against the backup taken before the run.
+- **The `ladder_measured_inertia` engine is gone from the app.** On the mill
+  it fitted an impossible inertia (-49 %), wrote 0 % to the drive, and the
+  axis went unstable before the engine put it back. It and `serval_sweep`
+  now run on the simulator bench only, and the fit refuses to write a value
+  it cannot support. Not run on the mill since.
+- **Fixed, not yet run on the mill: a stop while the drive is being
+  re-enabled left one parameter changed.** The run's own restore missed a
+  position gain it had just written. The restore now covers a gain from the
+  moment its write is attempted. Until this has been seen on the machine,
+  after a stopped or failed run check the gains on the Drive parameters
+  screen against the backup taken before the run.
 - **Jog is too fast by default** once a LinuxCNC config is imported: "Slow"
   is 10 % of the axis' maximum speed
   ([issue 1](https://github.com/jayem1427/djr_a6_autotune/issues/1)).

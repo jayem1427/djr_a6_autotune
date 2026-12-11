@@ -260,7 +260,7 @@ def run_one(plant: Plant, algorithm: str, profile: str = "balanced",
     try:
         judge = Judge(machine)
         cfg, _ = config_for_axis(machine.axis, profile, False, {"settle_hold_s": 0.0, **SIM_MOTOR})
-        engine = factory_for(algorithm)(cfg, machine.io(cfg))
+        engine = factory_for(algorithm, bench=True)(cfg, machine.io(cfg))
         t0 = time.monotonic()
         result = engine.run()
         row: Dict[str, Any] = {
@@ -368,7 +368,7 @@ def to_markdown(report: Dict[str, Any]) -> str:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    known = [a["id"] for a in available()]
+    known = [a["id"] for a in available(bench=True)]
     ap = argparse.ArgumentParser(prog="python3 -m djr_a6_autotune.bench", description=__doc__.split("\n\n")[0])
     ap.add_argument("algorithms", nargs="*", help=f"engines to run (default: all). Known: {', '.join(known)}")
     ap.add_argument("--plants", default="", help="comma-separated plant names (default: all). "
@@ -379,7 +379,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--list", action="store_true", help="list engines and plants, then exit")
     args = ap.parse_args(argv)
     if args.list:
-        for a in available():
+        for a in available(bench=True):
             print(f"engine  {a['id']:<26} {a['name']}")
         for p in PLANTS:
             print(f"plant   {p.name:<26} {p.about}")
