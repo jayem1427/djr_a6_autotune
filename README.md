@@ -8,7 +8,7 @@ step, finds the resonance, sets a notch, and stops when the axis starts to
 ring. It tunes one axis at a time or several at once, and shows every move it
 made and why.
 
-![Tuning two axes: gain ladder, the move just measured, and its spectrum](docs/screenshots/10-tune-running-1920.png)
+![Tuning two axes: the live scope, the gain ladder and the move just measured](docs/screenshots/10-tune-running-1920.png)
 
 *Real data, replayed. The gains, scores and following-error traces in this
 picture were recorded on a real mill on 2026-11-27 by the Probe Basic tuner
