@@ -29,7 +29,6 @@
 
   let algos = $state<{ id: string; name: string; summary: string }[]>([]);
   api.algorithms().then((a) => (algos = a)).catch(() => {});
-  let confirmOpen = $state(false);
   let atMachine = $state(false);
   let startError = $state('');
   let starting = $state(false);
@@ -54,6 +53,7 @@
   let preselected = false;
   $effect(() => {
     live.status; // re-check on every state, even with nothing selected yet
+    if (!live.connected || !live.axes.length) return; // keep the remembered choice until there is a bus to check it against
     const good = (n: string) => !!live.axis(n) && live.axis(n)?.tunable !== false;
     let ok = cfg.axes.filter(good);
     // First visit: an axis that is already armed is one you mean to tune, and
@@ -67,6 +67,14 @@
       }
     }
     if (ok.length !== cfg.axes.length) cfg.axes = live.axes.map((a) => a.name).filter((n) => ok.includes(n));
+  });
+  $effect(() => { cfg.axes; if (live.connected) cfg.rememberAxes(); });
+  // The confirmation is for one run of one set of moves: it clears when the
+  // choice changes and after every run.
+  let agreedFor = '';
+  $effect(() => {
+    const key = `${cfg.axes.join(',')}|${cfg.mode}|${cfg.profile}|${cfg.dryRun}|${live.tune?.runId ?? ''}|${live.stopLatched}`;
+    if (key !== agreedFor) { agreedFor = key; atMachine = false; startError = ''; }
   });
   let armBusy = $state<Record<string, boolean>>({});
   let armError = $state<Record<string, string>>({});
@@ -139,8 +147,6 @@
 
   const toArm = $derived.by(() => { live.status; return cfg.axes.filter((n) => !live.axis(n)?.armed); });
 
-  function openConfirm() { atMachine = false; startError = ''; confirmOpen = true; }
-
   // Start arms the chosen axes that are not armed yet, then starts the run.
   // If either step is refused, the axes this press armed are disarmed again.
   async function start() {
@@ -154,7 +160,7 @@
         armedHere.push(name);
       }
       await api.tune(cfg.request());
-      confirmOpen = false;
+      atMachine = false;
     } catch (e) {
       startError = msg(e);
       for (const name of armedHere) { try { await api.disarm(name); } catch { /* reported by the axis row */ } }
@@ -395,13 +401,35 @@
         {#if blocker}
           <p>{blocker}</p>
         {:else}
-          <ul>
-            <li>{PROFILES.find((p) => p.id === cfg.profile)?.name}{cfg.axes.length > 1 ? (cfg.mode === 'sequential' ? ', one axis at a time' : ', all together') : ''}</li>
-            <li>{cfg.dryRun ? 'Dry run: nothing is written to the drives' : 'The current gains are backed up first'}</li>
-            <li>Stop or Esc halts everything at any moment</li>
+          <table class="data moves" aria-label="The moves of this run">
+            <thead><tr><th>Axis</th><th class="r">Test move</th><th class="r">Feed</th><th class="r">Never leaves</th></tr></thead>
+            <tbody>
+              {#each plan as p}
+                <tr>
+                  <td class="nm">{p.name}</td>
+                  <td class="r num">{p.stroke ? '+' + trim(p.stroke, 3) : 'auto'}<span class="unit">{unitLabel(p.unit)}</span>{#if p.cycles}<span class="unit">&times;</span>{p.cycles}{/if}</td>
+                  <td class="r num">{p.feed ? trim(p.feed, 0) : 'auto'}<span class="unit">{unitLabel(p.unit)}/min</span></td>
+                  <td class="r num">{num(p.travel[0], 1)} to {num(p.travel[1], 1, true)}<span class="unit">{unitLabel(p.unit)}</span></td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+          <ul class="facts">
+            <li>Distances are from where each axis sits now. {#if toArm.length}{toArm.join(', ')} {toArm.length === 1 ? 'is' : 'are'} switched on when you press Start.{' '}{/if}Each move is repeated for every gain step, for a few minutes per axis.</li>
+            <li>{PROFILES.find((p) => p.id === cfg.profile)?.name} profile{cfg.axes.length > 1 ? (cfg.mode === 'sequential' ? ', one axis at a time' : ', all axes together') : ''}.
+              {cfg.dryRun ? 'Dry run: nothing is written.' : 'Gains are written to the drives, which store them. A backup is saved first.'}</li>
+            {#each plan.filter((p) => p.vertical) as p}<li><strong>{p.name} is vertical.</strong> Make sure nothing is under the tool.</li>{/each}
+            {#each plan.filter((p) => p.short) as p}<li><strong>{p.name}: the stroke is longer than its positive travel.</strong> The engine shortens it or refuses.</li>{/each}
+            {#each plan.filter((p) => p.noLimit) as p}<li><strong>{p.name} has no limit input.</strong> Only the travel window protects it.</li>{/each}
+            {#each plan.filter((p) => !p.stroke) as p}<li>{p.name}: no stroke is set in Machine setup, so the engine picks its default for this axis.</li>{/each}
+            <li>Stop or Esc halts everything at any moment.</li>
           </ul>
+          <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> I am at the machine, the path is clear, and I can reach the E&#8209;stop.</label>
+          {#if startError}<p class="note error">{startError}</p>{/if}
         {/if}
-        <button class="btn primary big" onclick={openConfirm} disabled={!!blocker}>Review and start</button>
+        <button class="btn primary big" onclick={start} disabled={!!blocker || !atMachine || starting}>
+          {starting ? 'Starting…' : cfg.axes.length > 1 ? 'Start: the axes move now' : cfg.axes.length ? `Start: ${cfg.axes[0]} moves now` : 'Start'}
+        </button>
         <details class="steps-d">
           <summary>What happens during a run</summary>
           <ol class="steps">
@@ -424,40 +452,9 @@
   {/snippet}
 </Dialog>
 
-<Dialog bind:open={confirmOpen} title={cfg.axes.length === 1 ? `${cfg.axes[0]} is about to move` : `${cfg.axes.join(', ')} are about to move`}>
-  <table class="data">
-    <thead><tr><th>Axis</th><th class="r">Stroke</th><th class="r">Feed</th><th class="r">Cycles</th><th class="r">Never leaves</th></tr></thead>
-    <tbody>
-      {#each plan as p}
-        <tr>
-          <td class="nm">{p.name}</td>
-          <td class="r num">{p.stroke ? '+' + trim(p.stroke, 3) : 'auto'}<span class="unit">{unitLabel(p.unit)}</span></td>
-          <td class="r num">{p.feed ? trim(p.feed, 0) : 'auto'}<span class="unit">{unitLabel(p.unit)}/min</span></td>
-          <td class="r num">{p.cycles ?? 'auto'}</td>
-          <td class="r num">{num(p.travel[0], 1)} to {num(p.travel[1], 1, true)}<span class="unit">{unitLabel(p.unit)}</span></td>
-        </tr>
-      {/each}
-    </tbody>
-  </table>
-  <ul class="facts">
-    <li>Distances are from where each axis sits now. {#if toArm.length}{toArm.join(', ')} {toArm.length === 1 ? 'is' : 'are'} switched on when you press Start. {/if}Each move is repeated for every gain step, for a few minutes per axis.</li>
-    <li>{PROFILES.find((p) => p.id === cfg.profile)?.name} profile, {cfg.mode === 'sequential' ? 'one axis at a time' : 'all axes together'}.
-      {cfg.dryRun ? 'Dry run: nothing is written.' : 'Gains are written to the drives, which store them. A backup is saved first.'}</li>
-    {#each plan.filter((p) => p.vertical) as p}<li><strong>{p.name} is vertical.</strong> Make sure nothing is under the tool.</li>{/each}
-    {#each plan.filter((p) => p.short) as p}<li><strong>{p.name}: the stroke is longer than its positive travel.</strong> The engine shortens it or refuses.</li>{/each}
-    {#each plan.filter((p) => p.noLimit) as p}<li><strong>{p.name} has no limit input.</strong> Only the travel window protects it.</li>{/each}
-    {#each plan.filter((p) => !p.stroke) as p}<li>{p.name}: no stroke is set in Machine setup, so the engine picks its default for this axis.</li>{/each}
-  </ul>
-  <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> I am at the machine, the path is clear, and I can reach the E-stop.</label>
-  {#if startError}<p class="note error">{startError}</p>{/if}
-  {#snippet footer()}
-    <button class="btn" onclick={() => (confirmOpen = false)}>Back</button>
-    <button class="btn primary big" onclick={start} disabled={!atMachine || starting}>{starting ? 'Starting…' : 'Start: the axes move now'}</button>
-  {/snippet}
-</Dialog>
 
 <style>
-  .cfg { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr); gap: 28px; align-items: start; }
+  .cfg { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(340px, 1fr); gap: 28px; align-items: start; }
   :global(.dlg) .nm { font-size: 22px; font-weight: 600; line-height: 1; }
   .axl { display: grid; gap: 6px; margin-bottom: 8px; }
   .axrow {
@@ -496,7 +493,10 @@
     background: var(--well); border: 1px solid var(--ink-2); border-top: 6px solid var(--ink); border-radius: var(--r);
   }
   .ready h2 { font-size: 24px; line-height: 1.1; }
-  .ready ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--ink-2); }
+  .ready ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--ink-2); font-size: 15px; }
+  .moves .nm { font-size: 20px; font-weight: 600; line-height: 1; }
+  .moves { font-size: 14px; }
+  @media (max-width: 1100px) { .moves :global(th), .moves :global(td) { padding-left: 3px; padding-right: 3px; } .moves { font-size: 13px; } }
   .ready .btn.big { height: 52px; font-size: 20px; }
   .steps-d summary { cursor: pointer; color: var(--blue); width: max-content; }
   .steps { margin: 8px 0; padding-left: 22px; display: grid; gap: 5px; font-size: 15px; }

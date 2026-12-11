@@ -20,8 +20,15 @@ class SetupDraft {
 }
 export const setupDraft = new SetupDraft();
 
+function storedAxes(): string[] {
+  try { const v = JSON.parse(localStorage.getItem('a6.tuneAxes') ?? '[]'); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; }
+  catch { return []; }
+}
+
 class TuneConfig {
-  axes = $state<string[]>([]);
+  /** The axes ticked on the Tune screen. Remembered across visits, so a repeat run needs no choosing. */
+  axes = $state<string[]>(storedAxes());
+  rememberAxes() { try { localStorage.setItem('a6.tuneAxes', JSON.stringify(this.axes)); } catch { /* private mode */ } }
   mode = $state<TuneRequest['mode']>('sequential');
   profile = $state<TuneRequest['profile']>('balanced');
   dryRun = $state(false);

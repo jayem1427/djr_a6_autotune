@@ -103,14 +103,23 @@ when it is done. Compare, Jog, Drive parameters, Limits and History sit beside t
 tools. The rules the screens follow:
 
 - One main action per screen, in the same place (top right, or the centre of
-  an empty screen): Find drives, Continue to set up, Save and continue,
-  Review and start, Done.
+  an empty screen): Find drives, Save and continue, Start, Done.
 - No step that only repeats the one before it. Find drives connects when it
-  finds them. Save and continue goes on to Tune unless the save came back
-  with warnings to read. Start arms the chosen axes. A machine that was set
-  up before goes from Connect straight to Tune. A first run in the simulator
-  is 8 clicks from launch to a moving axis (it was 10), 6 once the machine is
-  set up. The count is checked by walking the screens, not by reading the code.
+  finds them and opens the next step by itself: Set up on a new machine, Tune
+  on one that is set up. It stays on Connect only when the scan found
+  something to look at (a drive the app cannot tune, a device that is not a
+  drive). Save and continue goes on to Tune unless the save came back with
+  warnings to read. Tune remembers the axes ticked last time. Start arms the
+  chosen axes.
+- The confirmation is on the Tune screen, not in a dialog: the table of
+  moves, what will be written, and the tick "I am at the machine, the path is
+  clear, and I can reach the E-stop". Start is disabled until it is ticked.
+  The tick clears after every run, when the axes, profile or dry run change,
+  and when a stop latches, so it is given fresh for each run.
+- Clicks from launch to a moving axis, counted by walking the screens in the
+  simulator: first run 5 (Find drives, Save and continue, tick the axis, the
+  confirmation, Start), or 6 when Set up has warnings to read. A machine that
+  is set up: 3 (Find drives, the confirmation, Start). It was 10 and 9.
 - Ask only what cannot be guessed. Everything else has a safe starting value
   and sits one click away, showing its current value while closed.
 - Plain words first, numbers behind them: "4.1x closer" before the gain
@@ -128,7 +137,7 @@ tools. The rules the screens follow:
 | Connect | `#/connect` | Step 1. **Find drives** scans each real network card in turn, stops at the first with a servo drive and connects to it (connecting makes the app the EtherCAT master; it enables no drive and changes no setting). Choosing a card by hand keeps a separate Connect key. The simulator and a manual card chooser are below it. The bus is drawn as a rail of drives in cable order. Identity numbers and bus health are behind *Show hardware details*; bus health is also in the chip in the top bar |
 | Set up | `#/setup` | Step 2. Offers a LinuxCNC import first (configs found on the PC are listed, `GET /api/import/linuxcnc/configs`). Per axis, three things are in view: the axis (name, drive, linear or rotary, scale with a calculator behind a disclosure), its travel window, and its limit switches with live lamps and a *Wired to* choice for a switch on another drive (`LimitInput.source_slave`). Motion limits, test move, following-error trip, direction and bus cycle are rows under *More settings* that show their value closed and open in place. A motor turned by hand marks its row "moving". A prompt when a change needs the bus reopened. Warnings from the service appear on the axis they belong to |
 | Jog | `#/jog` | Arm and disarm, position from origin on the travel dimension, step jogs, a live error/torque strip, and a single test move with its trace |
-| Tune | `#/tune` | Step 3. Choose axes in one list (an axis does not have to be armed: Start arms the chosen ones after the confirmation, and disarms them again if the run is refused), one at a time or all together when there are several, and one of three profiles in plain words with their numbers under *Advanced*; a confirmation that lists every move; then the live run: phase timeline per axis, gain ladder, last move, spectrum with resonance and notch, event log, Cancel; then one headline per axis, **Undo**, and the full before and after behind a disclosure |
+| Tune | `#/tune` | Step 3. Choose axes in one list (an axis does not have to be armed: Start arms the chosen ones after the confirmation, and disarms them again if the run is refused), one at a time or all together when there are several, and one of three profiles in plain words with their numbers under *Advanced*; the panel on the right lists every move and holds the at-the-machine tick and Start; then the live run: phase timeline per axis, gain ladder, last move, spectrum with resonance and notch, event log, Cancel; then one headline per axis, **Undo**, and the full before and after behind a disclosure |
 | Compare | `#/compare` | A/B. Pick an axis and two to four gain sets (what is on the drive, any backup, imported tuning-tab presets), run the same test move on each in both orders, read them side by side, Keep one. Details: [COMPARE.md](COMPARE.md) |
 | Drive parameters | `#/params` | The drive's parameter table by group with units and ranges. Edits collect in a diff, are confirmed, then written. Backups with restore |
 | Limits | `#/limits` | Every digital input as a lamp, which ones are limits, trip history, bus timing strip chart. On synthetic data there are buttons that stand in for pressing a switch |

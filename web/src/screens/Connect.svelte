@@ -157,7 +157,17 @@
       }
       await api.connect(base);
       await live.loadSetup();
+      onward();
     } catch (e) { connectError = msg(e); } finally { working = false; }
+  }
+
+  // Connected: go on to the next step without another click. Stay here only
+  // when the scan found something to look at first: a drive this app cannot
+  // tune, or a device that is not a drive.
+  function onward() {
+    const odd = (slaves ?? []).some((s) => !s.profile_id || s.profile_id === 'generic-cia402' || s.tunable === false);
+    if (odd || !live.setup?.axes.length) return;
+    location.hash = setUp ? '#/tune' : '#/setup';
   }
 
   async function disconnect() {

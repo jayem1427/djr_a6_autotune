@@ -83,6 +83,8 @@ async function main() {
       await click('Disconnect');
       await click('Look somewhere else');
       await click('No hardware here');
+      await page.getByText('Already run this machine').waitFor(); // connected, and moved on to Set up by itself
+      await go('connect');
       await page.getByText('Connected to 4 drives').waitFor();
       await sleep(600);
       await shot('02-connect');
@@ -158,10 +160,9 @@ async function main() {
       await page.getByLabel('Tune Y').check();
       await sleep(500);
       await shot('08-tune-setup');
-      await click('Review and start');
       await page.getByText('I am at the machine').click();
       await shot('09-tune-confirm');
-      await click('Start: the axes move now');
+      await page.getByRole('button', { name: /^Start: .* now$/ }).click();
       await page.getByText('Notch 3', { exact: false }).first().waitFor({ timeout: 60000 }).catch(() => {});
       await page.waitForFunction(() => /notch|Position gain\s*\d/.test(document.querySelector('.timeline')?.textContent ?? '') &&
         document.querySelector('li.now')?.textContent?.includes('Position'), null, { timeout: 60000 }).catch(() => {});
@@ -237,13 +238,14 @@ async function replayPass(browser, base, vp) {
   const click = (name, o = {}) => page.getByRole('button', { name, ...o }).first().click();
   const finished = async () => { await page.getByText('Run finished').waitFor({ timeout: 120000 }); await sleep(500); };
   const start = async () => {
-    await click('Review and start');
     await page.getByText('I am at the machine').click();
   };
 
   // The replay bus: the three drives of the mill the runs were recorded on
   await page.goto(base + '/');
   await click('Find drives');
+  await page.waitForURL(/#\/(setup|tune)/); // connected, and moved on by itself
+  await go('connect');
   await page.getByText('Connected to 3 drives').waitFor();
   await sleep(600);
   await shot('20-replay-connect');
@@ -263,7 +265,7 @@ async function replayPass(browser, base, vp) {
   await shot('08-tune-setup');
   await start();
   await shot('09-tune-confirm');
-  await click('Start: the axes move now');
+  await page.getByRole('button', { name: /^Start: .* now$/ }).click();
   await page.waitForFunction(() => document.querySelector('li.now')?.textContent?.includes('Position'), null, { timeout: 60000 });
   await sleep(1000);
   await shot('10-tune-running');
@@ -284,7 +286,7 @@ async function replayPass(browser, base, vp) {
   await page.getByLabel('Tune Z').check();
   await sleep(300);
   await start();
-  await click('Start: the axes move now');
+  await page.getByRole('button', { name: /^Start: .* now$/ }).click();
   await finished();
   await shot('11c-tune-finished-z');
   await click('Done');
