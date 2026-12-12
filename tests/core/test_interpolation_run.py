@@ -167,3 +167,43 @@ def test_demo_service_runs_the_mode():
     run = d.get_run(run_id)
     assert run["status"] == "dry_run"
     assert run["summary"]["X+Y"]["contour"]["ahead"] == "X"
+
+
+def test_interpolation_options_are_bounded(svc):
+    svc.arm("X")
+    svc.arm("Y")
+    for bad in (
+        {"scored_turns": 0}, {"scored_turns": 1000}, {"scored_turns": 1.5}, {"scored_turns": float("nan")},
+        {"feed_factors": []}, {"feed_factors": [1.0] * 7}, {"feed_factors": [0.0]}, {"feed_factors": [50.0]},
+        {"feed_factors": [float("nan")]}, {"feed_factors": "12"}, {"stroke": float("inf")}, {"feed": -1.0},
+        {"stroke": True},
+    ):
+        with pytest.raises(BadRequest):
+            svc.contour_plan(["X", "Y"], bad)
+        with pytest.raises(BadRequest):
+            svc.start_tune(TuneRequest(axes=["X", "Y"], mode="interpolation", options=bad))
+        assert not svc._tune.running
+
+
+def test_feed_cap_uses_the_runs_own_feed_factors(svc, monkeypatch):
+    from djr_a6_autotune.engine import interp_run
+
+    seen = []
+    real = interp_run.lag_feed_cap
+    monkeypatch.setattr(interp_run, "lag_feed_cap", lambda rows, factors=(1.0,): seen.append(list(factors)) or real(rows, factors))
+    svc.arm("X")
+    svc.arm("Y")
+    svc.contour_plan(["X", "Y"], {"stroke": 4.0, "feed_factors": [1.0, 3.0], "scored_turns": 1})
+    assert seen[-1] == [1.0, 3.0]
+
+
+def test_contour_plan_is_refused_while_a_run_is_in_progress(svc):
+    svc.arm("X")
+    svc.arm("Y")
+    svc._tune.running = True
+    try:
+        with pytest.raises(ServiceError, match="in progress"):
+            svc.contour_plan(["X", "Y"], FAST)
+    finally:
+        svc._tune.running = False
+    svc.contour_plan(["X", "Y"], FAST)

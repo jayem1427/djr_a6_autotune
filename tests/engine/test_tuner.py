@@ -214,8 +214,10 @@ def test_profiles_and_options():
     aggr, _ = config_for_axis(axis, "aggressive")
     assert cons.margin_ratio < aggr.margin_ratio and cons.speed_gain_max_hz < aggr.speed_gain_max_hz
     assert set(PROFILES) == {"conservative", "balanced", "aggressive"}
-    cfg, ignored = config_for_axis(axis, "balanced", options={"margin_ratio": 0.4, "nonsense": 1})
-    assert cfg.margin_ratio == 0.4 and ignored == ["nonsense"]
+    with pytest.raises(ValueError, match="unknown tuning option"):
+        config_for_axis(axis, "balanced", options={"margin_ratio": 0.4, "nonsense": 1})
+    cfg, ignored = config_for_axis(axis, "balanced", options={"margin_ratio": 0.4})
+    assert cfg.margin_ratio == 0.4 and ignored == []
     assert estimate_campaign_seconds(cfg) > 30
     with pytest.raises(ValueError):
         config_for_axis(axis, "reckless")

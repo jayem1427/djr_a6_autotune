@@ -46,7 +46,14 @@ Anyone who can reach the app can move the machine. The app listens on
 loopback (127.0.0.1) unless started with `--host`, refuses requests whose `Host` or `Origin` is not its
 own, and needs a session token on every request that moves an axis or writes
 to a drive or the bus. The token is new each time the app starts and is only
-handed to the app's own page. Tune, Compare and the test move also need the
+handed to the app's own page. The page also refuses to be shown inside
+another page's frame.
+
+Bound to one address (`--host 192.168.1.20`), the app answers that address
+and this PC's host names. Bound to every address (`--host 0.0.0.0`), it will
+not start unless you name what the other PC will type, with
+`--allowed-host mill-pc --allowed-host 192.168.1.20` (repeatable). Any other
+`Host` header gets a 403. Tune, Compare and the test move also need the
 "I am at the machine" confirmation. Stop works without the token, always.
 
 The token guards against a mistaken or misled program, such as another web

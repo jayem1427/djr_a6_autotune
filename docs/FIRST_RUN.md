@@ -197,7 +197,10 @@ standstill torque noise is above 10 % of rated torque, the drive is switched
 off again and the axis stays disarmed: its gains are probably far too high.
 Restore a backup or lower the gains on the Drive parameters screen with the
 drive off, then arm again. A vertical axis is not switched off (it could
-fall): the log warns instead. The 10 % is a first guess. A quiet axis on the
+fall): it stays armed with the warning on its row of the Jog screen. If the
+drive cannot be switched off, the app stops the bus and says the drive may
+still be powered: use the E-stop. Arm waits for nothing: it is refused while
+another axis moves. The 10 % is a first guess. A quiet axis on the
 mill reads 0.3 to 0.6 %, audible ringing 1.5 to 3 %; a drive that screams at
 enable has not been measured. Never tripped on a real drive yet.
 
@@ -358,12 +361,14 @@ stays at the E-stop.
    give X a second drive, drive 1, same way. Set the racking limit to 0.05 mm.
    Save; the bus reconnects.
 2. Arm X. **Pass:** both drives come on together; the X readout shows `rck`
-   near 0. Disarm. **Pass:** both go off.
+   near 0. Disarm. **Pass:** both go off. Arm refuses a pair whose two drives
+   hold different gains: restore a backup or Undo first.
 3. Jog X by 0.1 mm, then 1 mm, at 2 mm/s. **Pass:** the table moves on the
    diagonal, both readouts follow, racking stays a few µm.
 4. Write one gain on the Parameters page. **Pass:** the write goes through.
    The app reads both drives back after a write and says so if they differ.
-   Put the gain back from the automatic backup it took.
+   A write that fails on one drive switches both off. Put the gain back from
+   the automatic backup it took.
 5. Racking trip: set the racking limit to 0.005 mm, reconnect, arm, jog 5 mm
    at 10 mm/s. **Pass:** the bus stops with "racking slave 0/1" and both
    drives go off.

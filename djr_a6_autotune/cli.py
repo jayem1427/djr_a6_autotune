@@ -1,7 +1,7 @@
 """The ``djr_a6_autotune`` command.
 
     djr_a6_autotune                      start the app (local web UI in its own window)
-    djr_a6_autotune serve [--host H] [--port P] [--no-window] [--sim]
+    djr_a6_autotune serve [--host H] [--allowed-host NAME] [--port P] [--no-window] [--sim]
     djr_a6_autotune interfaces           list network interfaces the core can open
     djr_a6_autotune scan IFACE           list the drives on an interface
     djr_a6_autotune tune --axis X [--axis Y] [--simultaneous] [--profile P]
@@ -38,7 +38,11 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("check", help="check what real drives need on this PC (changes nothing)")
 
     serve = sub.add_parser("serve", help="start the web UI (default command)")
-    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--host", default="127.0.0.1",
+                       help="address to listen on (default 127.0.0.1, this PC only)")
+    serve.add_argument("--allowed-host", action="append", default=[], metavar="NAME",
+                       help="a host name or address other PCs use to reach this one (repeatable); "
+                            "needed with --host 0.0.0.0")
     serve.add_argument("--port", type=int, default=8765)
     serve.add_argument("--no-window", action="store_true", help="do not open a window")
     serve.add_argument("--sim", action="store_true", help="simulated drives only")
@@ -72,18 +76,26 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
-    service = AutotuneService(force_sim=getattr(args, "sim", False))
     try:
-        from .server.app import run  # noqa: PLC0415 - optional until the UI is used
+        from .server.app import allowed_hosts_for, run  # noqa: PLC0415 - optional until the UI is used
     except ImportError as exc:
         print(f"djr_a6_autotune: the web server is not available ({exc})", file=sys.stderr)
         return 2
+    host = getattr(args, "host", "127.0.0.1")
+    allowed = list(getattr(args, "allowed_host", None) or [])
+    try:
+        allowed_hosts_for(host, allowed)
+    except ValueError as exc:
+        print(f"djr_a6_autotune: {exc}", file=sys.stderr)
+        return 2
+    service = AutotuneService(force_sim=getattr(args, "sim", False))
     try:
         run(
             service,
-            host=getattr(args, "host", "127.0.0.1"),
+            host=host,
             port=getattr(args, "port", 8765),
             open_window=not getattr(args, "no_window", False),
+            allowed_hosts=allowed,
         )
     finally:
         service.close()
@@ -203,8 +215,10 @@ def _cmd_tune(args: argparse.Namespace) -> int:
                 print("not started")
                 return 1
         for name in args.axis:
-            service.arm(name)
+            out = service.arm(name) or {}
             armed.append(name)
+            if out.get("warning"):
+                print(f"warning: {out['warning']}", file=sys.stderr)
         service.start_tune(request)
         try:
             while not printer.done.wait(0.2):

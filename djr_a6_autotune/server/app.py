@@ -20,11 +20,12 @@ import hmac
 import html
 import math
 import secrets
+import socket
 import threading
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 from aiohttp import WSMsgType, web
 
@@ -361,16 +362,49 @@ def _route_key(request: web.Request):
     return (request.method, canonical)
 
 
-def _make_guard(bound_host: str):
+WILDCARD_HOSTS = {"0.0.0.0", "::", "[::]", ""}
+
+
+def allowed_hosts_for(bound_host: str, extra: Optional[Sequence[str]] = None) -> Set[str]:
+    """The Host header values the server answers (DNS rebinding guard).
+
+    Bound to loopback: the loopback names. Bound to one address: that
+    address and this PC's host names. Bound to every address (0.0.0.0, ::):
+    only with ``extra`` (``--allowed-host``) named, because the server cannot
+    know which names the other PCs will use. ``extra`` is always added.
+    Raises ValueError for a wildcard bind with no ``extra``.
+    """
+    names = {_host_only(h) for h in (extra or []) if h and h.strip()}
+    bound = (bound_host or "").strip().lower()
+    if bound in LOOPBACK_HOSTS:
+        return set(LOOPBACK_HOSTS) | names
+    if bound in WILDCARD_HOSTS:
+        if not names:
+            raise ValueError(
+                f"listening on every address ({bound_host or 'all'}) needs --allowed-host "
+                "with the name or address the other PC will type (repeatable). This server "
+                "moves machines: it only answers the names it is told."
+            )
+        return set(LOOPBACK_HOSTS) | names
+    out = {bound if ":" not in bound or bound.startswith("[") else f"[{bound}]"} | names
+    try:
+        hostname = socket.gethostname().lower()
+        out |= {hostname, socket.getfqdn().lower(), hostname.split(".")[0] + ".local"}
+    except OSError:
+        pass
+    return {h for h in out if h}
+
+
+def _make_guard(bound_host: str, allowed_hosts: Optional[Sequence[str]] = None):
     """This server moves machines. Refuse requests another web page could forge:
-    a Host header that is not ours (DNS rebinding, only checked when bound to
-    loopback) and cross-origin writes or WebSockets."""
-    check_host = bound_host in LOOPBACK_HOSTS
+    a Host header that is not ours (DNS rebinding) and cross-origin writes or
+    WebSockets. Which Host values count as ours: allowed_hosts_for()."""
+    allowed = allowed_hosts_for(bound_host, allowed_hosts)
 
     @web.middleware
     async def guard(request: web.Request, handler):
         host = request.headers.get("Host", "")
-        if check_host and _host_only(host) not in LOOPBACK_HOSTS:
+        if _host_only(host) not in allowed:
             return _error("Unexpected Host header", 403)
         origin = request.headers.get("Origin")
         is_ws = request.path == "/ws"
@@ -569,8 +603,9 @@ async def linuxcnc_configs(request):
 
 
 async def arm(request):
-    await _call(request, _svc(request).arm, _axis(request))
-    return _json({"ok": True})
+    out = await _call(request, _svc(request).arm, _axis(request))
+    warning = out.get("warning", "") if isinstance(out, dict) else ""
+    return _json({"ok": True, **({"warning": warning} if warning else {})})
 
 
 async def disarm(request):
@@ -884,7 +919,7 @@ def _static_handlers(static_dir: Path):
         text = text.replace("<head>", "<head>\n    " + meta, 1) if "<head>" in text else meta + text
         return web.Response(
             text=text, content_type="text/html",
-            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", **NO_FRAMES},
         )
 
     async def asset(request: web.Request) -> web.StreamResponse:
@@ -894,7 +929,7 @@ def _static_handlers(static_dir: Path):
             raise web.HTTPNotFound()
         hashed = rel.startswith("assets/")
         cache = "public, max-age=31536000, immutable" if hashed else "no-cache"
-        return web.FileResponse(path, headers={"Cache-Control": cache})
+        return web.FileResponse(path, headers={"Cache-Control": cache, **NO_FRAMES})
 
     return index, asset
 
@@ -904,8 +939,18 @@ def _static_handlers(static_dir: Path):
 # ---------------------------------------------------------------------------
 
 
-def create_app(service: Any, host: str = "127.0.0.1", static_dir: Optional[Path] = None) -> web.Application:
-    app = web.Application(middlewares=[_errors, _make_guard(host)], client_max_size=4 * 1024 * 1024)
+# No other page may show this one in a frame (a click on a hidden Arm or
+# Start button would move the machine).
+NO_FRAMES = {"X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'"}
+
+
+def create_app(
+    service: Any, host: str = "127.0.0.1", static_dir: Optional[Path] = None,
+    allowed_hosts: Optional[Sequence[str]] = None,
+) -> web.Application:
+    app = web.Application(
+        middlewares=[_errors, _make_guard(host, allowed_hosts)], client_max_size=4 * 1024 * 1024
+    )
     hub = EventHub(service)
     app[_SERVICE] = service
     app[_HUB] = hub
@@ -991,10 +1036,13 @@ def _open_ui(url: str) -> None:
         log.info("Open %s in a browser", url)
 
 
-def run(service: Any, host: str = "127.0.0.1", port: int = 8765, open_window: bool = True) -> None:
+def run(
+    service: Any, host: str = "127.0.0.1", port: int = 8765, open_window: bool = True,
+    allowed_hosts: Optional[Sequence[str]] = None,
+) -> None:
     """Serve the UI and block until interrupted (or until the window closes)."""
-    app = create_app(service, host=host)
-    shown = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+    app = create_app(service, host=host, allowed_hosts=allowed_hosts)
+    shown = "127.0.0.1" if host in WILDCARD_HOSTS else host
     url = f"http://{shown}:{port}/"
 
     webview = None
