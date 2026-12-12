@@ -4,6 +4,7 @@
   import { STATUS_TEXT, VERDICT_TEXT, dateTime, num, phaseOfLabel } from '../lib/fmt';
   import RunCharts from '../components/RunCharts.svelte';
   import SummaryTable from '../components/SummaryTable.svelte';
+  import ContourView from '../components/ContourView.svelte';
   import { withSteps } from '../lib/feedback.svelte';
   import type { Measurement, RunDetail, RunSummary, Unit } from '../lib/types';
 
@@ -80,7 +81,7 @@
               <tr class="pick" aria-selected={selectedId === r.run_id} onclick={() => (location.hash = `#/runs/${encodeURIComponent(r.run_id)}`)}>
                 <td>
                   <a class="num when" href="#/runs/{encodeURIComponent(r.run_id)}">{dateTime(r.started)}</a>
-                  <div class="small muted">{r.profile ?? ''}{r.mode === 'simultaneous' ? ', together' : ''}{r.parent_run ? ', re-tune' : ''}</div>
+                  <div class="small muted">{r.profile ?? ''}{r.mode === 'simultaneous' ? ', together' : r.mode === 'interpolation' ? ', path check' : ''}{r.parent_run ? ', re-tune' : ''}</div>
                 </td>
                 <td class="ax">{(r.axes ?? []).join(' ')}</td>
                 <td><span class="tag {statusClass(r.status)}">{STATUS_TEXT[r.status ?? ''] ?? r.status ?? 'unknown'}</span></td>
@@ -102,7 +103,7 @@
             <h2>Run <span class="num rid">{detail.run_id}</span></h2>
             <span class="tag {statusClass(detail.status)}">{STATUS_TEXT[detail.status ?? ''] ?? detail.status}</span>
             <span class="muted small">
-              {dateTime(detail.started)}{detail.machine ? `, ${detail.machine}` : ''}{detail.profile ? `, ${detail.profile} profile` : ''}{detail.mode === 'simultaneous' ? ', axes together' : ''}
+              {dateTime(detail.started)}{detail.machine ? `, ${detail.machine}` : ''}{detail.profile ? `, ${detail.profile} profile` : ''}{detail.mode === 'simultaneous' ? ', axes together' : detail.mode === 'interpolation' ? ', two axes together, measure only' : ''}
             </span>
           </div>
           {#if detail.parent_run || children.length}
@@ -111,7 +112,11 @@
               {#if children.length}Re-tuned in {#each children as c, i}{i ? ', ' : ''}<a class="num" href={runHref(c.run_id)}>{c.run_id}</a>{/each}.{/if}
             </p>
           {/if}
-          {#if detail.summary && Object.keys(detail.summary).length}
+          {#if detail.mode === 'interpolation'}
+            {@const pair = Object.values<any>(detail.summary ?? {})[0]}
+            {#if pair?.reason && pair.status !== 'dry_run'}<p class="note error">{pair.reason}</p>{/if}
+            <ContourView results={detail.contour?.results ?? []} report={detail.contour?.report ?? null} axes={detail.axes ?? []} unit={unitOf(detail.axes?.[0] ?? '')} />
+          {:else if detail.summary && Object.keys(detail.summary).length}
             <SummaryTable summary={detail.summary} {unitOf} order={axes} />
           {:else}
             <p class="muted">This run has no before and after summary.</p>

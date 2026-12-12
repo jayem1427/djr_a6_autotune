@@ -108,7 +108,7 @@ export interface SideSummary { gains: Record<string, number>; metrics: Metrics }
 export interface AxisSummary { before: any; after: any; notes?: string[]; status?: string; backup_before?: string | null }
 
 export interface TuneRequest {
-  axes: string[]; mode: 'sequential' | 'simultaneous';
+  axes: string[]; mode: 'sequential' | 'simultaneous' | 'interpolation';
   profile: 'conservative' | 'balanced' | 'aggressive'; dry_run: boolean; options: Record<string, any>;
   parent_run?: string; // the run whose marks set this run's limits
 }
@@ -118,7 +118,30 @@ export interface RunSummary {
   mode?: string; profile?: string; dry_run?: boolean; summary?: Record<string, AxisSummary>;
   request?: TuneRequest; machine?: string; parent_run?: string;
 }
-export interface RunDetail extends RunSummary { events?: any[]; measurements?: Measurement[]; feedback?: Mark[] }
+export interface RunDetail extends RunSummary {
+  events?: any[]; measurements?: Measurement[]; feedback?: Mark[];
+  contour?: { results: ContourResult[]; report: ContourReport | null; plan: ContourPlan | null };
+}
+
+/** One scored move of a two-axes-together run (engine/contour.measure_move). Lengths in mm, times in s. */
+export interface ContourResult {
+  kind: 'diagonal' | 'circle'; name: string; feed: number; feed_factor?: number; creep: boolean; scored: boolean;
+  contour_peak?: number; contour_rms?: number; shift?: number; predicted_shift?: number;
+  tau?: [number, number]; ahead?: string; radius_error_mean?: number;
+  trace: { step: number; cmd_x: number[]; cmd_y: number[]; pos_x: number[]; pos_y: number[] };
+}
+export interface ContourFeedRow {
+  feed: number; feed_factor?: number; diagonal_shift?: number; predicted_shift?: number;
+  circle_feed?: number; circle_peak?: number; circle_rms?: number; reversal_peak?: number;
+}
+export interface ContourReport {
+  axes: string[]; contour_peak: number; contour_rms: number; tau: [number, number];
+  ahead: string; feeds: ContourFeedRow[]; summary: string[]; linearity?: any;
+}
+export interface ContourPlan {
+  axes: string[]; unit: string; stroke: number; radius: number; feed: number; feed_factors: number[];
+  box: Record<string, [number, number]>; notes: string[]; duration_s: number; scored_moves?: number;
+}
 
 export interface ParamSchema { key: string; label: string; unit: string; min: number; max: number; group: string; writable: boolean; help: string }
 export interface Backup { id: string; created: string; label: string }

@@ -7,6 +7,8 @@
   import Dialog from '../components/Dialog.svelte';
   import RunCharts from '../components/RunCharts.svelte';
   import SummaryTable from '../components/SummaryTable.svelte';
+  import ContourView from '../components/ContourView.svelte';
+  import type { ContourPlan } from '../lib/types';
 
   const _props: { arg?: string } = $props();
 
@@ -47,6 +49,8 @@
   const setupOf = (name: string) => live.setup?.axes.find((a) => a.name === name);
   const run = $derived(live.tune);
   const running = $derived(!!run && !run.finished);
+  const runContour = $derived(run?.request?.mode === 'interpolation' || !!run?.contour.length);
+  const pairKey = $derived(run?.request?.axes?.join('+') ?? Object.keys(run?.progress ?? {}).find((k) => k.includes('+')) ?? '');
   const runAxes = $derived(run?.request?.axes ?? [...new Set([...Object.keys(run?.progress ?? {}), ...(run?.measurements ?? []).map((m) => m.axis)])]);
 
   // Keep the selection valid as the bus changes. An axis does not have to be
@@ -136,12 +140,33 @@
     cfg.axes = cfg.axes.includes(name) ? cfg.axes.filter((n) => n !== name) : live.axes.map((a) => a.name).filter((n) => n === name || cfg.axes.includes(n));
   }
 
+  // Two axes together: exactly two linear axes on different drives. Measure only.
+  const pairable = $derived.by(() => {
+    if (cfg.axes.length !== 2) return false;
+    const [a, b] = cfg.axes.map(setupOf);
+    return !!a && !!b && a.unit === 'mm' && b.unit === 'mm' && a.slave !== b.slave;
+  });
+  $effect(() => { if (cfg.mode === 'interpolation' && !pairable) cfg.mode = 'sequential'; });
+  const together = $derived(cfg.mode === 'interpolation' && pairable);
+  let cPlan = $state<ContourPlan | null>(null);
+  let cPlanError = $state('');
+  $effect(() => {
+    const axes = [...cfg.axes];
+    if (!together || !live.connected) { cPlan = null; cPlanError = ''; return; }
+    live.setup; // read again after a setup change
+    let gone = false;
+    api.contourPlan(axes).then((p) => { if (!gone) { cPlan = p; cPlanError = ''; } })
+      .catch((e) => { if (!gone) { cPlan = null; cPlanError = msg(e); } });
+    return () => { gone = true; };
+  });
+
   const showDrive = $derived.by(() => { live.axisNames; return live.axes.some((a) => a.profile_name); });
   const blocker = $derived(
     !live.connected ? 'Connect to a bus first.'
       : live.stopLatched ? 'A stop is latched. Clear it first.'
       : !live.axes.some((a) => a.tunable !== false) ? 'None of these drives has a gain map, so there is nothing to tune. They can still be jogged and monitored.'
       : !cfg.axes.length ? 'Choose the axes to tune.'
+      : together && cPlanError ? cPlanError
       : '',
   );
 
@@ -213,9 +238,11 @@
     <div class="runhead">
       <div class="title">
         {#if running}
-          <h1>Tuning {runAxes.join(', ')}</h1>
+          <h1>{runContour ? `Measuring ${runAxes.join(' and ')} together` : `Tuning ${runAxes.join(', ')}`}</h1>
           <p class="now">
-            {#if active && run.progress[active]}
+            {#if runContour && run.progress[pairKey]}
+              <strong>{pairKey}{run.progress[pairKey].of ? `, move ${run.progress[pairKey].step} of ${run.progress[pairKey].of}` : ''}.</strong> {say(run.progress[pairKey].message)}
+            {:else if active && run.progress[active]}
               <strong>{active}, {PHASE_TEXT[run.progress[active].phase]?.toLowerCase() ?? run.progress[active].phase}.</strong> {say(run.progress[active].message)}
             {:else if run.history === 'loading'}Reading the run so far.{:else}Starting.{/if}
           </p>
@@ -223,7 +250,7 @@
           <h1>Run finished <span class="tag big {statusClass(run.finished?.status)}">{STATUS_TEXT[run.finished?.status ?? ''] ?? run.finished?.status}</span></h1>
           <p class="now">
             {#if undone === run.runId}The gains from before the run are back on the drives.
-            {:else if run.finished?.status === 'dry_run'}Nothing was written to the drives.
+            {:else if run.finished?.status === 'dry_run' || runContour}Nothing was written to the drives.
             {:else if run.finished?.status === 'cancelled' || run.finished?.status === 'failed'}The gains from before the run are back on the drives.
             {:else}The new gains are stored on the drives.{/if}
             {#if run.finished?.error}<br />{run.finished.error}{/if}
@@ -233,12 +260,13 @@
       <dl class="clock">
         <div><dt>Elapsed</dt><dd class="num">{duration(elapsed)}</dd></div>
         {#if running && run.estimate}<div><dt>Estimate</dt><dd class="num">{duration(run.estimate)}</dd></div>{/if}
-        {#if run.request}<div><dt>Profile</dt><dd>{run.request.profile}{run.request.dry_run ? ', dry run' : ''}</dd></div>{/if}
+        {#if run.request && runContour}<div><dt>Mode</dt><dd>measure only</dd></div>
+        {:else if run.request}<div><dt>Profile</dt><dd>{run.request.profile}{run.request.dry_run ? ', dry run' : ''}</dd></div>{/if}
       </dl>
       {#if running}
         <button class="cancel" onclick={cancel} disabled={cancelling}>
           <span>Cancel run</span>
-          <small>stops the move, restores the gains</small>
+          <small>{runContour ? 'stops the move, both axes hold' : 'stops the move, restores the gains'}</small>
         </button>
       {:else}
         <div class="done-acts">
@@ -257,6 +285,22 @@
       <p class="note">Earlier steps of this run could not be read back. The whole run will be under History when it finishes.</p>
     {/if}
 
+    {#if runContour}
+      <section class="section">
+        <div class="section-head"><h2>Path from above</h2><span class="muted small">measure only, nothing is written</span></div>
+        <ContourView results={run.contour} report={run.finished?.summary?.[pairKey]?.contour ?? null} axes={runAxes} unit={live.unitOf(runAxes[0] ?? '')} />
+      </section>
+      <section class="section">
+        <h2>Event log</h2>
+        <div class="log short" bind:this={logEl} role="log" aria-label="Run events">
+          {#each lines as l}
+            <div class="ln {l.level}"><span class="num t">{clock(l.wall)}</span><span>{say(l.message)}</span></div>
+          {:else}
+            <p class="muted small">Waiting for the first event.</p>
+          {/each}
+        </div>
+      </section>
+    {:else}
     <div class="timeline" aria-label="Phases">
       {#each runAxes as ax}
         <div class="tl">
@@ -305,6 +349,7 @@
         </div>
       {/snippet}
     </RunCharts>
+    {/if}
   </div>
 {:else}
   <div class="page">
@@ -373,11 +418,21 @@
               <div class="seg" role="group" aria-label="Several axes">
                 <button aria-pressed={cfg.mode === 'sequential'} onclick={() => (cfg.mode = 'sequential')} title="Each axis is tuned in turn while the others hold still">One at a time</button>
                 <button aria-pressed={cfg.mode === 'simultaneous'} onclick={() => (cfg.mode = 'simultaneous')} title="All move in the same step, so a change on one that upsets another shows up">All together</button>
+                {#if pairable}
+                  <button aria-pressed={cfg.mode === 'interpolation'} onclick={() => (cfg.mode = 'interpolation')} title="Both axes trace lines and circles at once and the path error is measured. No gain is changed.">Two axes together (measure only)</button>
+                {/if}
               </div>
             </div>
           {/if}
         </section>
 
+        {#if together}
+        <section class="section">
+          <h2>What this run does</h2>
+          <p>Both axes trace diagonals and circles at once, slow creep passes first, then three feeds. It measures how far the tool strays from the commanded path and which axis trails the other. It changes no gain and writes nothing to the drives.</p>
+          <p class="small muted">Run it only after each axis has had a tune on its own.</p>
+        </section>
+        {:else}
         <section class="section">
           <h2>How far to push</h2>
           <div class="profs" role="radiogroup" aria-label="Profile">
@@ -424,12 +479,43 @@
             </div>
           </details>
         </section>
+        {/if}
       </div>
 
       <section class="ready">
-        <h2>{blocker ? 'Not ready yet' : cfg.axes.length === 1 ? `Ready to tune ${cfg.axes[0]}` : `Ready to tune ${cfg.axes.join(', ')}`}</h2>
+        <h2>{blocker ? 'Not ready yet' : together ? `Ready to measure ${cfg.axes.join(' and ')} together` : cfg.axes.length === 1 ? `Ready to tune ${cfg.axes[0]}` : `Ready to tune ${cfg.axes.join(', ')}`}</h2>
         {#if blocker}
           <p>{blocker}</p>
+        {:else if together}
+          {#if cPlan}
+            <table class="data moves" aria-label="The area each axis sweeps">
+              <thead><tr><th>Axis</th><th class="r">Sweeps from the start point</th></tr></thead>
+              <tbody>
+                {#each cPlan.axes as name}
+                  {@const bx = cPlan.box[name]}
+                  <tr>
+                    <td class="nm">{name}</td>
+                    <td class="r num">{num(bx?.[0], 2, true)} to {num(bx?.[1], 2, true)}<span class="unit">{cPlan.unit}</span></td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+            <p class="note warn"><strong>Both axes move at once, so the tool sweeps an area, not a line.</strong> Clear the whole box above.</p>
+            <ul class="facts">
+              <li>Measure only: nothing is written to the drives.</li>
+              <li>{cPlan.scored_moves ?? ''} scored moves at up to <span class="num">{num(cPlan.feed * Math.max(...cPlan.feed_factors), 1)}</span> {cPlan.unit}/s, about {duration(cPlan.duration_s)} of motion.</li>
+            </ul>
+            {#if cPlan.notes.length}
+              <details class="steps-d">
+                <summary>Moves made smaller or slower to fit ({cPlan.notes.length})</summary>
+                <ul class="facts">{#each cPlan.notes as n}<li>{n}</li>{/each}</ul>
+              </details>
+            {/if}
+          {:else}
+            <p class="muted">Working out the area the two axes sweep.</p>
+          {/if}
+          <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> I am at the machine, the whole box is clear, and I can reach the E&#8209;stop.</label>
+          {#if startError}<p class="note error">{startError}</p>{/if}
         {:else}
           <table class="data moves" aria-label="The moves of this run">
             <thead><tr><th>Axis</th><th class="r">Test move</th><th class="r">Feed</th><th class="r">Never leaves</th></tr></thead>
@@ -453,8 +539,8 @@
           <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> I am at the machine, the path is clear, and I can reach the E&#8209;stop.</label>
           {#if startError}<p class="note error">{startError}</p>{/if}
         {/if}
-        <button class="btn primary big" onclick={start} disabled={!!blocker || !atMachine || starting}>
-          {starting ? 'Starting…' : cfg.axes.length > 1 ? 'Start: the axes move now' : cfg.axes.length ? `Start: ${cfg.axes[0]} moves now` : 'Start'}
+        <button class="btn primary big" onclick={start} disabled={!!blocker || !atMachine || starting || (together && !cPlan)}>
+          {starting ? 'Starting…' : together ? 'Start: both axes move together now' : cfg.axes.length > 1 ? 'Start: the axes move now' : cfg.axes.length ? `Start: ${cfg.axes[0]} moves now` : 'Start'}
         </button>
         <details class="steps-d">
           <summary>What happens during a run</summary>
@@ -596,6 +682,7 @@
   .tl li .num { font-size: 12px; }
 
   .summary { margin-top: 2px; }
+  .log.short { height: 220px; }
   .log { height: 100%; overflow: auto; background: var(--well); border: 1px solid var(--edge); border-radius: var(--r); padding: 6px 10px; font-size: 14.5px; }
   .ln { display: grid; grid-template-columns: 62px 1fr; gap: 8px; padding: 1px 0; line-height: 1.3; }
   .ln .t { font-size: 12px; color: var(--ink-3); padding-top: 2px; }

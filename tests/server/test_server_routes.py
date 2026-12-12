@@ -491,3 +491,29 @@ def test_setup_with_a_second_drive_round_trips():
             bad["axes"][0]["followers"] = [{"slave": "one"}]
             await h.put("/api/setup", bad, expect=400)
     run(go())
+
+
+def test_two_axes_together_plan_and_run():
+    async def go():
+        async with Harness() as h:
+            await h.connect()
+            # before arming: the plan is from where the axes sit, as Start arms them there
+            first = await h.get("/api/contour/plan?axes=X,Y")
+            assert set(first["box"]) == {"X", "Y"}
+            for a in ("X", "Y"):
+                await h.post(f"/api/axes/{a}/arm")
+            plan = await h.get("/api/contour/plan?axes=X,Y")
+            assert set(plan["box"]) == {"X", "Y"} and plan["moves"]
+            await h.get("/api/contour/plan?axes=X", expect=400)
+            await h.get("/api/contour/plan?axes=X,A", expect=400)  # A is rotary
+            await h.post("/api/tune", {"axes": ["X", "Y"], "mode": "warp"}, expect=400)
+            out = await h.post("/api/tune", {"axes": ["X", "Y"], "mode": "interpolation",
+                                             "options": {"stroke": 4.0, "feed_factors": [1.0]}})
+            for _ in range(400):
+                runs = await h.get("/api/runs")
+                if runs and runs[0]["run_id"] == out["run_id"]:
+                    break
+                await asyncio.sleep(0.05)
+            run = await h.get(f"/api/runs/{out['run_id']}")
+            assert run["status"] == "dry_run" and run["contour"]["report"]["feeds"]
+    run(go())

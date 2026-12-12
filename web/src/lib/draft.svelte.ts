@@ -40,6 +40,8 @@ class TuneConfig {
   algorithm = $state('');
 
   request(): TuneRequest {
+    // Two axes together only measures: it takes no options and writes nothing.
+    if (this.mode === 'interpolation') return { axes: [...this.axes], mode: this.mode, profile: this.profile, dry_run: true, options: {} };
     const options: Record<string, any> = {};
     if (this.margin) options.margin = this.margin;
     if (this.repeats) options.repeats = this.repeats;

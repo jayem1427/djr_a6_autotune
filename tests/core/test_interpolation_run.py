@@ -1,0 +1,169 @@
+"""Two axes together (TuneRequest.mode = "interpolation") on the C simulator.
+
+Measure only: the run plays diagonals and circles on X and Y at once and
+must never write a drive parameter.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+
+import pytest
+
+from djr_a6_autotune import service as service_mod
+from djr_a6_autotune.bus import rt
+from djr_a6_autotune.contracts import AxisSetup, MachineSetup, TuneRequest
+from djr_a6_autotune.service import AutotuneService, BadRequest, ServiceError
+
+FAST = {"stroke": 4.0, "feed_factors": [1.0, 2.0], "scored_turns": 1}
+
+
+def _svc(tmp_path, monkeypatch, axes=None):
+    monkeypatch.setattr(service_mod, "linuxcnc_conflicts", lambda *a, **k: [])
+    s = AutotuneService(
+        bus_factory=lambda: rt.RtBus(sim_fast=True, rt_priority=0, lock_memory=False),
+        home=str(tmp_path / "home"),
+        disable_settle_s=0.0,
+    )
+    axes = axes or [AxisSetup("X", 0), AxisSetup("Y", 1), AxisSetup("Z", 2), AxisSetup("A", 3, unit="deg",
+                                                                                   counts_per_unit=364.0889)]
+    s.connect(MachineSetup(name="rig", interface="sim://a6x4", axes=axes))
+    return s
+
+
+@pytest.fixture
+def svc(tmp_path, monkeypatch):
+    s = _svc(tmp_path, monkeypatch)
+    yield s
+    s.close()
+
+
+def _keys(svc, axis):
+    return svc._rt[axis].profile.tuning.as_dict()
+
+
+def _run(svc, axes=("X", "Y"), options=None):
+    run_id = svc.start_tune(TuneRequest(axes=list(axes), mode="interpolation", options=dict(options or FAST)))
+    assert svc.wait_tune(120.0)
+    return svc.get_run(run_id)
+
+
+def test_measures_and_writes_nothing(svc):
+    before = {a: svc.read_params(a)["params"] for a in ("X", "Y")}
+    svc.arm("X")
+    svc.arm("Y")
+    events = []
+    svc.subscribe(events.append)
+    run = _run(svc)
+    assert run["status"] == "dry_run", run.get("error")
+    for a in ("X", "Y"):
+        assert svc.read_params(a)["params"] == before[a]
+    folder = run["files"]["dir"]
+    with open(os.path.join(folder, "contour.json"), encoding="utf-8") as fh:
+        data = json.load(fh)
+    assert data["report"]["contour_peak"] >= 0
+    csvs = [n for n in os.listdir(folder) if n.endswith(".csv")]
+    assert len(csvs) == len(data["plan"]["moves"])
+    report = run["summary"]["X+Y"]["contour"]
+    assert report["summary"][-2] == "Nothing was written to a drive."
+    assert run["contour"]["results"] and all(r["scored"] for r in run["contour"]["results"])
+    assert any(e.get("type") == "tune.contour" for e in events)
+    # both axes are back on their armed point and still enabled
+    for a in svc.status()["axes"][:2]:
+        assert a["armed"] and abs(a["cmd"]) < 1e-3
+
+
+def test_lag_difference_matches_the_prediction(svc):
+    kx, ky = _keys(svc, "X"), _keys(svc, "Y")
+    svc.write_params("X", {kx["pos_gain_rad_s"]: 120.0, kx["speed_ff_pct"]: 0.0})
+    svc.write_params("Y", {ky["pos_gain_rad_s"]: 40.0, ky["speed_ff_pct"]: 0.0})
+    svc.arm("X")
+    svc.arm("Y")
+    run = _run(svc)
+    assert run["status"] == "dry_run", run.get("error")
+    report = run["summary"]["X+Y"]["contour"]
+    assert report["ahead"] == "X"
+    feed = report["feeds"][-1]
+    assert feed["diagonal_shift"] == pytest.approx(feed["predicted_shift"], rel=0.3)
+    assert feed["diagonal_shift"] > 1e-3  # a real, visible error (micrometres)
+
+
+def test_refusals(svc):
+    svc.arm("X")
+    with pytest.raises((BadRequest, ServiceError)):
+        svc.start_tune(TuneRequest(axes=["X"], mode="interpolation"))
+    with pytest.raises((BadRequest, ServiceError), match="not armed"):
+        svc.start_tune(TuneRequest(axes=["X", "Y"], mode="interpolation"))
+    svc.arm("Y")
+    svc.arm("Z")
+    with pytest.raises(BadRequest):
+        svc.start_tune(TuneRequest(axes=["X", "Y", "Z"], mode="interpolation"))
+    svc.arm("A")
+    with pytest.raises(BadRequest, match="rotary"):
+        svc.start_tune(TuneRequest(axes=["X", "A"], mode="interpolation"))
+    with pytest.raises(BadRequest, match="only measures"):
+        svc.start_tune(TuneRequest(axes=["X", "Y"], mode="interpolation", options={"speed_gain_max_hz": 50}))
+    svc._bus.stop_all("test")
+    with pytest.raises(ServiceError, match="latched"):
+        svc.start_tune(TuneRequest(axes=["X", "Y"], mode="interpolation"))
+
+
+def test_wall_in_the_box_stops_the_creep_pass(svc):
+    svc.arm("X")
+    svc.arm("Y")
+    x0 = svc._bus.snapshot().axes[0].pos_counts
+    svc._bus.sim_set_param(0, "wall_pos", x0 + 1.0 * 13107.2)
+    events = []
+    svc.subscribe(events.append)
+    run = _run(svc)
+    assert run["status"] == "failed"
+    assert "obstruction" in run["error"].lower()
+    assert "creep" in run["error"]
+    assert not any(e.get("type") == "tune.contour" for e in events)  # nothing scored ran
+
+
+def test_cancel_leaves_both_axes_holding(svc):
+    svc.arm("X")
+    svc.arm("Y")
+    seen = threading.Event()
+    svc.subscribe(lambda e: seen.set() if e.get("type") == "tune.progress" and e.get("step") == 4 else None)
+    run_id = svc.start_tune(TuneRequest(axes=["X", "Y"], mode="interpolation", options=FAST))
+    assert seen.wait(60.0)
+    svc.cancel_tune()
+    assert svc.wait_tune(60.0)
+    assert svc.get_run(run_id)["status"] == "cancelled"
+    assert svc.wait_idle(10.0)
+    for a in svc.status()["axes"][:2]:
+        assert a["enabled"] and a["armed"]
+
+
+def test_plan_moves_nothing(svc):
+    svc.arm("X")
+    svc.arm("Y")
+    before = svc._bus.snapshot()
+    plan = svc.contour_plan(["X", "Y"])
+    assert set(plan["box"]) == {"X", "Y"}
+    assert plan["scored_moves"] == 12 and len(plan["moves"]) == 15
+    assert plan["duration_s"] > 0
+    after = svc._bus.snapshot()
+    assert [a.cmd_counts for a in after.axes[:2]] == [a.cmd_counts for a in before.axes[:2]]
+
+
+def test_demo_service_runs_the_mode():
+    from djr_a6_autotune.server.demo_service import DemoService
+
+    d = DemoService(step_s=0.0, autostart=False)
+    setup = d.get_setup()
+    setup.interface = "sim://a6x4"
+    d.connect(setup)
+    for a in ("X", "Y"):
+        d.arm(a)
+    plan = d.contour_plan(["X", "Y"])
+    assert plan["box"]["X"] and plan["scored_moves"] == 12
+    run_id = d.start_tune(TuneRequest(axes=["X", "Y"], mode="interpolation", options=FAST))
+    d._tune_thread.join(30)
+    run = d.get_run(run_id)
+    assert run["status"] == "dry_run"
+    assert run["summary"]["X+Y"]["contour"]["ahead"] == "X"
