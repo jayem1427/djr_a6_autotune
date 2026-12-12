@@ -53,7 +53,10 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: shellcheck
-        run: shellcheck packaging/install.sh packaging/djr_a6_autotune-bus core/build.sh
+        run: >
+          shellcheck packaging/install.sh packaging/djr_a6_autotune-bus core/build.sh
+          packaging/build-deb.sh packaging/deb/test-launcher.sh
+          packaging/deb/postinst packaging/deb/prerm packaging/deb/postrm
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -65,6 +68,56 @@ jobs:
           npm ci
           npm run check
           npm run build
+
+  deb:
+    name: Debian package (build, install, run, remove)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the package
+        run: packaging/build-deb.sh dist
+      - name: Capability launcher keeps its capabilities to itself
+        run: sudo packaging/deb/test-launcher.sh
+      - name: Install with apt, as a user would
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends ./dist/djr-a6-autotune_*.deb
+      - name: Installed command works (no compiler, no venv)
+        # A different folder, so nothing can be imported from the checkout.
+        working-directory: /tmp
+        run: |
+          djr_a6_autotune --version
+          djr_a6_autotune interfaces
+          djr_a6_autotune tune --sim --dry-run --axis X
+      - name: First-run check sees the capabilities, with no log out
+        working-directory: /tmp
+        run: |
+          id -nG | tr ' ' '\n' | grep -qx djr-a6-autotune && { echo "the shell already has the group: the test proves nothing"; exit 1; }
+          djr_a6_autotune check | tee check.txt
+          grep -q '\[  ok\] Open the EtherCAT port' check.txt
+          grep -q '\[  ok\] Real-time priority' check.txt
+          grep -q '\[  ok\] Locked memory' check.txt
+          grep -q '(package install)' check.txt
+          sudo visudo -c
+          sudo -n /usr/sbin/djr_a6_autotune-bus status
+      - name: Remove, and nothing is left behind
+        run: |
+          sudo apt-get purge -y djr-a6-autotune
+          left=0
+          for p in /usr/lib/djr_a6_autotune /usr/bin/djr_a6_autotune /usr/sbin/djr_a6_autotune-bus \
+                   /usr/share/djr_a6_autotune /etc/sudoers.d/djr_a6_autotune-bus \
+                   /usr/share/applications/djr_a6_autotune.desktop /etc/security/limits.d/99-djr_a6_autotune.conf; do
+            if [ -e "$p" ] || [ -L "$p" ]; then echo "left behind: $p"; left=1; fi
+          done
+          if getent group djr-a6-autotune; then echo "left behind: the group"; left=1; fi
+          sudo visudo -c
+          exit $left
+      - uses: actions/upload-artifact@v4
+        with:
+          name: djr-a6-autotune-deb
+          path: dist/*.deb
+          if-no-files-found: error
 
   windows:
     name: Windows core and tests

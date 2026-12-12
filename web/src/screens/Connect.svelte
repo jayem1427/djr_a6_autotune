@@ -4,7 +4,7 @@
   import { live } from '../lib/live.svelte';
   import { AXIS_NAMES, blankAxis, progress, scanCache } from '../lib/draft.svelte';
   import { hex, num, revision, trim } from '../lib/fmt';
-  import type { BusHandover, MachineSetup, NetInterface, Slave } from '../lib/types';
+  import type { BusHandover, MachineSetup, NetInterface, Slave, SystemCheck } from '../lib/types';
 
   const _props: { arg?: string } = $props();
 
@@ -31,6 +31,13 @@
   let poll: ReturnType<typeof setInterval> | undefined;
   const shared = $derived(!!handover?.supported && !!handover?.relevant);
   const blocked = $derived(shared && (handover?.holder === 'linuxcnc' || handover?.holder === 'master'));
+
+  // What real drives need from this PC (capabilities, real-time limits, ...). Read once.
+  let syscheck = $state<SystemCheck | null>(null);
+  const sysTodo = $derived((syscheck?.items ?? []).filter((i) => i.status !== 'ok'));
+  async function refreshSyscheck() {
+    try { syscheck = await api.systemCheck(); } catch { /* an older server: no check */ }
+  }
 
   async function refreshHandover() {
     try { handover = await api.busHandover(); } catch { /* an older server: no handover */ }
@@ -67,6 +74,7 @@
 
   onMount(async () => {
     refreshHandover();
+    refreshSyscheck();
     poll = setInterval(() => { if (!handing && !live.connected) refreshHandover(); }, 3000);
     try {
       interfaces = await api.interfaces();
@@ -261,6 +269,26 @@
         </div>
         <button class="btn" onclick={scan} disabled={!selected || scanning}>{scanning ? 'Looking…' : 'Look on this card'}</button>
       </details>
+
+      {#if sysTodo.length}
+        <details class="chooser syscheck" open={syscheck?.worst === 'fail'}>
+          <summary class:bad={syscheck?.worst === 'fail'}>
+            {syscheck?.worst === 'fail' ? 'This PC is not set up for real drives' : `This PC: ${sysTodo.length} ${sysTodo.length === 1 ? 'note' : 'notes'}`}
+          </summary>
+          <ul class="checks">
+            {#each sysTodo as c (c.id)}
+              <li>
+                <span class="tag" class:fail={c.status === 'fail'}>{c.status === 'fail' ? 'Missing' : 'Note'}</span>
+                <div>
+                  <strong>{c.label}.</strong> {c.detail}
+                  {#if c.fix}<code class="num fix">{c.fix}</code>{/if}
+                </div>
+              </li>
+            {/each}
+          </ul>
+          <button class="link" onclick={refreshSyscheck}>Check again</button>
+        </details>
+      {/if}
     </div>
   {:else}
     <div class="page-head found">
@@ -388,6 +416,12 @@
   .chooser summary { cursor: pointer; color: var(--ink-2); width: max-content; margin: 0 auto; font-size: 15.5px; }
   .chooser[open] summary { margin-bottom: 10px; }
   .chooser .btn { margin-top: 10px; }
+  .chooser summary.bad { color: var(--stop-deep); font-weight: 600; }
+  .checks { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; font-size: 15px; line-height: 1.35; }
+  .checks li { display: grid; grid-template-columns: 62px 1fr; gap: 10px; align-items: start; }
+  .checks .tag { font-size: 12.5px; font-weight: 600; text-align: center; padding: 2px 0; border-radius: var(--r); border: 1px solid var(--amber); color: var(--amber); }
+  .checks .tag.fail { border-color: var(--stop-deep); color: var(--stop-deep); }
+  .checks .fix { display: block; margin-top: 3px; padding: 4px 8px; background: var(--well); border: 1px solid var(--rule); border-radius: var(--r); font-size: 12.5px; overflow-x: auto; white-space: pre; user-select: all; }
   .found { align-items: center; }
   .found h1 { font-size: 30px; }
   .found a.btn { text-decoration: none; }

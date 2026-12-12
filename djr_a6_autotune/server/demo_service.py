@@ -602,6 +602,12 @@ class DemoService:
                     ax.setup = copy.deepcopy(a)
         return warnings
 
+    def system_check(self) -> Dict[str, Any]:
+        """Nothing to check: no hardware is involved."""
+        from .. import __version__  # noqa: PLC0415
+
+        return {"version": __version__, "platform": "demo", "install": "source", "worst": "ok", "ok": True, "items": []}
+
     def linuxcnc_configs(self) -> List[Dict[str, str]]:
         return [
             {"path": "/home/demo/linuxcnc/configs/ethercat_mill/ethercat_mill.ini", "name": "ethercat_mill", "machine": "Demo mill"},

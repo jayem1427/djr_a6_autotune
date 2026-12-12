@@ -1,0 +1,13 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: djr_a6_autotune
+Source: https://github.com/jayem1427/djr_a6_autotune
+
+Files: *
+Copyright: the DJR A6 Autotune authors
+License: GPL-3.0-or-later
+ The real-time core in this package is linked with SOEM
+ (https://github.com/OpenEtherCATsociety/SOEM), which is under the GPL.
+ The UI fonts carry their own open licences (see the project's docs/UI.md).
+ .
+ On Debian systems the full text of the GNU General Public License version 3
+ is in /usr/share/common-licenses/GPL-3.

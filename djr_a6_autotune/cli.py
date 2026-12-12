@@ -8,6 +8,8 @@
                   [--dry-run] [--sim] [--yes]
     djr_a6_autotune import-linuxcnc PATH [--save]
     djr_a6_autotune bus status|take|give  hand the EtherCAT port over from / back to LinuxCNC
+    djr_a6_autotune check                is this PC set up for real drives? Changes nothing
+    djr_a6_autotune --version
 
 ``tune`` runs headless on the saved setup (or the built-in simulated machine
 with ``--sim``): connect, arm the axes where they stand, tune, disarm.
@@ -29,7 +31,11 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="djr_a6_autotune", description="Standalone EtherCAT servo tuning for CiA402 drives."
     )
+    from . import __version__  # noqa: PLC0415
+
+    parser.add_argument("--version", action="version", version=f"djr_a6_autotune {__version__}")
     sub = parser.add_subparsers(dest="command")
+    sub.add_parser("check", help="check what real drives need on this PC (changes nothing)")
 
     serve = sub.add_parser("serve", help="start the web UI (default command)")
     serve.add_argument("--host", default="127.0.0.1")
@@ -295,6 +301,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             return _cmd_bus(args)
         if args.command == "import-linuxcnc":
             return _cmd_import(args)
+        if args.command == "check":
+            from . import syscheck  # noqa: PLC0415
+
+            result = syscheck.check()
+            print(syscheck.to_text(result))
+            return 0 if result["worst"] != "fail" else 1
     except ServiceError as exc:
         print(f"djr_a6_autotune: {exc}", file=sys.stderr)
         return 2

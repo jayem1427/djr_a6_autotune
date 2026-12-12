@@ -20,11 +20,12 @@ import subprocess
 import sys
 from typing import Dict, List, Optional
 
-HELPER = "/usr/local/sbin/djr_a6_autotune-bus"
+HELPER = "/usr/local/sbin/djr_a6_autotune-bus"  # packaging/install.sh --steps
+PACKAGE_HELPER = "/usr/sbin/djr_a6_autotune-bus"  # the .deb package
 SETUP_HINT = (
-    "The bus handover helper is not installed. One-time setup, in a terminal: "
-    "run `djr_a6_autotune/packaging/install.sh --steps` and do the step it prints "
-    "for the handover helper (two sudo commands)."
+    "The bus handover helper is not installed. Install the .deb package, or from a source "
+    "checkout run `packaging/install.sh --steps` and do the step it prints for the "
+    "handover helper (two sudo commands)."
 )
 
 
@@ -34,7 +35,10 @@ class HandoverError(RuntimeError):
 
 def helper_path() -> str:
     """The installed helper. ``DJR_A6_AUTOTUNE_BUS_HELPER`` overrides it (tests)."""
-    return os.environ.get("DJR_A6_AUTOTUNE_BUS_HELPER") or HELPER
+    override = os.environ.get("DJR_A6_AUTOTUNE_BUS_HELPER")
+    if override:
+        return override
+    return PACKAGE_HELPER if os.path.isfile(PACKAGE_HELPER) else HELPER
 
 
 def supported() -> bool:
@@ -96,7 +100,8 @@ def run(verb: str, timeout: float = 60.0) -> Dict[str, str]:
         if "password is required" in err or "not allowed" in err or "may not run" in err:
             raise HandoverError(
                 "sudo will not run the handover helper without a password. " + SETUP_HINT
-                + " You also have to be in the `realtime` group."
+                + " You also have to be in the app's group (`djr-a6-autotune` with the package, "
+                "`realtime` with a source install)."
             )
         raise HandoverError(err.splitlines()[-1] if err else f"the handover helper failed (exit {proc.returncode})")
     return out

@@ -435,6 +435,16 @@ async def bus_give(request):
     return _json(await _call(request, fn))
 
 
+async def system_check(request):
+    """What real drives need from this PC, each as ok / warn / fail. Reads only."""
+    fn = getattr(_svc(request), "system_check", None)
+    if fn is None:
+        from .. import syscheck  # noqa: PLC0415
+
+        fn = syscheck.check
+    return _json(await _call(request, fn))
+
+
 async def status(request):
     return _json(await _call(request, _svc(request).status))
 
@@ -725,6 +735,7 @@ def create_app(service: Any, host: str = "127.0.0.1", static_dir: Optional[Path]
     r.add_post("/api/connect", connect)
     r.add_post("/api/disconnect", disconnect)
     r.add_get("/api/status", status)
+    r.add_get("/api/system/check", system_check)
     r.add_get("/api/bus", bus_handover)
     r.add_post("/api/bus/take", bus_take)
     r.add_post("/api/bus/give", bus_give)

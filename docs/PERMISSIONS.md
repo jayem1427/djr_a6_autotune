@@ -5,6 +5,43 @@ things from the operating system: a raw socket on the EtherCAT network port,
 and (for good timing) real-time scheduling. DJR A6 Autotune does not need to run as
 root and should not.
 
+## With the .deb package: nothing to do
+
+The package does the root steps itself and needs no log out
+([INSTALL.md](INSTALL.md) lists what it changes). How it gives the app its
+rights, so you can judge it:
+
+- The four capabilities in the table below sit on one small program,
+  `/usr/lib/djr_a6_autotune/djr_a6_autotune-launch`, not on Python. It starts
+  exactly one thing: `/usr/bin/python3 -I /usr/lib/djr_a6_autotune/launch.py`,
+  both owned by root.
+- Only members of the `djr-a6-autotune` group get the capabilities. The
+  launcher looks the group up when it starts, so adding someone works at once.
+  Anyone else gets the app without them: the simulator works, real drives do
+  not.
+- Nothing of the caller's reaches Python as code. The environment is rebuilt
+  from a short list (display, language, home), so `PYTHONPATH`, `LD_PRELOAD`,
+  GTK and Qt module paths and the app's own `DJR_A6_AUTOTUNE_*` overrides are
+  dropped. `-I` makes Python ignore the working folder and the user's own
+  packages. Arguments come after the script name, so none is read as a Python
+  option.
+- The app's first act is to stop passing the capabilities on. A browser, the
+  web view's helper processes and `sudo` for the bus helper start with none.
+- Another program of yours cannot attach a debugger to the running app: the
+  kernel refuses that for a process with more capabilities than the debugger.
+- What it does not stop: a program already running as a group member can use
+  the app itself, through its local web API. So group membership means "may
+  move this machine". It also has not been reviewed by anyone outside this
+  project.
+- The bus handover helper is the same script as below, in `/usr/sbin`, and the
+  sudoers rule names the `djr-a6-autotune` group instead of `realtime`.
+
+`packaging/deb/test-launcher.sh` tests all of this (run in CI): a member gets
+the capabilities, a child process and an outsider get none, and code planted
+in the environment, the working folder and the arguments does not run.
+
+Everything below describes the source install, and what the pieces are.
+
 ## Before anything else: one master at a time
 
 DJR A6 Autotune is its own EtherCAT master. It cannot share the port with
@@ -153,10 +190,7 @@ Trade-offs you should know about:
 | `sudo djr_a6_autotune` | Nothing to set up | The web server, the browser-facing code and every dependency run as root. Not recommended |
 | `systemd` unit with `AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN CAP_SYS_NICE CAP_IPC_LOCK`, `User=you`, `LimitRTPRIO=90`, `LimitMEMLOCK=infinity` | No capability on any file; easy to switch on and off; clean logs | Needs a unit file; started with `systemctl`, not from a terminal |
 | One-off: `sudo capsh --caps='cap_net_raw,cap_net_admin,cap_sys_nice,cap_ipc_lock+eip cap_setpcap,cap_setuid,cap_setgid+ep' --keep=1 --user=$USER --addamb=cap_net_raw,cap_net_admin,cap_sys_nice,cap_ipc_lock -- -c 'djr_a6_autotune'` | No permanent change | Long command, needs `sudo` each time |
-| A small separate helper binary that holds the capability | The capability is on a tiny program, not on Python | Not built: the core is a library loaded into the Python process today |
-
-If DJR A6 Autotune is later packaged for other people, the systemd unit is the one to
-ship.
+| A small launcher that holds the capabilities and starts Python with them (what the .deb package does, see the top of this page) | No capability on Python, no log out, limited to a group | One more program to trust |
 
 ### Checking
 
