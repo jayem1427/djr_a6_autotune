@@ -455,3 +455,20 @@ def test_system_check_route():
             assert {"version", "platform", "install", "worst", "ok", "items"} <= set(out)
             assert out["ok"] is True and out["items"] == []  # the demo has no hardware to check
     run(go())
+
+
+def test_connect_with_a_partial_body_changes_nothing():
+    """Issue #2: {"interface": ...} plus anything else once saved an empty machine."""
+    async def go():
+        async with Harness() as h:
+            before = await h.get("/api/setup")
+            for body in ({"interface": "enp3s0", "name": "x"}, {"name": "x"}, {"interface": ""}, [1]):
+                err = await h.post("/api/connect", body, expect=400)
+                assert "error" in err
+                assert await h.get("/api/setup") == before
+                assert (await h.get("/api/status"))["connected"] is False
+            st = await h.post("/api/connect", {"interface": "enp3s0"})
+            assert st["connected"] and [a["name"] for a in st["axes"]] == ["X", "Y", "Z", "A"]
+            after = await h.get("/api/setup")
+            assert [a["name"] for a in after["axes"]] == ["X", "Y", "Z", "A"] and after["interface"] == "enp3s0"
+    run(go())

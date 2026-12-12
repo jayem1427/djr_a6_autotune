@@ -30,7 +30,7 @@ class TuneConfig {
   axes = $state<string[]>(storedAxes());
   rememberAxes() { try { localStorage.setItem('a6.tuneAxes', JSON.stringify(this.axes)); } catch { /* private mode */ } }
   mode = $state<TuneRequest['mode']>('sequential');
-  profile = $state<TuneRequest['profile']>('balanced');
+  profile = $state<TuneRequest['profile']>('conservative');
   dryRun = $state(false);
   margin = $state<number | null>(null);
   repeats = $state<number | null>(null);

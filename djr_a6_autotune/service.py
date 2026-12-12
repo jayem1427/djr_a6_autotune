@@ -55,6 +55,7 @@ from .engine.config import PROFILES, config_for_axis, estimate_campaign_seconds
 from .engine.io import StandaloneTuneIO, wait_play
 from .engine.journal import jsonable
 from .engine.simultaneous import Member, SimultaneousCoordinator
+from .engine.tracking import rest_torque_noise
 from .engine.trajectory import scurve_move
 from .engine.tuner import Measurement, OneClickResult, OneClickTuner
 
@@ -66,6 +67,15 @@ IGH_DEVICE = "/dev/EtherCAT0"
 # Stop button: how long to wait for every axis to finish its decel ramp
 # before the drives are switched off anyway.
 STOP_SETTLE_S = 1.0
+# Jog: slow unless a speed is given, and never above this share of the axis maximum.
+JOG_DEFAULT_SPEED = 2.0  # axis units per second (mm/s, deg/s)
+JOG_MAX_FRACTION = 0.25
+# Check at enable: standstill torque noise (engine/tracking.py rest_torque_noise,
+# % of rated torque) above which a drive that was just armed is switched off
+# again. The mill's quiet axes read 0.3 to 0.6 %, audible ringing 1.5 to 3 %.
+# The scream of far too high gains was never measured: 10 % is a first guess.
+ARM_NOISE_LIMIT_PCT = 10.0
+ARM_NOISE_WATCH_S = 0.5
 LIMIT_ESCAPE_DISTANCE = 5.0  # axis units a creep jog may travel with the switch still active
 # Command travel per 20 ms window below which the stall detector does not judge
 # an axis (axis units). 0.005 is 0.25 units/s.
@@ -613,12 +623,27 @@ class AutotuneService:
             raise ServiceError(coexistence_error(conflicts))
 
     def connect(self, setup: Optional[MachineSetup] = None) -> None:
+        """Open the bus. ``setup`` is a whole machine setup, ``{"interface": name}``
+        alone (the saved setup on that port), or None (the saved setup)."""
         if setup is not None and not isinstance(setup, MachineSetup):
-            setup = setup_from_dict(dict(setup))
+            data = dict(setup)
+            if set(data) == {"interface"}:
+                name = data["interface"]
+                if not isinstance(name, str) or not name:
+                    raise BadRequest("interface must be the name of a network interface")
+                setup = dataclasses.replace(self._setup, interface=name)
+            else:
+                setup = setup_from_dict(data)
         with self._lock:
             if self._connected:
                 raise ServiceError("already connected: disconnect first")
             if setup is not None:
+                if not setup.axes:
+                    # Never save a machine with no axes over the saved one.
+                    raise ServiceError(
+                        "no axes configured: connect needs a setup with at least one axis, "
+                        'or only {"interface": "<name>"} to use the saved setup. Nothing was saved.'
+                    )
                 self.put_setup(setup)
             setup = self._setup
             if not setup.interface:
@@ -1086,7 +1111,64 @@ class AutotuneService:
 
     # -------------------------------------------------------- manual control
 
-    def arm(self, axis: str) -> None:
+    def _arm_noise_check(
+        self, setup: AxisSetup, rt: _AxisRuntime, limit_pct: Optional[float]
+    ) -> None:
+        """Listen to a drive that was just switched on, and switch it off again
+        if it screams.
+
+        Gains that are far too high make a drive oscillate the moment it is
+        enabled, before any move could be measured. This watches the standstill
+        torque for ARM_NOISE_WATCH_S with the tuner's rest-noise measure
+        (engine/tracking.py) and refuses the arm above the limit. A vertical
+        axis is left powered (it could fall) and only warned about.
+        """
+        limit = ARM_NOISE_LIMIT_PCT if limit_pct is None else float(limit_pct)
+        if not limit > 0:
+            return
+        bus, name = self._bus, setup.name
+        try:
+            capture = bus.capture(ARM_NOISE_WATCH_S, [setup.slave])
+            tq = np.asarray(rt.profile.torque_pct(np.asarray(capture.torque[setup.slave], dtype=float)))
+            t = np.asarray(capture.t, dtype=float)
+            fs = 1.0 / float(np.median(np.diff(t))) if t.size > 2 else 1e6 / self._setup.cycle_us
+            # The command stands still for the whole capture.
+            noise = rest_torque_noise(np.zeros(tq.size), tq, fs)
+        except Exception as exc:  # noqa: BLE001 - the check must never block arming by failing
+            self._log("warn", f"axis {name}: could not check the torque noise after enable ({exc})")
+            return
+        if noise is None or noise <= limit:
+            return
+        what = (
+            f"axis {name} is noisy at standstill: torque noise {noise:.1f} % of rated, "
+            f"limit {limit:g} %. Its gains are probably far too high."
+        )
+        fix = (
+            "Restore a backup or lower the gains on the Parameters page with the drive off, "
+            "then arm again."
+        )
+        if setup.vertical:
+            self._log(
+                "error",
+                f"{what} It is vertical, so it was left powered and armed. Disarm it by hand "
+                f"if it is supported. {fix}",
+            )
+            return
+        try:
+            bus.disable(setup.slave)
+            bus.set_soft_limits(setup.slave, None, None)
+        except Exception as exc:  # noqa: BLE001
+            self._log("error", f"axis {name}: could not switch the noisy drive off: {exc}")
+        rt.zero_counts = rt.origin_counts if rt.origin_counts is not None else rt.zero_counts
+        rt.armed = False
+        rt.origin_counts = None
+        rt.error = f"switched off after enable: torque noise {noise:.1f} % (limit {limit:g} %)"
+        self._log("error", f"{what} The drive was switched off again.")
+        raise ServiceError(f"{what} The drive was switched off again. {fix}")
+
+    def arm(self, axis: str, noise_limit_pct: Optional[float] = None) -> None:
+        """Enable the drive and make this spot the origin. ``noise_limit_pct``
+        overrides ARM_NOISE_LIMIT_PCT for this call (0 = no check)."""
         setup, rt, bus = self._require(axis)
         self._no_tune()
         self._no_readout()
@@ -1131,6 +1213,7 @@ class AutotuneService:
         rt.origin_counts = origin
         rt.armed = True
         rt.error = ""
+        self._arm_noise_check(setup, rt, noise_limit_pct)
         limits = self._limit_state(setup, a, {x.position: x for x in self._bus.snapshot().axes})
         if limits["neg"] or limits["pos"]:
             self._log(
@@ -1176,8 +1259,11 @@ class AutotuneService:
                 f"jog to {target:.3f} {setup.unit} is outside the travel window "
                 f"[{lo:g}, {hi:g}] (now at {pos:.3f})"
             )
-        v = abs(float(speed)) if speed else 0.1 * setup.max_vel
-        v = min(v, setup.max_vel)
+        # Slow unless asked, and never fast: the app has no homing and no
+        # idea what is next to the axis.
+        cap = JOG_MAX_FRACTION * setup.max_vel
+        v = abs(float(speed)) if speed else JOG_DEFAULT_SPEED
+        v = min(v, cap)
         limits = self._limit_state(setup, a, {x.position: x for x in snap.axes})
         if limits["neg"] and limits["pos"]:
             v = min(v, self._creep_speed(setup))

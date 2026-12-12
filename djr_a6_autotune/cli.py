@@ -51,7 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     tune = sub.add_parser("tune", help="tune one or more axes without the UI")
     tune.add_argument("--axis", action="append", required=True, help="axis name (repeatable)")
     tune.add_argument("--simultaneous", action="store_true", help="tune the axes in lockstep")
-    tune.add_argument("--profile", default="balanced",
+    tune.add_argument("--profile", default="conservative",
                       choices=("conservative", "balanced", "aggressive"))
     tune.add_argument("--dry-run", action="store_true",
                       help="measure the baseline only, write nothing")

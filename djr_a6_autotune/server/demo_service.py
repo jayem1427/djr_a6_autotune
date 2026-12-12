@@ -679,7 +679,7 @@ class DemoService:
             if ax.limits[side]:
                 raise RuntimeError(f"{axis} {side} limit input is active. Jog the other way.")
             ax.target = target
-            ax.speed = min(abs(speed) if speed else s.max_vel * 0.1, s.max_vel)
+            ax.speed = min(abs(speed) if speed else 2.0, 0.25 * s.max_vel)  # as service.jog
             ax.busy = True
 
     def stop(self) -> None:

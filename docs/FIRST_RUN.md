@@ -192,6 +192,15 @@ From here on use the app (`djr_a6_autotune`), connected to the real port. Start 
 the following error stays at a few counts, no sound. Disarm, and the drive
 goes back to "switched on disabled".
 
+Arming listens for half a second after the drive switches on. If the
+standstill torque noise is above 10 % of rated torque, the drive is switched
+off again and the axis stays disarmed: its gains are probably far too high.
+Restore a backup or lower the gains on the Drive parameters screen with the
+drive off, then arm again. A vertical axis is not switched off (it could
+fall): the log warns instead. The 10 % is a first guess. A quiet axis on the
+mill reads 0.3 to 0.6 %, audible ringing 1.5 to 3 %; a drive that screams at
+enable has not been measured. Never tripped on a real drive yet.
+
 The core latches the command to the actual position on the cycle it enables
 and never copies feedback into the command of an enabled drive.
 
@@ -203,7 +212,8 @@ that it does not drop on disarm. Stop here if it does.
 One axis at a time, A first.
 
 1. Jog the smallest step (0.1 mm or less) at low speed, away from the nearest
-   end. **Pass:** it moves the right distance in the right direction, and the
+   end. Each axis has its own step and speed; they start at 0.1 mm and 2 mm/s
+   (2 °/s on A). The fastest jog is a quarter of the axis maximum. **Pass:** it moves the right distance in the right direction, and the
    plot shows position following command.
 2. Press Stop during a longer slow move. **Pass:** a smooth ramp to rest,
    then the drive switches off (the motor goes free) and the axis shows
@@ -272,7 +282,7 @@ message: it says where, and whether the axis hit something.
 
 1. **Dry run on A, then X** (Tune, tick "Dry run"). **Pass:** baseline
    measured, nothing written, drive values unchanged.
-2. **Real run on A**, default engine (Gain ladder), balanced. **Pass:**
+2. **Real run on A**, default engine (Gain ladder), conservative (the default). **Pass:**
    finishes, the speed feedforward phase runs first, and the drive's
    following-error window (0x6065) is back to 0.5 mm (A: 10°) afterwards.
 3. **Real run on X.** Same checks. Listen during the speed ladder.

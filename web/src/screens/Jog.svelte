@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  // Step and speed chosen per axis. Kept while the app is open, never saved.
+  const picked = $state<Record<string, { step?: number; speed?: number }>>({});
+</script>
+
 <script lang="ts">
   import { api, measurementsOf, msg } from '../lib/api';
   import { live } from '../lib/live.svelte';
@@ -11,10 +16,26 @@
   const _props: { arg?: string } = $props();
 
   const STEPS = [0.01, 0.1, 1, 10];
-  const SPEEDS = [{ pct: 2, label: 'Creep' }, { pct: 10, label: 'Slow' }, { pct: 40, label: 'Fast' }];
+  const SPEEDS = [1, 2, 5, 10, 25]; // axis units per second
+  const DEFAULT_STEP = 0.1;
+  const DEFAULT_SPEED = 2;
+  const MAX_SHARE = 0.25; // of the axis maximum; the server enforces the same cap
 
-  let step = $state(1);
-  let speedPct = $state(10);
+  /** Speeds offered for an axis: the list, cut off at a quarter of its maximum. */
+  function speedsOf(name: string): number[] {
+    const max = setupOf(name)?.max_vel;
+    if (!max) return SPEEDS;
+    const ok = SPEEDS.filter((v) => v <= max * MAX_SHARE + 1e-9);
+    return ok.length ? ok : [Number((max * MAX_SHARE).toPrecision(2))];
+  }
+  const stepOf = (name: string) => picked[name]?.step ?? DEFAULT_STEP;
+  function speedOf(name: string): number {
+    const list = speedsOf(name);
+    const want = picked[name]?.speed ?? DEFAULT_SPEED;
+    return list.includes(want) ? want : list.filter((v) => v <= want).pop() ?? list[0];
+  }
+  const pick = (name: string, what: { step?: number; speed?: number }) => { picked[name] = { ...picked[name], ...what }; };
+
   let errors = $state<Record<string, string>>({});
   let pending = $state<Record<string, boolean>>({});
   let watch = $state('');
@@ -42,8 +63,7 @@
 
   const arm = (a: AxisState) => act(a.name, () => (a.armed ? api.disarm(a.name) : api.arm(a.name)));
   function jog(a: AxisState, dir: number) {
-    const max = setupOf(a.name)?.max_vel;
-    return act(a.name, () => api.jog(a.name, dir * step, max ? (max * speedPct) / 100 : undefined));
+    return act(a.name, () => api.jog(a.name, dir * stepOf(a.name), speedOf(a.name)));
   }
   async function armAll(on: boolean) {
     for (const a of axes) if (a.armed !== on) await act(a.name, () => (on ? api.arm(a.name) : api.disarm(a.name)));
@@ -84,21 +104,13 @@
       <section class="section">
         <div class="section-head">
           <h2>Axes</h2>
-          <span class="spacer"></span>
-          <span class="label">Step</span>
-          <div class="seg" role="group" aria-label="Jog step">
-            {#each STEPS as s}<button class="num" aria-pressed={step === s} onclick={() => (step = s)}>{s}</button>{/each}
-          </div>
-          <span class="label">Speed</span>
-          <div class="seg" role="group" aria-label="Jog speed">
-            {#each SPEEDS as s}<button aria-pressed={speedPct === s.pct} onclick={() => (speedPct = s.pct)} title="{s.pct} % of the axis maximum">{s.label}</button>{/each}
-          </div>
         </div>
 
         {#each axes as a (a.name)}
           {@const u = live.unitOf(a.name)}
           {@const rel = a.pos - a.origin}
-          {@const max = setupOf(a.name)?.max_vel}
+          {@const st = stepOf(a.name)}
+          {@const sp = speedOf(a.name)}
           <div class="axis" class:armed={a.armed}>
             <div class="id">
               <span class="nm">{a.name}</span>
@@ -115,10 +127,24 @@
             </div>
             <div class="jog">
               <button class="btn big num" onclick={() => jog(a, -1)} disabled={!a.armed || blocked || pending[a.name]}
-                aria-label="Jog {a.name} negative by {step} {unitLabel(u)}">&minus;{step}</button>
+                aria-label="Jog {a.name} negative by {st} {unitLabel(u)}">&minus;{st}</button>
               <button class="btn big num" onclick={() => jog(a, 1)} disabled={!a.armed || blocked || pending[a.name]}
-                aria-label="Jog {a.name} positive by {step} {unitLabel(u)}">+{step}</button>
-              <span class="spd small muted num">{max ? trim((max * speedPct) / 100, 1) : '--'} {unitLabel(u)}/s</span>
+                aria-label="Jog {a.name} positive by {st} {unitLabel(u)}">+{st}</button>
+            </div>
+            <div class="pick">
+              <span class="pair">
+                <span class="label">Step</span>
+                <span class="seg" role="group" aria-label="{a.name} jog step, {unitLabel(u)}">
+                  {#each STEPS as s}<button class="num" aria-pressed={st === s} onclick={() => pick(a.name, { step: s })}>{s}</button>{/each}
+                </span>
+              </span>
+              <span class="pair">
+                <span class="label">Speed</span>
+                <span class="seg" role="group" aria-label="{a.name} jog speed, {unitLabel(u)} per second">
+                  {#each speedsOf(a.name) as v}<button class="num" aria-pressed={sp === v} onclick={() => pick(a.name, { speed: v })}>{v}</button>{/each}
+                </span>
+                <span class="small muted">{unitLabel(u)}/s</span>
+              </span>
             </div>
             {#if errors[a.name] || a.error || a.fault}
               <p class="note error msg">
@@ -193,7 +219,9 @@
   .pos .unit { font-family: var(--sans); font-size: 14px; }
   .jog { display: grid; grid-template-columns: 82px 82px; gap: 6px; }
   .jog .btn { padding: 0; font-size: 16px; min-height: 48px; }
-  .spd { grid-column: 1 / -1; text-align: center; font-size: 12px; }
+  .pick { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 8px; }
+  .pair { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .pick .seg button { min-height: 28px; padding: 0 9px; font-size: 14px; }
   .msg { grid-column: 1 / -1; margin-top: 8px; align-items: center; }
   .all { margin-top: 12px; }
 
