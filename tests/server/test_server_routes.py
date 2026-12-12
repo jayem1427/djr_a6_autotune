@@ -472,3 +472,22 @@ def test_connect_with_a_partial_body_changes_nothing():
             after = await h.get("/api/setup")
             assert [a["name"] for a in after["axes"]] == ["X", "Y", "Z", "A"] and after["interface"] == "enp3s0"
     run(go())
+
+
+def test_setup_with_a_second_drive_round_trips():
+    async def go():
+        async with Harness() as h:
+            setup = await h.get("/api/setup")
+            setup["axes"] = [a for a in setup["axes"] if a["name"] != "Y"]
+            setup["axes"][0]["followers"] = [{"slave": 1, "direction": -1, "limit_inputs": [{"bit": 4, "side": "both"}]}]
+            setup["axes"][0]["racking_limit"] = 0.1
+            out = await h.put("/api/setup", setup)
+            x = out["setup"]["axes"][0]
+            assert x["followers"][0]["slave"] == 1 and x["followers"][0]["direction"] == -1
+            assert x["followers"][0]["limit_inputs"][0]["bit"] == 4 and x["racking_limit"] == 0.1
+            again = await h.get("/api/setup")
+            assert again["axes"][0]["followers"] == x["followers"]
+            bad = await h.get("/api/setup")
+            bad["axes"][0]["followers"] = [{"slave": "one"}]
+            await h.put("/api/setup", bad, expect=400)
+    run(go())

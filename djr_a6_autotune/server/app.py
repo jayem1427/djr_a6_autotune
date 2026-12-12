@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from aiohttp import WSMsgType, web
 
-from ..contracts import AxisSetup, LimitInput, MachineSetup, TuneRequest
+from ..contracts import AxisSetup, Follower, LimitInput, MachineSetup, TuneRequest
 
 log = logging.getLogger("djr_a6_autotune.server")
 
@@ -161,6 +161,32 @@ def setup_from_dict(data: Any) -> MachineSetup:
                     li.source_slave = None  # the axis' own drive is the default
             inputs.append(li)
         axis.limit_inputs = inputs
+        if not isinstance(axis.followers, list):
+            raise BadRequest(f"{label}: followers must be a list")
+        followers: List[Follower] = []
+        for j, f_raw in enumerate(axis.followers):
+            f, _ = _build(Follower, f_raw, f"{label}: followers[{j}]")
+            f.slave = _num(f.slave, f"{label}: second drive", integer=True)
+            f.direction = _num(f.direction, f"{label}: second drive direction", integer=True)
+            if not isinstance(f.limit_inputs, list):
+                raise BadRequest(f"{label}: second drive limit_inputs must be a list")
+            f_inputs: List[LimitInput] = []
+            for k, li_raw in enumerate(f.limit_inputs):
+                li, _ = _build(LimitInput, li_raw, f"{label}: second drive limit_inputs[{k}]")
+                li.bit = _num(li.bit, f"{label}: limit input bit", integer=True)
+                if li.side not in ("neg", "pos", "both"):
+                    raise BadRequest(f"{label}: limit input side must be neg, pos or both")
+                li.active_high = bool(li.active_high)
+                li.label = str(li.label or "")
+                if li.source_slave is not None:
+                    li.source_slave = _num(li.source_slave, f"{label}: limit input drive", integer=True)
+                    if li.source_slave == f.slave:
+                        li.source_slave = None
+                f_inputs.append(li)
+            f.limit_inputs = f_inputs
+            followers.append(f)
+        axis.followers = followers
+        axis.racking_limit = _num(axis.racking_limit, f"{label}: racking_limit")
         if not isinstance(axis.stimulus, dict):
             raise BadRequest(f"{label}: stimulus must be an object")
         axis.stimulus = {str(k): _num(v, f"{label}: stimulus {k}") for k, v in axis.stimulus.items() if v is not None}

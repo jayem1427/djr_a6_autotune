@@ -85,6 +85,12 @@ These come from real incidents on the Lemontart mill (see ../CLAUDE.md).
    made the machine vibrate on enable.
 8. The tuning engine's own guards stay: torque guard from 0x6072, following
    error abort at 0.8 x 0x6065, relaxed 0x6065 restored in `finally`.
+9. A ganged axis (two drives, see below) is one axis everywhere: one enable
+   switches both, a drive that drops out switches its partner off, the
+   second drive can never be enabled or moved on its own, and the core stops
+   the bus when the two sides drift apart by more than `racking_limit`. Both
+   drives always hold the same gains; a difference found after a write stops
+   the step.
 
 ## Simulator
 
@@ -140,11 +146,14 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
            "pos": 1.2345, "origin": 0.0, "cmd": 1.2345, "vel": 0.0, "torque_pct": 3.2,
            "ferr": 0.0004, "di": [false, true, false, false, false],
            "limits": {"neg": false, "pos": false}, "travel": [-10, 10], "busy": false,
-           "error": ""}],
+           "error": "", "gang": null}],
+ // gang, on a ganged axis: {"slave": 1, "direction": 1, "enabled": true, "fault": false,
+ //   "error": "", "racking": 0.0012, "racking_peak": 0.004, "racking_limit": 0.2}
  "tune": {"running": false, "run_id": "", "phase": "", "axis": ""}}
 // ~20 Hz
 
 {"type": "scope", "t0": 12.3, "dt": 0.001, "axes": {"X": {"ferr": [...], "torque_pct": [...], "vel": [...], "cmd": [...], "pos": [...]}}}
+// a ganged, armed axis also has "racking": [...] (axis units)
 // live strip-chart data, decimated, ~10 Hz batches
 
 {"type": "tune.started", "run_id": "...", "request": {...}, "estimate_s": 340}
@@ -171,6 +180,43 @@ change on X that makes Y ring is visible as Y's rest/ferr metrics getting
 worse; the coordinator reports cross-axis coupling when an axis that did not
 change degrades by more than its noise bar). Sequential mode tunes axes one
 after another with the others enabled and holding.
+
+## Ganged axes (gantry)
+
+A gantry with a motor at each end of the beam is one axis with two drives.
+Setup fields on `AxisSetup`:
+
+* `followers`: at most one `Follower(slave, direction, limit_inputs)`. The
+  second drive, `direction` +1 when it turns the same way as the axis' own
+  drive and -1 when it is mounted the other way round, and its own limit
+  inputs (sides in that drive's own count direction).
+* `racking_limit`: how far apart the two sides may get, in axis units
+  (default 0.2 mm). Must be above 0 and at most a quarter of the travel window.
+
+The loaders refuse a second drive that is also an axis, two gangs on one
+drive, more than one second drive, and a second drive with another profile or
+firmware than the first. Ganged axes need the real-time core (`bus/rt.py`):
+the pure Python FakeBus refuses them.
+
+How each part treats the pair:
+
+* `connect` calls `set_gang(axis drive, second drive, direction, racking_limit)`.
+* `arm` enables both with one call, sets soft limits on both (the second
+  drive's window mirrored when it runs the other way), stop deceleration,
+  stall and limit inputs on both, checks the noise of both, and records both
+  origins. Disarm, Stop, jog and the test move go through the axis' own
+  drive; the core moves the second drive with it.
+* Backups hold both drives. Restore and Undo put both back.
+* Tuning uses `engine/gang.GangTuneIO`: every write goes to both drives and
+  both are read back; 0x6065 is relaxed and restored on both; a move is
+  scored on the worse side and carries its racking peak and RMS; the slow
+  travel check runs with the racking limit halved. Two drives that start with
+  different gains are both given the softer set first, after a backup (the
+  run's Undo goes back to it).
+* Compare, the engine head to head, the rigidity readout and simultaneous mode
+  refuse a ganged axis for now.
+* LinuxCNC import: two joints on one letter become one ganged axis, with a
+  warning. Squaring the two sides stays with LinuxCNC's homing.
 
 ## LinuxCNC
 

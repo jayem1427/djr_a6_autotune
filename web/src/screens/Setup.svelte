@@ -105,6 +105,7 @@
     const out = JSON.parse(JSON.stringify(draft));
     for (const a of out.axes) {
       for (const l of a.limit_inputs) if (l.source_slave === undefined || l.source_slave === a.slave) l.source_slave = null;
+      for (const f of a.followers ?? []) for (const l of f.limit_inputs) if (l.source_slave === undefined || l.source_slave === f.slave) l.source_slave = null;
       a.stimulus = Object.fromEntries(Object.entries(a.stimulus ?? {}).filter(([, v]) => typeof v === 'number' && Number.isFinite(v as number)));
     }
     return out;
@@ -120,6 +121,8 @@
     if (old.cycle_us !== draft.cycle_us) out.push(`the bus cycle (${old.cycle_us} to ${draft.cycle_us} µs)`);
     const sig = (a: AxisSetup) => `${a.name}\u0000${a.slave}`;
     if (old.axes.map(sig).join('|') !== draft.axes.map(sig).join('|')) out.push('which drive is which axis');
+    const gang = (s: MachineSetup) => JSON.stringify(s.axes.map((a) => [(a.followers ?? []).map((f) => [f.slave, f.direction, f.limit_inputs.length]), a.followers?.length ? a.racking_limit : null]));
+    if (gang(old) !== gang(draft)) out.push('the second drive of a gantry');
     const lim = (s: MachineSetup) => JSON.stringify(s.axes.map((a) => a.limit_inputs.map((l) => [l.bit, l.active_high, l.side, l.label, l.source_slave ?? a.slave])));
     if (lim(old) !== lim(draft)) out.push('the limit inputs');
     return out;
@@ -242,6 +245,24 @@
   const mapped = (bit: number) => axis?.limit_inputs.find((l) => l.bit === bit);
   const diNames = $derived(liveAxis?.di_labels ?? scanCache.slaves?.find((s) => s.position === axis?.slave)?.di_labels);
   const driveName = (pos: number) => live.axes.find((a) => a.slave === pos)?.profile_name ?? scanCache.slaves?.find((s) => s.position === pos)?.profile_name ?? '';
+  // A gantry: the axis' second drive. Any drive not already used by an axis or another gang.
+  const follower = $derived(axis?.followers?.[0]);
+  const followerChoices = $derived.by(() => {
+    if (!draft || !axis) return [] as number[];
+    const taken = new Set<number>();
+    for (const a of draft.axes) {
+      taken.add(a.slave);
+      if (a !== axis) for (const f of a.followers ?? []) taken.add(f.slave);
+    }
+    return slaveChoices.filter((s) => !taken.has(s));
+  });
+  function setFollower(v: string) {
+    if (!axis) return;
+    if (v === '') { axis.followers = []; return; }
+    const slave = Number(v);
+    axis.followers = [{ slave, direction: follower?.direction ?? 1, limit_inputs: follower?.slave === slave ? follower.limit_inputs : [] }];
+    if (!(axis.racking_limit && axis.racking_limit > 0)) axis.racking_limit = 0.2;
+  }
   const fixedGains = $derived(liveAxis?.tunable === false || scanCache.slaves?.find((s) => s.position === axis?.slave)?.tunable === false);
 </script>
 
@@ -303,7 +324,7 @@
             {@const n = warningsFor(a.name).length}
             <button role="tab" aria-selected={i === sd.selected} onclick={() => (sd.selected = i)} class:turning={turning(a.slave)}>
               <span class="nm">{a.name || '?'}</span>
-              <span class="sub">drive {a.slave}{#if turning(a.slave)} <em>moving</em>{/if}</span>
+              <span class="sub">drive {a.slave}{#if a.followers?.length} + {a.followers[0].slave}{/if}{#if turning(a.slave)} <em>moving</em>{/if}</span>
               {#if n}<span class="tag warn" title="{n} warning(s)">{n}</span>{/if}
             </button>
           {/each}
@@ -464,6 +485,34 @@
                 <button class="link" onclick={() => { axis.motor_rated_torque_nm = 1.27; axis.motor_rotor_inertia_kgm2 = 0.00006; }}>same, with brake (H2B1)</button>
               </div>
               <p class="small muted">From the motor's datasheet. Only the inertia engine uses them.</p>
+            </details>
+            <details class="set" open={!!follower}>
+              <summary><span>Second drive (gantry)</span><span class="val">{follower ? `drive ${follower.slave}, ${follower.direction < 0 ? 'other way' : 'same way'}` : 'none'}</span></summary>
+              <label class="field"><span>Second drive on this axis</span>
+                <select class="input num" style="width: 190px" value={follower ? String(follower.slave) : ''} aria-label="Second drive"
+                  onchange={(e) => setFollower((e.currentTarget as HTMLSelectElement).value)}>
+                  <option value="">None</option>
+                  {#each [...new Set([...(follower ? [follower.slave] : []), ...followerChoices])] as s}<option value={String(s)}>Drive {s}</option>{/each}
+                </select>
+              </label>
+              {#if follower}
+                <div class="field"><span>Drive {follower.slave} turns</span>
+                  <div class="seg">
+                    <button aria-pressed={follower.direction === 1} onclick={() => (follower.direction = 1)}>Same way as drive {axis.slave}</button>
+                    <button aria-pressed={follower.direction === -1} onclick={() => (follower.direction = -1)}>The other way</button>
+                  </div>
+                </div>
+                <label class="field"><span>Stop when the two sides are apart by</span>
+                  <div class="with-unit" style="max-width: 190px"><input class="input num" type="number" step="any" min="0" bind:value={axis.racking_limit} /><span class="unit">{u}</span></div>
+                </label>
+                {#if follower.limit_inputs.length}
+                  <p class="small muted">{follower.limit_inputs.length} limit switch{follower.limit_inputs.length > 1 ? 'es' : ''} on drive {follower.slave}, from the import. They stop the whole axis.</p>
+                {/if}
+                <p class="small muted">Both drives move as one. They are armed, jogged, tuned and stopped together, and always get the same gains. Squaring is left to LinuxCNC's homing.</p>
+                <p class="note warn">Check the direction with a tiny jog before anything fast. The wrong one twists the beam.</p>
+              {:else}
+                <p class="small muted">For a gantry with a motor at each end of the beam.</p>
+              {/if}
             </details>
             <details class="set">
               <summary><span>Direction</span><span class="val">{axis.direction === -1 ? 'Reversed' : 'Normal'}</span></summary>

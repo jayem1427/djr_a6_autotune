@@ -154,6 +154,8 @@ class Measurement:
     gains: Dict[str, float] = field(default_factory=dict)
     tracking: Optional[TrackingMetrics] = None  # during the move / after the stop
     rest_noise_pct: Optional[float] = None  # torque noise at standstill (tracking.rest_torque_noise)
+    racking_peak: Optional[float] = None  # ganged axes: largest gap between the two sides (units)
+    racking_rms: Optional[float] = None
     unit: str = "mm"  # axis unit, for the wording of summary()
 
     def summary(self, named: bool = True) -> str:
@@ -175,6 +177,8 @@ class Measurement:
             bits.append(f"overshoot {self.tracking.overshoot * k:.1f} {eu}")
         if self.rest_noise_pct is not None:
             bits.append(f"rest noise {self.rest_noise_pct:.2f} %")
+        if self.racking_peak is not None:
+            bits.append(f"racking {self.racking_peak * k:.1f} {eu}")
         bits.append(f"unstable ({self.unstable_why})" if self.unstable else "stable")
         return ", ".join(bits)
 
@@ -199,6 +203,9 @@ class Measurement:
         }
         if self.rest_noise_pct is not None:
             out["rest_noise_pct"] = self.rest_noise_pct
+        if self.racking_peak is not None:
+            out["racking_peak"] = self.racking_peak
+            out["racking_rms"] = self.racking_rms
         if self.tracking is not None:
             out["cruise_lag"] = self.tracking.cruise_lag
             out["move_rms"] = self.tracking.move_rms
@@ -348,6 +355,8 @@ class OneClickTuner:
         self._first_unstable: Dict[str, float] = {}
         self._rest_baseline: Optional[Dict[str, float]] = None
         self._rest_noise_ref: Optional[float] = None  # baseline standstill torque noise, %
+        self._racking_ref: Optional[float] = None  # ganged axes: baseline racking peak, units
+        self._racking_spread: float = 0.0
         self._sff_overshoot_limit: Optional[float] = None
         self._sff_gave_up = False  # first pass found nothing to gain
         self._vertical = False
@@ -1722,6 +1731,19 @@ class OneClickTuner:
                 rest_noise_pct=self._rest_noise_ref,
                 limit_pct=limit,
             )
+        racks = sorted(m.racking_peak for m in ms if m.racking_peak is not None)
+        if racks:
+            self._racking_ref = racks[len(racks) // 2]
+            self._racking_spread = racks[-1] - racks[0]
+            limit = self._racking_limit()
+            self.journal.event(
+                "baseline",
+                "racking",
+                f"racking peak {self._racking_ref * 1000:.1f} thousandths of {self.unit}"
+                + (f" -> a step above {limit * 1000:.1f} is refused" if limit is not None else " (gate off)"),
+                racking_peak=self._racking_ref,
+                limit=limit,
+            )
         if cfg.rest_capture_s > 0 and not cfg.dry_run:
             self._rest_baseline = yield from self._rest_stats("baseline")
         return base
@@ -1764,6 +1786,22 @@ class OneClickTuner:
             f"{limit:.2f}% ({self.cfg.rest_noise_max_ratio:g} x the baseline's "
             f"{self._rest_noise_ref:.2f}%, at least {self.cfg.rest_noise_floor_pct:g}%)"
         )
+
+    # START racking gate (REVERT: racking_gate_ratio = 0)
+    def _racking_limit(self) -> Optional[float]:
+        cfg = self.cfg
+        ref = getattr(self, "_racking_ref", None)
+        if cfg.racking_gate_ratio <= 0 or ref is None:
+            return None
+        return ref + max(2.0 * self._racking_spread, cfg.racking_gate_ratio * ref, cfg.racking_gate_floor)
+
+    def _too_racked(self, racking_peak: Optional[float]) -> str:
+        """Why the two sides of a ganged axis drifted too far apart, or ''."""
+        limit = self._racking_limit()
+        if limit is None or racking_peak is None or racking_peak <= limit:
+            return ""
+        return f"racking {racking_peak * 1000:.1f} above {limit * 1000:.1f} (baseline {self._racking_ref * 1000:.1f})"
+    # END racking gate
 
     def _ladder_steps(self, cur: float, cap: float, ratio: float) -> int:
         """Steps a ladder may take: enough to reach its cap from here."""
@@ -2331,6 +2369,10 @@ class OneClickTuner:
             reasons.append(f"torque {torque_peak:.0f}% >= guard {self._torque_guard:g}%")
         if sens is not None and sens.ok() and cfg.ms_max > 0 and sens.ms > cfg.ms_max:
             reasons.append(f"Ms {sens.ms:.2f} @ {sens.f_ms_hz:.0f} Hz > {cfg.ms_max:g}")
+        racking_peak = meta.get("racking_peak")
+        racked = self._too_racked(racking_peak)
+        if racked:
+            reasons.append(racked)
         dominant = report.dominant if report is not None else None
 
         m = Measurement(
@@ -2360,6 +2402,9 @@ class OneClickTuner:
         )
         if torque is not None and pos_cmd is not None and len(torque) == len(samples):
             m.rest_noise_pct = rest_torque_noise(pos_cmd, torque, fs)
+        if racking_peak is not None:
+            m.racking_peak = float(racking_peak)
+            m.racking_rms = float(meta.get("racking_rms") or 0.0)
         fft_info = report_to_dict(report)
         fft_info["rest_noise_pct"] = m.rest_noise_pct
         if m.tracking is not None:

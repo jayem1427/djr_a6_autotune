@@ -124,6 +124,14 @@
                 {a.armed ? num(rel, posDigits(u), true) : '--'}<span class="unit">{unitLabel(u)} from origin</span>
               </div>
               <TravelBar travel={a.travel} rel={a.armed ? rel : 0} unit={u} limits={a.limits} live={a.armed} />
+              {#if a.gang}
+                <div class="small muted">
+                  Second drive {a.gang.slave}{a.gang.direction < 0 ? ', runs the other way' : ''}.
+                  Racking <span class="num">{a.gang.racking != null ? num(a.gang.racking * 1000, 1, true) : '--'}</span> {errUnit(u)},
+                  peak <span class="num">{a.gang.racking_peak != null ? num(a.gang.racking_peak * 1000, 1) : '--'}</span>,
+                  stop at <span class="num">{num(a.gang.racking_limit * 1000, 0)}</span> {errUnit(u)}.
+                </div>
+              {/if}
             </div>
             <div class="jog">
               <button class="btn big num" onclick={() => jog(a, -1)} disabled={!a.armed || blocked || pending[a.name]}
@@ -196,6 +204,7 @@
             <span>RMS <span class="num">{num((result.metrics.ferr_rms ?? NaN) * 1000, 2)}</span><span class="unit">{errUnit(wu)}</span></span>
             <span>torque <span class="num">{num(result.metrics.torque_peak_pct, 1)}</span><span class="unit">%</span></span>
             <span>Ms <span class="num">{num(result.metrics.ms, 2)}</span></span>
+            {#if result.metrics.racking_peak != null}<span>racking <span class="num">{num(result.metrics.racking_peak * 1000, 1)}</span><span class="unit">{errUnit(wu)}</span></span>{/if}
           </div>
           <div class="screen trace"><TracePlot trace={result.trace} unit={wu} caption={result.axis} /></div>
         {/if}

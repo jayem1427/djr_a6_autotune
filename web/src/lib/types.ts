@@ -22,6 +22,17 @@ export interface AxisSetup {
   travel_neg: number; travel_pos: number; max_vel: number; max_accel: number; max_jerk: number;
   vertical: boolean; limit_inputs: LimitInput[]; ferr_trip: number; stimulus: Record<string, number>;
   motor_rated_torque_nm?: number; motor_rotor_inertia_kgm2?: number;
+  // A gantry: a second drive on the same axis (at most one), and how far apart
+  // the two sides may get before the bus stops.
+  followers?: Follower[]; racking_limit?: number;
+}
+
+export interface Follower { slave: number; direction: number; limit_inputs: LimitInput[] }
+
+/** The second drive of a ganged axis, as the status shows it. Racking in axis units. */
+export interface GangState {
+  slave: number; direction: number; enabled: boolean; fault: boolean; error: string;
+  racking: number | null; racking_peak: number | null; racking_limit: number;
 }
 
 export interface MachineSetup { name: string; interface: string; cycle_us: number; axes: AxisSetup[]; source: string }
@@ -33,6 +44,7 @@ export interface AxisState {
   busy: boolean; error: string; unit?: Unit;
   // Sent by the real service; the UI copes without them.
   profile_id?: string; profile_name?: string; tunable?: boolean; di_labels?: string[];
+  gang?: GangState | null;
 }
 
 export interface BusState {

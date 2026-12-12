@@ -322,6 +322,42 @@ Things to look at in each run's History page:
    run on the simulator bench only ([ENGINES.md](ENGINES.md)).
 6. **Keep** the winner only after listening to it.
 
+## Optional: ganged axes (gantry)
+
+The Lemontart mill has no ganged axis, so none of the stages above use one.
+A gantry axis (a motor at each end of the beam) is set up as one axis with a
+second drive: Set up, the axis, More settings, Second drive (gantry). A
+LinuxCNC config with two joints on one letter imports that way.
+
+**Plumbing test on the mill (X and Y as a pretend gantry).** X and Y are not
+joined, so nothing can twist; the table moves on a diagonal. This checks the
+wiring of the feature on real A6 drives, not a gantry's behaviour. Someone
+stays at the E-stop.
+
+1. Save the normal setup first (or note it). Then edit it: remove axis Y and
+   give X a second drive, drive 1, same way. Set the racking limit to 0.05 mm.
+   Save; the bus reconnects.
+2. Arm X. **Pass:** both drives come on together; the X readout shows `rck`
+   near 0. Disarm. **Pass:** both go off.
+3. Jog X by 0.1 mm, then 1 mm, at 2 mm/s. **Pass:** the table moves on the
+   diagonal, both readouts follow, racking stays a few µm.
+4. Write one gain on the Parameters page. **Pass:** the write goes through.
+   The app reads both drives back after a write and says so if they differ.
+   Put the gain back from the automatic backup it took.
+5. Racking trip: set the racking limit to 0.005 mm, reconnect, arm, jog 5 mm
+   at 10 mm/s. **Pass:** the bus stops with "racking slave 0/1" and both
+   drives go off.
+6. Dry run on X. Then, only if all of the above passed, a conservative tune.
+   **Pass:** both drives end with the same gains; the summary shows racking.
+7. Put the normal setup back and check X and Y each on their own.
+
+**A real gantry** (a forum volunteer with a ganged A6-EC axis, or a bench rig
+of two motors on one stiff bar): square it with LinuxCNC's homing first, then
+in this order, each step only after the one before passed: set up with the
+drives off, arm and hold, a tiny jog each way to check the direction, the
+travel check, a dry run, a conservative tune, a balanced tune. A wrong
+direction twists the beam on the first move.
+
 ## Stage 10: hand back and check LinuxCNC
 
 1. Give the bus back (below), start LinuxCNC, home.

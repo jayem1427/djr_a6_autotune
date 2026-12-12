@@ -91,6 +91,12 @@ LinuxCNC is running. Details, including the native-driver case:
 
 The app never writes to the INI, HAL or `ethercat-conf.xml`.
 
+**Gantry squaring stays with LinuxCNC.** The app does not home. A ganged
+axis (two joints on one letter, imported as one axis with two drives) keeps
+the two sides at the offset they had when it was armed, so home and square
+the gantry in LinuxCNC before you hand the bus over. The app only watches
+that the two sides stay together (the racking limit).
+
 ### The one way they can fight
 
 If `ethercat-conf.xml` contains `sdoConfig` lines for loop gains, LinuxCNC

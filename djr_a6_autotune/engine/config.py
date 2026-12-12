@@ -163,6 +163,13 @@ class OneClickConfig:
     # REVERT: rest_noise_max_ratio = 0 switches the gate off.
     rest_noise_max_ratio: float = 5.0
     rest_noise_floor_pct: float = 1.5
+    # Racking gate, ganged axes only (engine/gang.py). The two sides of a
+    # gantry must stay together: a step whose racking peak during the move
+    # is above the baseline's by more than max(2 x spread, ratio x baseline,
+    # floor) is refused like an unstable one. Floor in axis units.
+    # REVERT: racking_gate_ratio = 0 switches the gate off.
+    racking_gate_ratio: float = 0.5
+    racking_gate_floor: float = 0.002
     # A ladder may take as many steps as it needs to reach its cap, up to
     # this many. max_steps_per_phase is the least it is allowed.
     ladder_steps_limit: int = 20

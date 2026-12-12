@@ -133,7 +133,7 @@
 
   const res = $derived(cs.result && cs.result.axis === axis?.name ? cs.result : null);
   // Following error cannot hear: torque noise at standstill sits next to it.
-  const ROWS = [...METRIC_ROWS.slice(0, 3), { key: 'rest_noise_pct', label: 'Noise at standstill', unit: '%', digits: 2 }, ...METRIC_ROWS.slice(3)];
+  const ROWS = [...METRIC_ROWS.slice(0, 3), { key: 'rest_noise_pct', label: 'Noise at standstill', unit: '%', digits: 2 }, ...METRIC_ROWS.slice(3).filter((r) => r.key !== 'racking_peak')];
   const first = $derived(res?.candidates[0]);
   const gainKeys = $derived.by(() => {
     if (!res) return [] as string[];
