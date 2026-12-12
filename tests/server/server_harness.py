@@ -4,7 +4,7 @@ import asyncio
 
 from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
-from djr_a6_autotune.server.app import create_app  # noqa: E402
+from djr_a6_autotune.server.app import TOKEN_HEADER, TOKEN_KEY, create_app  # noqa: E402
 from djr_a6_autotune.server.demo_service import DemoService  # noqa: E402
 
 
@@ -20,6 +20,8 @@ class Harness:
 
     async def __aenter__(self):
         app = create_app(self.service, static_dir=self.static_dir)
+        self.app = app
+        self.token = app[TOKEN_KEY]
         # The test server answers on 127.0.0.1:<port>, which the Host guard accepts.
         self.client = TestClient(TestServer(app, host="127.0.0.1"))
         await self.client.start_server()
@@ -29,9 +31,19 @@ class Harness:
         await self.client.close()
         self.service.close()
 
-    async def call(self, method, path, body=None, expect=200, **kw):
+    # Motion routes need the at-the-machine flag; tests that check the refusal
+    # pass at_machine=False.
+    AT_MACHINE = ("/api/tune", "/api/compare", "/api/head_to_head", "/api/test_move")
+
+    async def call(self, method, path, body=None, expect=200, token=True, at_machine=True, **kw):
+        if at_machine and method == "POST" and path in self.AT_MACHINE and isinstance(body, dict):
+            body = {"at_machine": True, **body}
         if body is not None:
             kw["json"] = body
+        if token:
+            headers = dict(kw.pop("headers", None) or {})
+            headers.setdefault(TOKEN_HEADER, self.token if token is True else token)
+            kw["headers"] = headers
         resp = await self.client.request(method, path, **kw)
         data = await resp.json()
         assert resp.status == expect, f"{method} {path} -> {resp.status} {data}"

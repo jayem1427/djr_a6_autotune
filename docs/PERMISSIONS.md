@@ -40,6 +40,21 @@ rights, so you can judge it:
 the capabilities, a child process and an outsider get none, and code planted
 in the environment, the working folder and the arguments does not run.
 
+## Who can move the machine
+
+Anyone who can reach the app can move the machine. The app listens on
+loopback (127.0.0.1) unless started with `--host`, refuses requests whose `Host` or `Origin` is not its
+own, and needs a session token on every request that moves an axis or writes
+to a drive or the bus. The token is new each time the app starts and is only
+handed to the app's own page. Tune, Compare and the test move also need the
+"I am at the machine" confirmation. Stop works without the token, always.
+
+The token guards against a mistaken or misled program, such as another web
+page open in the same browser or a script pointed at the wrong port. It does
+not stop a hostile program running as you on the same PC: that program can
+read the token the same way the browser does. Keep such programs off the
+machine PC. Details: [ARCHITECTURE.md](../ARCHITECTURE.md#who-may-call-a-write-route).
+
 Everything below describes the source install, and what the pieces are.
 
 ## Before anything else: one master at a time

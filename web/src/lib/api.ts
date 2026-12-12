@@ -5,12 +5,25 @@ export class ApiError extends Error {
   constructor(message: string, status: number) { super(message); this.status = status; }
 }
 
+// Session token: the server puts it in index.html; the dev server's page asks
+// /api/session. Every request that changes something carries it.
+let token: string | null = document.querySelector<HTMLMetaElement>('meta[name="djr-token"]')?.content ?? null;
+async function sessionToken(): Promise<string> {
+  if (token) return token;
+  const resp = await fetch('/api/session');
+  token = ((await resp.json()) as { token: string }).token;
+  return token;
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let resp: Response;
   try {
+    const headers: Record<string, string> = {};
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (method !== 'GET') headers['X-DJR-Token'] = await sessionToken();
     resp = await fetch(path, {
       method,
-      headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -52,11 +65,12 @@ export const api = {
   importPresets: (a: string, path: string) => call<Backup[]>('POST', `${ax(a)}/backups/import`, { path }),
   presetUrl: (a: string, id: string) => `${ax(a)}/backups/${encodeURIComponent(id)}/preset`,
   rigidity: (a: string) => call<RigidityResult>('POST', `${ax(a)}/rigidity`),
-  compare: (axis: string, candidates: string[], repeats: number) => call<CompareResult>('POST', '/api/compare', { axis, candidates, repeats }),
-  headToHead: (axis: string, contenders: { algorithm: string; profile?: string; label?: string }[], repeats: number) =>
-    call<HeadToHeadResult>('POST', '/api/head_to_head', { axis, contenders, repeats }),
+  // at_machine: the caller passes true only when "I am at the machine" is ticked.
+  compare: (axis: string, candidates: string[], repeats: number, at_machine: boolean) => call<CompareResult>('POST', '/api/compare', { axis, candidates, repeats, at_machine }),
+  headToHead: (axis: string, contenders: { algorithm: string; profile?: string; label?: string }[], repeats: number, at_machine: boolean) =>
+    call<HeadToHeadResult>('POST', '/api/head_to_head', { axis, contenders, repeats, at_machine }),
   algorithms: () => call<{ id: string; name: string; summary: string }[]>('GET', '/api/algorithms'),
-  tune: (req: TuneRequest) => call<{ run_id: string }>('POST', '/api/tune', req),
+  tune: (req: TuneRequest, at_machine: boolean) => call<{ run_id: string }>('POST', '/api/tune', { ...req, at_machine }),
   cancelTune: () => call('POST', '/api/tune/cancel'),
   runs: () => call<RunSummary[]>('GET', '/api/runs'),
   run: (id: string) => call<RunDetail>('GET', `/api/runs/${encodeURIComponent(id)}`),
@@ -66,7 +80,8 @@ export const api = {
     call<{ marks: Mark[] }>('DELETE', `/api/runs/${encodeURIComponent(id)}/feedback/${encodeURIComponent(axis)}/${step}`),
   feedbackLimits: (id: string, axis: string) =>
     call<FeedbackLimits>('GET', `/api/runs/${encodeURIComponent(id)}/feedback/limits?axis=${encodeURIComponent(axis)}`),
-  testMove: (axes: string[]) => call<any>('POST', '/api/test_move', { axes }),
+  // The Jog screen's test move is one click by design (docs/UI.md): pressing it is the confirmation.
+  testMove: (axes: string[], at_machine: boolean) => call<any>('POST', '/api/test_move', { axes, at_machine }),
   demoInput: (axis: string, bit: number, active: boolean) => call('POST', '/api/demo/input', { axis, bit, active }),
 };
 

@@ -352,7 +352,7 @@
               <div class="g3">
                 <label class="field"><span>Counts per motor rev</span><input class="input num" type="number" min="1" bind:value={encCounts} /></label>
                 {#if axis.unit === 'mm'}
-                  <label class="field"><span>Screw lead</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={lead} /><span class="unit">mm/rev</span></div></label>
+                  <label class="field"><span>Screw lead <span class="unit">mm/rev</span></span><input class="input num" type="number" step="any" min="0" bind:value={lead} /></label>
                   <label class="field"><span>Motor revs / screw rev</span><input class="input num" type="number" step="any" min="0" bind:value={ratio} /></label>
                 {:else}
                   <label class="field wide"><span>Motor revs per table rev</span><input class="input num" type="number" step="any" min="0" bind:value={ratio} /></label>
@@ -429,9 +429,9 @@
             <details class="set">
               <summary><span>Speed and acceleration</span><span class="val num">{fmtv(axis.max_vel)} {u}/s, {fmtv(axis.max_accel)} {u}/s&sup2;</span></summary>
               <div class="g3">
-                <label class="field"><span>Velocity</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.max_vel} /><span class="unit">{u}/s</span></div></label>
-                <label class="field"><span>Acceleration</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.max_accel} /><span class="unit">{u}/s&sup2;</span></div></label>
-                <label class="field"><span>Jerk</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.max_jerk} /><span class="unit">{u}/s&sup3;</span></div></label>
+                <label class="field"><span>Velocity <span class="unit">{u}/s</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.max_vel} /></label>
+                <label class="field"><span>Acceleration <span class="unit">{u}/s&sup2;</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.max_accel} /></label>
+                <label class="field"><span>Jerk <span class="unit">{u}/s&sup3;</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.max_jerk} /></label>
               </div>
               {#if axis.unit === 'mm' && axis.max_vel > 0}
                 <p class="small muted">Velocity is {trim(axis.max_vel * 0.06, 2)} m/min. Acceleration is {trim(axis.max_accel / 9806.65, 2)} g.</p>
@@ -440,8 +440,8 @@
             <details class="set">
               <summary><span>Test move for tuning</span><span class="val num">{axis.stimulus.stroke ? `${fmtv(axis.stimulus.stroke)} ${u} at ${fmtv(axis.stimulus.feed, 0)} ${u}/min` : 'automatic'}</span></summary>
               <div class="g3">
-                <label class="field"><span>Stroke</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.stroke} placeholder="auto" /><span class="unit">{u}</span></div></label>
-                <label class="field"><span>Feed</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.feed} placeholder="auto" /><span class="unit">{u}/min</span></div></label>
+                <label class="field"><span>Stroke <span class="unit">{u}</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.stroke} placeholder="auto" /></label>
+                <label class="field"><span>Feed <span class="unit">{u}/min</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.feed} placeholder="auto" /></label>
                 <label class="field"><span>Cycles</span><input class="input num" type="number" min="1" max="20" bind:value={axis.stimulus.cycles} placeholder="auto" /></label>
               </div>
               <p class="small muted">Leave a box empty and the app picks a value.</p>
@@ -456,8 +456,8 @@
             <details class="set">
               <summary><span>Motor datasheet</span><span class="val num">{axis.motor_rated_torque_nm && axis.motor_rotor_inertia_kgm2 ? `${fmtv(axis.motor_rated_torque_nm)} N·m, ${axis.motor_rotor_inertia_kgm2} kg·m²` : 'not given'}</span></summary>
               <div class="g3">
-                <label class="field"><span>Rated torque</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.motor_rated_torque_nm} placeholder="e.g. 2.39" /><span class="unit">N·m</span></div></label>
-                <label class="field"><span>Rotor inertia</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.motor_rotor_inertia_kgm2} placeholder="e.g. 0.000157" /><span class="unit">kg·m²</span></div></label>
+                <label class="field"><span>Rated torque <span class="unit">N·m</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.motor_rated_torque_nm} placeholder="e.g. 2.39" /></label>
+                <label class="field"><span>Rotor inertia <span class="unit">kg·m²</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.motor_rotor_inertia_kgm2} placeholder="e.g. 0.000157" /></label>
               </div>
               <div class="row" style="gap: 14px">
                 <button class="link" onclick={() => { axis.motor_rated_torque_nm = 1.27; axis.motor_rotor_inertia_kgm2 = 0.000059; }}>StepperOnline A6 400 W (A6M60-400H2A1)</button>

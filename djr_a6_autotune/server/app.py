@@ -16,7 +16,10 @@ import asyncio
 import dataclasses
 import json
 import logging
+import hmac
+import html
 import math
+import secrets
 import threading
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
@@ -41,6 +44,28 @@ _SERVICE = web.AppKey("service", object)
 _HUB = web.AppKey("hub", object)
 _POOL = web.AppKey("pool", ThreadPoolExecutor)
 _URGENT = web.AppKey("urgent", ThreadPoolExecutor)
+TOKEN_KEY = web.AppKey("token", str)
+
+# Who may move the machine. Every POST, PUT and DELETE under /api/ needs the
+# session token in this header, except the routes in TOKEN_FREE. The page gets
+# the token from index.html (a meta tag) or GET /api/session; both are refused
+# to other web pages by the Host and Origin checks. The token stops a mistaken
+# or misled program on this PC (a script, an assistant) from starting motion.
+# It does not stop a hostile one: that can read the token from the page.
+TOKEN_HEADER = "X-DJR-Token"
+TOKEN_META = "djr-token"
+TOKEN_FREE = {
+    # Anything may make the machine safer.
+    ("POST", "/api/stop"): "stops motion and switches the drives off",
+    ("POST", "/api/tune/cancel"): "stops a run",
+    # The app's own record of a run. The next run still needs the token and the
+    # at-the-machine tick, so a mark can never move anything by itself.
+    ("POST", "/api/runs/{id}/feedback"): "adds a mark to a run record",
+    ("DELETE", "/api/runs/{id}/feedback/{axis}/{step}"): "removes a mark from a run record",
+}
+# Routes that start motion also need {"at_machine": true} in the body: the
+# page sends it only when "I am at the machine" is ticked.
+AT_MACHINE_ROUTES = {"/api/tune", "/api/compare", "/api/head_to_head", "/api/test_move"}
 
 
 # ---------------------------------------------------------------------------
@@ -302,6 +327,14 @@ def _host_only(value: str) -> str:
     return value.rsplit(":", 1)[0] if ":" in value else value
 
 
+def _route_key(request: web.Request):
+    info = request.match_info
+    route = getattr(info, "route", None)
+    resource = getattr(route, "resource", None) if route is not None else None
+    canonical = getattr(resource, "canonical", request.path) if resource is not None else request.path
+    return (request.method, canonical)
+
+
 def _make_guard(bound_host: str):
     """This server moves machines. Refuse requests another web page could forge:
     a Host header that is not ours (DNS rebinding, only checked when bound to
@@ -318,9 +351,20 @@ def _make_guard(bound_host: str):
         if origin and (is_ws or request.method not in ("GET", "HEAD", "OPTIONS")):
             if origin.split("://", 1)[-1].lower() != host.lower():
                 return _error("Cross-origin request refused", 403)
+        if request.path == "/api/session" and origin and origin.split("://", 1)[-1].lower() != host.lower():
+            return _error("Cross-origin request refused", 403)
         if request.path.startswith("/api/") and request.method in ("POST", "PUT") and request.can_read_body:
             if request.content_type != "application/json":
                 return _error("Send JSON (Content-Type: application/json)", 415)
+        if request.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
+            if _route_key(request) not in TOKEN_FREE:
+                given = request.headers.get(TOKEN_HEADER, "")
+                if not hmac.compare_digest(given.encode(), request.app[TOKEN_KEY].encode()):
+                    return _error(
+                        "Refused: this request does not come from the app's own page "
+                        f"(missing or wrong {TOKEN_HEADER}). Reload the page.",
+                        403,
+                    )
         return await handler(request)
 
     return guard
@@ -462,6 +506,13 @@ async def system_check(request):
     return _json(await _call(request, fn))
 
 
+async def session(request):
+    """The session token, for a page that did not get it in index.html (the
+    Vite dev server). Same-origin only: the guard refuses other web pages, and
+    without CORS headers a browser does not let another origin read it."""
+    return _json({"token": request.app[TOKEN_KEY], "header": TOKEN_HEADER})
+
+
 async def status(request):
     return _json(await _call(request, _svc(request).status))
 
@@ -580,6 +631,7 @@ async def compare(request):
     body = await _body(request)
     if not isinstance(body, dict):
         raise BadRequest("body must be an object")
+    _require_at_machine(body)
     axis, cands = body.get("axis"), body.get("candidates")
     if not isinstance(axis, str) or not axis:
         raise BadRequest("axis is required")
@@ -593,6 +645,7 @@ async def head_to_head(request):
     body = await _body(request)
     if not isinstance(body, dict):
         raise BadRequest("body must be an object")
+    _require_at_machine(body)
     axis, cands = body.get("axis"), body.get("contenders")
     if not isinstance(axis, str) or not axis:
         raise BadRequest("axis is required")
@@ -602,8 +655,56 @@ async def head_to_head(request):
     return _json(await _call(request, _svc(request).head_to_head, axis, cands, repeats))
 
 
+def _require_at_machine(body: Any) -> None:
+    if not isinstance(body, dict) or body.get("at_machine") is not True:
+        raise BadRequest(
+            "Refused: confirm you are at the machine, the path is clear and you can reach "
+            'the E-stop (send "at_machine": true). Nothing moved.'
+        )
+
+
+def _strip_at_machine(body: Any) -> Any:
+    if isinstance(body, dict):
+        body = dict(body)
+        body.pop("at_machine", None)
+    return body
+
+
+def check_retune_tightens(req: TuneRequest) -> None:
+    """A re-tune (parent_run set) may only tighten the profile's limits.
+
+    The feedback options (feedback.LADDERS caps plus the rest-noise ratio and
+    floor) must each be a positive number no higher than the profile's own
+    value. Lower is tighter for every one of them; 0 would switch the
+    rest-noise gate off, so it is refused too.
+    """
+    if not req.parent_run:
+        return
+    from ..engine.config import OneClickConfig, PROFILES  # noqa: PLC0415
+    from ..feedback import LADDERS  # noqa: PLC0415
+
+    keys = [opt for opt, _label, _unit in LADDERS.values()] + ["rest_noise_max_ratio", "rest_noise_floor_pct"]
+    defaults = {f.name: f.default for f in dataclasses.fields(OneClickConfig)}
+    profile = {**defaults, **PROFILES.get(req.profile, {})}
+    for key in keys:
+        if key not in (req.options or {}):
+            continue
+        value = req.options[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+            raise BadRequest(f"re-tune: {key} must be a positive number")
+        cap = profile.get(key)
+        if isinstance(cap, (int, float)) and value > cap + 1e-9:
+            raise BadRequest(
+                f"re-tune: {key} = {value:g} is looser than the {req.profile} profile ({cap:g}). "
+                "A re-tune from feedback can only tighten."
+            )
+
+
 async def tune(request):
-    req = tune_request_from_dict(await _body(request))
+    body = await _body(request)
+    _require_at_machine(body)
+    req = tune_request_from_dict(_strip_at_machine(body))
+    check_retune_tightens(req)
     run_id = await _call(request, _svc(request).start_tune, req)
     return _json({"run_id": run_id})
 
@@ -656,6 +757,7 @@ async def feedback_limits(request):
 
 async def test_move(request):
     body = await _body(request)
+    _require_at_machine(body)
     axes = body.get("axes") if isinstance(body, dict) else None
     if not isinstance(axes, list) or not axes or not all(isinstance(a, str) for a in axes):
         raise BadRequest("axes must be a list of axis names")
@@ -738,7 +840,15 @@ def _static_handlers(static_dir: Path):
         path = root / "index.html"
         if not path.is_file():
             return web.Response(text=_NO_UI, content_type="text/html", headers={"Cache-Control": "no-cache"})
-        return web.FileResponse(path, headers={"Cache-Control": "no-cache"})
+        # The session token goes into the page itself, so only a page this
+        # server served (same origin) can send it back.
+        meta = f'<meta name="{TOKEN_META}" content="{html.escape(request.app[TOKEN_KEY])}">'
+        text = path.read_text(encoding="utf-8")
+        text = text.replace("<head>", "<head>\n    " + meta, 1) if "<head>" in text else meta + text
+        return web.Response(
+            text=text, content_type="text/html",
+            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
+        )
 
     async def asset(request: web.Request) -> web.StreamResponse:
         rel = request.match_info["path"]
@@ -764,6 +874,7 @@ def create_app(service: Any, host: str = "127.0.0.1", static_dir: Optional[Path]
     app[_HUB] = hub
     app[_POOL] = ThreadPoolExecutor(max_workers=8, thread_name_prefix="a6tune-svc")
     app[_URGENT] = ThreadPoolExecutor(max_workers=2, thread_name_prefix="a6tune-stop")
+    app[TOKEN_KEY] = secrets.token_urlsafe(32)
 
     async def on_startup(app: web.Application) -> None:
         hub.start(asyncio.get_running_loop())
@@ -785,6 +896,7 @@ def create_app(service: Any, host: str = "127.0.0.1", static_dir: Optional[Path]
     r.add_post("/api/connect", connect)
     r.add_post("/api/disconnect", disconnect)
     r.add_get("/api/status", status)
+    r.add_get("/api/session", session)
     r.add_get("/api/system/check", system_check)
     r.add_get("/api/bus", bus_handover)
     r.add_post("/api/bus/take", bus_take)

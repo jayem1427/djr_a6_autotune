@@ -107,15 +107,16 @@
   const moves = $derived(engines ? (cs.engines.length + 1) * 2 * (cs.repeats + 1) : cs.picked.length * 2 * (cs.repeats + 1));
   async function run() {
     if (!axis) return;
-    confirmOpen = false; running = true; runError = ''; cs.result = null; cs.h2h = null;
+    const confirmed = atMachine;
+    confirmOpen = false; atMachine = false; running = true; runError = ''; cs.result = null; cs.h2h = null;
     try {
       if (engines) {
-        const out = await api.headToHead(axis.name, cs.engines.map((id) => ({ algorithm: id, label: engineName(id) })), cs.repeats);
+        const out = await api.headToHead(axis.name, cs.engines.map((id) => ({ algorithm: id, label: engineName(id) })), cs.repeats, confirmed);
         cs.h2h = out;
         cs.result = out.compare;
         if (out.error && !out.compare) runError = `Head to head stopped: ${out.error}. The starting gains are back on the drive.`;
       } else {
-        cs.result = await api.compare(axis.name, [...cs.picked], cs.repeats);
+        cs.result = await api.compare(axis.name, [...cs.picked], cs.repeats, confirmed);
       }
       await load();
     } catch (e) { runError = msg(e); } finally { running = false; }

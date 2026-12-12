@@ -99,6 +99,11 @@ export const PHASE_TEXT: Record<string, string> = {
   position: 'Position gain', integral: 'Integral', feedforward: 'Feedforward', verify: 'Verify', finalize: 'Finalize',
 };
 
+/** Shorter names for the run timeline, where twelve phases share one row. The full name stays in the tooltip. */
+export const PHASE_SHORT: Record<string, string> = {
+  ...PHASE_TEXT, sweep: 'Travel', speed_ff: 'Speed FF', position: 'Position',
+};
+
 export function phaseOfLabel(label: string): string {
   const p = label.replace(/_(\d+|settle|warmup|backoff)$/, '');
   return p in PHASE_TEXT ? p : label.split('_')[0];

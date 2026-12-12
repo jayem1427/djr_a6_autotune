@@ -46,7 +46,7 @@ def test_mark_limits_and_retune_over_http():
             assert again["marks"][0]["source"] == "ui"
 
             # the re-tune is an ordinary run with extra options and a parent
-            await h.post("/api/tune", {"axes": ["X"], "options": limits["options"], "parent_run": "nope"}, expect=404)
+            await h.post("/api/tune", {"axes": ["X"], "profile": "balanced", "options": limits["options"], "parent_run": "nope"}, expect=404)
             await h.post("/api/tune", {"axes": ["X"], "parent_run": 5}, expect=400)
             child = (await h.post("/api/tune", {"axes": ["X"], "profile": "balanced",
                                                 "options": limits["options"], "parent_run": run_id}))["run_id"]

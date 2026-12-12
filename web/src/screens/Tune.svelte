@@ -3,7 +3,7 @@
   import { live } from '../lib/live.svelte';
   import { compareState, tuneCfg as cfg } from '../lib/draft.svelte';
   import { retune } from '../lib/feedback.svelte';
-  import { PHASES, PHASE_TEXT, STATUS_TEXT, clock, duration, errUnit, num, say, splitSide, trim, unitLabel } from '../lib/fmt';
+  import { PHASES, PHASE_SHORT, PHASE_TEXT, STATUS_TEXT, clock, duration, errUnit, num, say, splitSide, trim, unitLabel } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
   import RunCharts from '../components/RunCharts.svelte';
   import SummaryTable from '../components/SummaryTable.svelte';
@@ -173,7 +173,7 @@
       }
       const req = cfg.request();
       if (rt && rtOn) { req.options = { ...req.options, ...rt.limits.options }; req.parent_run = rt.runId; }
-      await api.tune(req);
+      await api.tune(req, atMachine);
       if (rtOn) retune.pending = null;
       atMachine = false;
     } catch (e) {
@@ -266,7 +266,7 @@
               {@const st = phaseState(ax, p)}
               {@const pr = run.progress[ax]}
               <li class={st} aria-current={st === 'now' ? 'step' : undefined} title={PHASE_TEXT[p]}>
-                <span class="ph">{PHASE_TEXT[p]}</span>
+                <span class="ph">{PHASE_SHORT[p]}</span>
                 {#if st === 'now' && pr?.of}<span class="num">{pr.step}/{pr.of}</span>{/if}
               </li>
             {/each}
@@ -575,8 +575,10 @@
   .timeline { display: grid; gap: 4px; }
   .tl { display: grid; grid-template-columns: 26px 1fr; align-items: center; gap: 6px; }
   .tl .ax { font-size: 22px; font-weight: 600; line-height: 1; }
-  .tl ol { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; }
+  /* flex, not equal grid columns: a longer name gets a wider chevron instead of being cut */
+  .tl ol { list-style: none; margin: 0; padding: 0; display: flex; gap: 3px; min-width: 0; }
   .tl li {
+    flex: 1 1 auto; min-width: 0;
     height: 26px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 4px;
     font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden;
     border: 1px solid var(--edge); color: var(--ink-3); background: transparent;

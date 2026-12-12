@@ -296,7 +296,7 @@ def test_errors_are_json_and_routes_are_guarded():
             assert r.status == 404 and "error" in await r.json()
             r = await c.post("/api/scan", data="interface=eth0", headers={"Content-Type": "text/plain"})
             assert r.status == 415 and "error" in await r.json()
-            r = await c.post("/api/scan", data="{not json", headers={"Content-Type": "application/json"})
+            r = await c.post("/api/scan", data="{not json", headers={"Content-Type": "application/json", "X-DJR-Token": h.token})
             assert r.status == 400 and "JSON" in (await r.json())["error"]
             # a page on another origin must not be able to move the machine
             r = await c.post("/api/stop", headers={"Origin": "http://evil.example"})
@@ -320,7 +320,7 @@ def test_static_files_and_caching(tmp_path):
             c = h.client
             r = await c.get("/")
             assert r.status == 200 and "DJR A6 Autotune" in await r.text()
-            assert r.headers["Cache-Control"] == "no-cache"
+            assert r.headers["Cache-Control"] == "no-store"  # the page carries the session token
             r = await c.get("/assets/app-abc123.js")
             assert r.status == 200 and "immutable" in r.headers["Cache-Control"]
             assert "javascript" in r.headers["Content-Type"]

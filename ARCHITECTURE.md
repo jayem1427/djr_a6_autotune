@@ -129,6 +129,50 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | GET | /api/runs/{id}/feedback/limits?axis= | engine options the marks give, with reasons and a preview (docs/ALGORITHM.md "Feedback from the user"). Reads only |
 | POST | /api/test_move | `{axes}` -> measurement (as in tune.measurement) |
 | WS | /ws | server -> client events below; client -> server `{"type": "ping"}` |
+| GET | /api/session | `{token, header}`: the session token below. Refused (403) to a page from another origin |
+
+### Who may call a write route
+
+The server makes a random session token when it starts (`secrets.token_urlsafe(32)`,
+new on every start). It writes it into the `index.html` it serves, as
+`<meta name="djr-token">`, and `GET /api/session` returns it to a request from the
+app's own origin. Every request under `/api/` that is not GET, HEAD or OPTIONS must
+carry it in the `X-DJR-Token` header. The server compares it in constant time
+(`hmac.compare_digest`) and answers a missing or wrong one with 403 and a plain
+message. Nothing moves and nothing is written.
+
+The token guards against a mistaken or misled program: another web page in the
+browser, a stale script, a tool pointed at the wrong port. It is not a defence
+against a hostile program running as the same user on the same PC, which can read
+the page like the browser does. See docs/PERMISSIONS.md.
+
+A short allow-list (`TOKEN_FREE` in `server/app.py`) needs no token, each for a stated
+reason. `tests/server/test_session_token.py` enumerates every non-GET route and fails
+if one is neither protected nor on this list.
+
+| Route | Why no token |
+|---|---|
+| POST /api/stop | stops motion and switches the drives off. Stopping must always work |
+| POST /api/tune/cancel | stops a run |
+| POST /api/runs/{id}/feedback | adds a mark to a run record. Writes only the run's `feedback.json`; nothing reaches a drive or the bus |
+| DELETE /api/runs/{id}/feedback/{axis}/{step} | removes such a mark |
+
+A mark does feed a later re-tune, but that re-tune is `POST /api/tune`, which needs
+the token, the at-the-machine flag and passes the tighten check below. The Origin
+check still applies to these routes.
+
+**At the machine.** `POST /api/tune`, `/api/compare`, `/api/head_to_head` and
+`/api/test_move` also need `"at_machine": true` in the body (exactly `true`: `1` or
+`"true"` are refused). Without it the answer is 400 and nothing moves. The UI sends
+it from the "I am at the machine" tick on Tune and Compare. Jog's single test move
+is one click by design (docs/UI.md, "Starting motion"), so the Jog screen sends it
+from that click.
+
+**A re-tune only tightens.** When a `TuneRequest` has `parent_run`, the server
+checks the limits the marks set (`speed_gain_max_hz`, `pos_gain_max_rad_s`,
+`speed_ff_filter_max_hz`, `rest_noise_max_ratio`, `rest_noise_floor_pct`). Each must
+be a positive number no higher than the chosen profile's own value, so a re-tune
+can never loosen a cap or switch the rest-noise gate off. A looser one gets 400.
 
 ## Events (WebSocket, also Service.subscribe)
 

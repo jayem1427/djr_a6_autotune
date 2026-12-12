@@ -75,7 +75,7 @@
     if (!watched) return;
     testing = true; testError = '';
     try {
-      const ms = measurementsOf(await api.testMove([watched.name]));
+      const ms = measurementsOf(await api.testMove([watched.name], true));
       result = ms.find((m) => m.axis === watched.name) ?? ms[0] ?? null;
       if (!result) testError = 'The test move returned no measurement.';
     } catch (e) { testError = msg(e); } finally { testing = false; }
