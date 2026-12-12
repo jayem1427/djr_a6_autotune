@@ -12,6 +12,9 @@
  *     a current-loop lag,
  *   - a two-mass plant (motor + load on a compliant coupling) with friction,
  *     optional gravity load and a 17-bit encoder.
+ * "sim://gantry" is four such drives where drives 0 and 1 are the two ends
+ * of one beam: their loads are joined by a twist spring and damper, and a
+ * carriage position shifts load from one end to the other.
  * See docs/CORE.md for the model and its parameters.
  */
 #include "../rd_internal.h"
@@ -79,8 +82,12 @@ typedef struct sim_drive {
     double qstop_decel;  /* counts/s^2 */
     double wall_pos, wall_neg; /* hard stops for the load, counts (rd_sim_set_param "wall_pos"/"wall_neg") */
     int has_wall_pos, has_wall_neg;
+    double load_scale;   /* gantry: this side's share of the load, 1 = as load_ratio says */
     /* derived */
     double jm, jl, ks, cs;
+    /* per-cycle scratch (drive_begin .. drive_end) */
+    int powered, csp;
+    double vff_counts, aff_rad, t_motor, pos_meas_d;
     /* plant state */
     double thm, wm, thl, wl;
     /* loop state */
@@ -110,7 +117,24 @@ typedef struct sim_t {
     int dc;
     int64_t dc_t0, dc_latched;
     double noise_scale;
+    /* sim://gantry: drives 0 and 1 are the two ends of one beam */
+    int gantry;
+    double twist_k;      /* torque fraction per rad of twist between the two loads */
+    double twist_c;      /* torque fraction per rad/s */
+    double carriage_pos; /* 0 = all of the carriage on drive 0's end, 1 = on drive 1's, 0.5 = centred */
 } sim_t;
+
+#define GANTRY_NAME "sim://gantry"
+#define GANTRY_DRIVES 4
+#define GANTRY_CARRIAGE_SHARE 0.5 /* part of each side's load that rides on the carriage */
+#define GANTRY_TWIST_HZ 90.0      /* default twist resonance, drives off, carriage centred */
+#define GANTRY_TWIST_ZETA 0.03
+
+static int is_gantry(const char *ifname)
+{
+    size_t n = strlen(GANTRY_NAME);
+    return strncmp(ifname, GANTRY_NAME, n) == 0 && (ifname[n] == 0 || ifname[n] == '?');
+}
 
 /* ---- URL --------------------------------------------------------------- */
 int rd_sim_url_flag(const char *ifname, const char *key, int dflt)
@@ -129,8 +153,13 @@ int rd_sim_parse(const char *ifname, int *n_drives)
 {
     int n = 0;
     const char *p;
+    if (is_gantry(ifname)) {
+        *n_drives = GANTRY_DRIVES;
+        return RD_OK;
+    }
     if (strncmp(ifname, "sim://a6x", 9) != 0) {
-        rd_set_error("unknown simulator '%s' (use sim://a6xN, N = 1..%d)", ifname, SIM_MAX_DRIVES);
+        rd_set_error("unknown simulator '%s' (use sim://a6xN, N = 1..%d, or " GANTRY_NAME ")", ifname,
+                     SIM_MAX_DRIVES);
         return RD_ERR_ARG;
     }
     p = ifname + 9;
@@ -417,6 +446,31 @@ static void plant_derive(sim_drive *d)
     jeq = d->jm * d->jl / (d->jm + d->jl);
     d->ks = wr * wr * jeq;
     d->cs = 2.0 * d->zeta * wr * jeq;
+    /* Gantry: the coupling stays what it is, the load on it changes with
+     * where the carriage sits. */
+    if (d->load_scale != 1.0) d->jl *= d->load_scale;
+}
+
+/* sim://gantry: split the carriage's share of the load between the two ends. */
+static void gantry_derive(sim_t *S)
+{
+    double c = S->carriage_pos;
+    if (!S->gantry) return;
+    if (c < 0.0) c = 0.0;
+    if (c > 1.0) c = 1.0;
+    S->carriage_pos = c;
+    S->d[0].load_scale = 1.0 + GANTRY_CARRIAGE_SHARE * (1.0 - 2.0 * c);
+    S->d[1].load_scale = 1.0 - GANTRY_CARRIAGE_SHARE * (1.0 - 2.0 * c);
+    plant_derive(&S->d[0]);
+    plant_derive(&S->d[1]);
+}
+
+/* Twist resonance with the drives off: the two ends (motor + load each)
+ * swinging against each other on the twist spring. */
+static double gantry_twist_hz(const sim_t *S)
+{
+    double j0 = S->d[0].jm + S->d[0].jl, j1 = S->d[1].jm + S->d[1].jl;
+    return sqrt(S->twist_k * (j0 + j1) / (j0 * j1)) / TWO_PI;
 }
 
 static void gains_update(sim_t *S, sim_drive *d)
@@ -491,6 +545,7 @@ static void drive_init(sim_t *S, sim_drive *d, int index)
     static const double ratio[4] = {1.6, 2.4, 1.2, 0.6};
     memset(d, 0, sizeof *d);
     od_build(d, index);
+    d->load_scale = 1.0;
     d->acc_rated = 25000.0;
     d->load_ratio = ratio[index % 4] * (1.0 + 0.07 * (index / 4));
     d->resonance_hz = res[index % 4] * (1.0 + 0.05 * (index / 4));
@@ -598,103 +653,121 @@ static uint16_t drive_statusword(const sim_drive *d)
     return sw;
 }
 
-static void drive_cycle(sim_t *S, sim_drive *d, int fresh)
+/* One bus cycle of one drive, in three parts so that the plants of coupled
+ * drives (sim://gantry) can be stepped together: drive_begin, then per
+ * loop sub-step drive_control + PLANT_SUBSTEPS x plant_step + drive_sub_end,
+ * then drive_end. For independent drives the arithmetic and its order per
+ * drive are the same as when this was one function. */
+static void drive_begin(sim_t *S, sim_drive *d, int fresh)
 {
-    int j, k, powered, csp;
-    double dt = S->dt_sub, dtp = dt / PLANT_SUBSTEPS;
-    double vff_counts = 0.0, aff_rad = 0.0;
-
     if (d->dirty) gains_update(S, d);
     if (fresh) d->cw = (uint16_t)d->e_cw->val;
     if (d->e_mode->val == 8) d->e_mode_disp->val = 8;
     else if (d->e_mode->val != 0) d->e_mode_disp->val = d->e_mode->val;
-    csp = d->e_mode_disp->val == 8;
+    d->csp = d->e_mode_disp->val == 8;
     drive_state(S, d);
-    powered = d->state == S_OE || d->state == S_QSA;
+    d->powered = d->state == S_OE || d->state == S_QSA;
+    d->vff_counts = 0.0;
+    d->aff_rad = 0.0;
 
-    if (d->state == S_OE && csp) {
+    if (d->state == S_OE && d->csp) {
         d->target_prev = d->target_cur;
         if (fresh) d->target_cur = (double)(int32_t)d->e_target->val;
-        vff_counts = (d->target_cur - d->target_prev) / S->cycle_s;
-        aff_rad = (vff_counts - d->vff_prev) / S->cycle_s / K_CNT;
-        d->vff_prev = vff_counts;
+        d->vff_counts = (d->target_cur - d->target_prev) / S->cycle_s;
+        d->aff_rad = (d->vff_counts - d->vff_prev) / S->cycle_s / K_CNT;
+        d->vff_prev = d->vff_counts;
     } else {
         d->vff_prev = 0.0;
     }
+}
 
-    for (j = 0; j < S->n_sub; j++) {
-        double t_motor = 0.0;
-        double pos_cont = d->thm * K_CNT + d->enc_noise * rnd_uniform(d);
-        double pos_meas = floor(pos_cont);
-        if (powered) {
-            double e_p, w_ref, e_v, t, t_pi, t_sat;
-            if (d->state == S_OE) {
-                if (csp) d->demand = d->target_prev + (d->target_cur - d->target_prev) * (double)(j + 1) / S->n_sub;
-            } else { /* quick stop: ramp the demand to rest */
-                double dv = d->qstop_decel * dt;
-                if (fabs(d->qs_vel) <= dv) d->qs_vel = 0.0;
-                else d->qs_vel -= d->qs_vel > 0 ? dv : -dv;
-                d->demand += d->qs_vel * dt;
-                vff_counts = d->qs_vel;
-                aff_rad = 0.0;
-            }
-            e_p = (d->demand - pos_meas) / K_CNT;
-            d->vff_f += d->a_vff * (vff_counts / K_CNT - d->vff_f);
-            d->tff_f += d->a_tff * (aff_rad - d->tff_f);
-            w_ref = d->kp * e_p + d->vff_gain * d->vff_f;
-            d->w_fb += d->a_wfb * (d->wm + d->speed_noise * rnd_gauss(d) - d->w_fb);
-            e_v = w_ref - d->w_fb;
-            t_pi = d->kv * (e_v + d->xi);
-            /* anti-windup: stop integrating into the torque limit */
-            if (!(fabs(t_pi) >= d->tlim && e_v * t_pi > 0.0)) d->xi += e_v * d->ki * dt;
-            t = t_pi + d->tff_gain * d->tff_f + (double)(int16_t)d->e_tqoff->val * 0.001;
-            for (k = 0; k < 5; k++) {
-                sim_biquad *n = &d->notch[k];
-                if (n->on) {
-                    double y = n->b0 * t + n->z1;
-                    n->z1 = n->b1 * t - n->a1 * y + n->z2;
-                    n->z2 = n->b2 * t - n->a2 * y;
-                    t = y;
-                }
-            }
-            d->tq_lpf += d->a_tf * (t - d->tq_lpf);
-            t_sat = d->tq_lpf;
-            if (t_sat > d->tlim) t_sat = d->tlim;
-            if (t_sat < -d->tlim) t_sat = -d->tlim;
-            /* one sample of computation delay, then the current loop */
-            d->tq_cur += d->a_cur * (d->tq_delay - d->tq_cur);
-            d->tq_delay = t_sat;
-            t_motor = d->tq_cur + d->torque_noise * rnd_gauss(d);
-        } else {
-            d->demand = pos_meas;
-            d->tq_cur = d->tq_delay = d->tq_lpf = 0.0;
-            d->w_fb += d->a_wfb * (d->wm - d->w_fb);
+/* The drive's loops for sub-step j: sets d->t_motor and d->pos_meas_d. */
+static void drive_control(sim_t *S, sim_drive *d, int j)
+{
+    int k;
+    double dt = S->dt_sub;
+    double t_motor = 0.0;
+    double pos_cont = d->thm * K_CNT + d->enc_noise * rnd_uniform(d);
+    double pos_meas = floor(pos_cont);
+    if (d->powered) {
+        double e_p, w_ref, e_v, t, t_pi, t_sat;
+        if (d->state == S_OE) {
+            if (d->csp) d->demand = d->target_prev + (d->target_cur - d->target_prev) * (double)(j + 1) / S->n_sub;
+        } else { /* quick stop: ramp the demand to rest */
+            double dv = d->qstop_decel * dt;
+            if (fabs(d->qs_vel) <= dv) d->qs_vel = 0.0;
+            else d->qs_vel -= d->qs_vel > 0 ? dv : -dv;
+            d->demand += d->qs_vel * dt;
+            d->vff_counts = d->qs_vel;
+            d->aff_rad = 0.0;
         }
-        if (!powered && d->brake != 0.0) {
-            d->wm = d->wl = 0.0; /* holding brake */
-        } else {
-            for (k = 0; k < PLANT_SUBSTEPS; k++) {
-                double ts = d->ks * (d->thm - d->thl) + d->cs * (d->wm - d->wl);
-                double fr = d->viscous * d->wl + d->coulomb * tanh(d->wl / 0.05);
-                double tw = 0.0;
-                /* Hard stop: a spring ten times stiffer than the coupling,
-                 * critically damped, that only pushes back. */
-                if (d->has_wall_pos && d->thl * K_CNT > d->wall_pos) {
-                    tw = -WALL_STIFFNESS * d->ks * (d->thl - d->wall_pos / K_CNT);
-                    if (d->wl > 0.0) tw -= 2.0 * sqrt(WALL_STIFFNESS * d->ks * d->jl) * d->wl;
-                } else if (d->has_wall_neg && d->thl * K_CNT < d->wall_neg) {
-                    tw = -WALL_STIFFNESS * d->ks * (d->thl - d->wall_neg / K_CNT);
-                    if (d->wl < 0.0) tw -= 2.0 * sqrt(WALL_STIFFNESS * d->ks * d->jl) * d->wl;
-                }
-                d->wm += dtp * (t_motor - ts) / d->jm;
-                d->wl += dtp * (ts - fr - d->gravity + tw) / d->jl;
-                d->thm += dtp * d->wm;
-                d->thl += dtp * d->wl;
+        e_p = (d->demand - pos_meas) / K_CNT;
+        d->vff_f += d->a_vff * (d->vff_counts / K_CNT - d->vff_f);
+        d->tff_f += d->a_tff * (d->aff_rad - d->tff_f);
+        w_ref = d->kp * e_p + d->vff_gain * d->vff_f;
+        d->w_fb += d->a_wfb * (d->wm + d->speed_noise * rnd_gauss(d) - d->w_fb);
+        e_v = w_ref - d->w_fb;
+        t_pi = d->kv * (e_v + d->xi);
+        /* anti-windup: stop integrating into the torque limit */
+        if (!(fabs(t_pi) >= d->tlim && e_v * t_pi > 0.0)) d->xi += e_v * d->ki * dt;
+        t = t_pi + d->tff_gain * d->tff_f + (double)(int16_t)d->e_tqoff->val * 0.001;
+        for (k = 0; k < 5; k++) {
+            sim_biquad *n = &d->notch[k];
+            if (n->on) {
+                double y = n->b0 * t + n->z1;
+                n->z1 = n->b1 * t - n->a1 * y + n->z2;
+                n->z2 = n->b2 * t - n->a2 * y;
+                t = y;
             }
         }
-        d->pos_meas = (int32_t)(int64_t)pos_meas;
+        d->tq_lpf += d->a_tf * (t - d->tq_lpf);
+        t_sat = d->tq_lpf;
+        if (t_sat > d->tlim) t_sat = d->tlim;
+        if (t_sat < -d->tlim) t_sat = -d->tlim;
+        /* one sample of computation delay, then the current loop */
+        d->tq_cur += d->a_cur * (d->tq_delay - d->tq_cur);
+        d->tq_delay = t_sat;
+        t_motor = d->tq_cur + d->torque_noise * rnd_gauss(d);
+    } else {
+        d->demand = pos_meas;
+        d->tq_cur = d->tq_delay = d->tq_lpf = 0.0;
+        d->w_fb += d->a_wfb * (d->wm - d->w_fb);
     }
+    d->t_motor = t_motor;
+    d->pos_meas_d = pos_meas;
+}
 
+static int drive_braked(const sim_drive *d) { return !d->powered && d->brake != 0.0; }
+
+/* One plant step of dtp. coupled = 0 leaves the load equation exactly as it
+ * is for an independent drive; t_ext is the torque from the other end of a
+ * gantry beam. */
+static void plant_step(sim_drive *d, double dtp, int coupled, double t_ext)
+{
+    double ts = d->ks * (d->thm - d->thl) + d->cs * (d->wm - d->wl);
+    double fr = d->viscous * d->wl + d->coulomb * tanh(d->wl / 0.05);
+    double tw = 0.0;
+    /* Hard stop: a spring ten times stiffer than the coupling,
+     * critically damped, that only pushes back. */
+    if (d->has_wall_pos && d->thl * K_CNT > d->wall_pos) {
+        tw = -WALL_STIFFNESS * d->ks * (d->thl - d->wall_pos / K_CNT);
+        if (d->wl > 0.0) tw -= 2.0 * sqrt(WALL_STIFFNESS * d->ks * d->jl) * d->wl;
+    } else if (d->has_wall_neg && d->thl * K_CNT < d->wall_neg) {
+        tw = -WALL_STIFFNESS * d->ks * (d->thl - d->wall_neg / K_CNT);
+        if (d->wl < 0.0) tw -= 2.0 * sqrt(WALL_STIFFNESS * d->ks * d->jl) * d->wl;
+    }
+    d->wm += dtp * (d->t_motor - ts) / d->jm;
+    if (coupled) d->wl += dtp * (ts - fr - d->gravity + tw + t_ext) / d->jl;
+    else d->wl += dtp * (ts - fr - d->gravity + tw) / d->jl;
+    d->thm += dtp * d->wm;
+    d->thl += dtp * d->wl;
+}
+
+static void drive_sub_end(sim_drive *d) { d->pos_meas = (int32_t)(int64_t)d->pos_meas_d; }
+
+static void drive_end(sim_t *S, sim_drive *d)
+{
+    int k;
     /* following-error supervision, like the A6's Er47.0 */
     if (d->state == S_OE) {
         double fe = fabs(d->demand - (double)d->pos_meas);
@@ -743,6 +816,54 @@ static void drive_cycle(sim_t *S, sim_drive *d, int fresh)
         d->e_vel->val = (int32_t)lrint(v);
         d->e_sw->val = drive_statusword(d);
     }
+}
+
+/* An independent drive: one whole bus cycle. */
+static void drive_cycle(sim_t *S, sim_drive *d, int fresh)
+{
+    int j, k;
+    double dtp = S->dt_sub / PLANT_SUBSTEPS;
+    drive_begin(S, d, fresh);
+    for (j = 0; j < S->n_sub; j++) {
+        drive_control(S, d, j);
+        if (drive_braked(d)) {
+            d->wm = d->wl = 0.0; /* holding brake */
+        } else {
+            for (k = 0; k < PLANT_SUBSTEPS; k++) plant_step(d, dtp, 0, 0.0);
+        }
+        drive_sub_end(d);
+    }
+    drive_end(S, d);
+}
+
+/* The two ends of the gantry beam: same as two drive_cycle calls, but the
+ * plants are stepped together with the twist torque between the loads. */
+static void gantry_cycle(sim_t *S, int fresh)
+{
+    sim_drive *a = &S->d[0], *b = &S->d[1];
+    int j, k;
+    double dtp = S->dt_sub / PLANT_SUBSTEPS;
+    drive_begin(S, a, fresh);
+    drive_begin(S, b, fresh);
+    for (j = 0; j < S->n_sub; j++) {
+        int ba, bb;
+        drive_control(S, a, j);
+        drive_control(S, b, j);
+        ba = drive_braked(a);
+        bb = drive_braked(b);
+        if (ba) a->wm = a->wl = 0.0;
+        if (bb) b->wm = b->wl = 0.0;
+        for (k = 0; k < PLANT_SUBSTEPS; k++) {
+            /* torque on end a from the beam; end b gets the opposite */
+            double tt = -S->twist_k * (a->thl - b->thl) - S->twist_c * (a->wl - b->wl);
+            if (!ba) plant_step(a, dtp, 1, tt);
+            if (!bb) plant_step(b, dtp, 1, -tt);
+        }
+        drive_sub_end(a);
+        drive_sub_end(b);
+    }
+    drive_end(S, a);
+    drive_end(S, b);
 }
 
 /* ---- PDO images -------------------------------------------------------- */
@@ -909,7 +1030,18 @@ static void sim_tx(rd_transport *tr)
         S->drop--;
         fresh = 0;
     }
-    for (i = 0; i < S->n; i++) {
+    if (S->gantry) {
+        if (fresh) {
+            pdo_unpack(&S->d[0]);
+            pdo_unpack(&S->d[1]);
+        }
+        gantry_cycle(S, fresh);
+        if (fresh) {
+            pdo_pack(&S->d[0]);
+            pdo_pack(&S->d[1]);
+        }
+    }
+    for (i = S->gantry ? 2 : 0; i < S->n; i++) {
         sim_drive *d = &S->d[i];
         if (fresh) pdo_unpack(d);
         drive_cycle(S, d, fresh);
@@ -1035,6 +1167,13 @@ static void sim_rt_cmd(rd_transport *tr, rd_cmd *c)
                         plant_derive(d);
                         d->dirty = 1;
                     }
+                    if (S->gantry && c->slave < 2 && g_params[k].derive) {
+                        /* the two ends of the beam are one machine: keep them alike */
+                        sim_drive *o = &S->d[1 - c->slave];
+                        *(double *)(void *)((char *)o + g_params[k].off) = *p;
+                        plant_derive(o);
+                        o->dirty = 1;
+                    }
                 }
                 return;
             }
@@ -1058,6 +1197,30 @@ static void sim_rt_cmd(rd_transport *tr, rd_cmd *c)
         if (strcmp(c->text, "wall_off") == 0) {
             if (c->i[0] == RD_SIM_GET_PARAM) c->d[0] = (d->has_wall_pos || d->has_wall_neg) ? 0.0 : 1.0;
             else d->has_wall_pos = d->has_wall_neg = 0;
+            return;
+        }
+        if (strcmp(c->text, "fault") == 0) {
+            /* Set: the drive faults now with this error code (0 = 0xFF00). Get: 1 while in fault. */
+            if (c->i[0] == RD_SIM_GET_PARAM) c->d[0] = d->state == S_FAULT ? 1.0 : 0.0;
+            else drive_fault(d, (uint16_t)(c->d[0] >= 1.0 && c->d[0] <= 65535.0 ? c->d[0] : 0xFF00));
+            return;
+        }
+        if (strcmp(c->text, "twist_stiffness") == 0 || strcmp(c->text, "twist_damping") == 0 ||
+            strcmp(c->text, "carriage_pos") == 0 || strcmp(c->text, "twist_hz") == 0) {
+            double *p = c->text[0] == 'c' ? &S->carriage_pos : c->text[6] == 's' ? &S->twist_k : &S->twist_c;
+            if (!S->gantry) {
+                fail(c, RD_ERR_ARG, "this parameter needs " GANTRY_NAME, 0);
+            } else if (c->text[6] == 'h') { /* twist_hz: read only, what the stiffness and loads give */
+                if (c->i[0] == RD_SIM_GET_PARAM) c->d[0] = gantry_twist_hz(S);
+                else fail(c, RD_ERR_ARG, "twist_hz is read only: set twist_stiffness", 0);
+            } else if (c->i[0] == RD_SIM_GET_PARAM) {
+                c->d[0] = *p;
+            } else if (!isfinite(c->d[0]) || c->d[0] < 0.0 || (c->text[0] == 'c' && c->d[0] > 1.0)) {
+                fail(c, RD_ERR_ARG, "bad value", 0);
+            } else {
+                *p = c->d[0];
+                if (c->text[0] == 'c') gantry_derive(S);
+            }
             return;
         }
         if (strcmp(c->text, "position") == 0) { /* read back / place the axis (drive off only) */
@@ -1125,5 +1288,21 @@ rd_transport *rd_sim_create(const char *ifname, const rd_open_options *opt)
     S->base.has_dc = S->dc;
     S->dc_t0 = rd_now_ns();
     for (i = 0; i < n; i++) drive_init(S, &S->d[i], i);
+    if (is_gantry(ifname)) {
+        /* Drive 1 is the other end of drive 0's beam: the same motor, screw
+         * and load, so equal gains track equally. Its noise stays its own. */
+        sim_drive *a = &S->d[0], *b = &S->d[1];
+        double j_end;
+        S->gantry = 1;
+        b->load_ratio = a->load_ratio;
+        b->resonance_hz = a->resonance_hz;
+        S->carriage_pos = 0.5;
+        gantry_derive(S);
+        j_end = a->jm + a->jl;
+        S->twist_k = (TWO_PI * GANTRY_TWIST_HZ) * (TWO_PI * GANTRY_TWIST_HZ) * j_end / 2.0;
+        S->twist_c = GANTRY_TWIST_ZETA * (TWO_PI * GANTRY_TWIST_HZ) * j_end;
+        gains_update(S, a);
+        gains_update(S, b);
+    }
     return &S->base;
 }

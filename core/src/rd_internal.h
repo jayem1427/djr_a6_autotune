@@ -129,6 +129,9 @@ typedef enum rd_cmd_type {
     RD_CMD_PLAY_START,
     RD_CMD_PLAY_ABORT,
     RD_CMD_RESET_STATS,
+    RD_CMD_SET_GANG,     /* slave = leader, i[0] = follower index, i[1] = sign, d[0] = limit */
+    RD_CMD_CLEAR_GANG,   /* slave = leader */
+    RD_CMD_SET_RACKING,  /* slave = leader, d[0] = limit */
     RD_CMD_TRANSPORT /* handled by transport->rt_cmd (simulator) */
 } rd_cmd_type;
 
@@ -179,6 +182,12 @@ typedef struct rd_playrec {
     int traj_slave[RD_MAX_SLAVES]; /* internal slave index */
     double *traj[RD_MAX_SLAVES];
     int64_t len[RD_MAX_SLAVES];
+    /* A ganged follower: plays base + sign * (traj[k] - traj[0]) of its leader's
+     * array (traj[i] points at it; nothing is copied). */
+    int mirror[RD_MAX_SLAVES];     /* 1 = this entry is a follower */
+    int mirror_sign[RD_MAX_SLAVES];
+    double mirror_base[RD_MAX_SLAVES]; /* follower command when the play started (RT) */
+    double t_min[RD_MAX_SLAVES], t_max[RD_MAX_SLAVES]; /* range of the array */
     double a_max[RD_MAX_SLAVES];   /* largest |second difference|, counts/cycle^2 */
     double v_max[RD_MAX_SLAVES];   /* largest |step|, counts/cycle */
     int64_t pre_n, run_n, post_n;
@@ -259,8 +268,21 @@ typedef struct rd_slave {
     int stall_run;               /* consecutive stalled cycles */
     int stall_tracked;           /* the axis followed the command in this stretch of motion */
     int limit_neg, limit_pos;
+    int gang;           /* index into rd_bus.gangs, -1 = not ganged */
+    int gang_leader;    /* 1 = this drive is the leader of its gang */
     char last_error[RD_REASON_LEN];
 } rd_slave;
+
+/* A ganged axis (RT-owned; rd_bus.gang_api is the API-side copy). */
+typedef struct rd_gang {
+    int used;
+    int a, b;           /* internal slave index of leader and follower */
+    int sign;           /* +1 / -1 */
+    double limit;       /* counts */
+    int latched;        /* offsets valid: both drives enabled */
+    int32_t off_a, off_b;
+    double racking, peak;
+} rd_gang;
 
 typedef struct rd_shadow { /* API-side copy of the limits, for validating a play */
     int has_min, has_max;
@@ -285,6 +307,8 @@ struct rd_bus {
     rd_mutex sdo_mutex;   /* one mailbox user at a time */
     rd_mutex snap_mutex;
     rd_shadow shadow[RD_MAX_SLAVES];
+    rd_gang gang_api[RD_MAX_GANGS];  /* guarded by api_mutex: who is ganged with whom */
+    rd_gang gang_snap[RD_MAX_GANGS]; /* guarded by snap_mutex: published by the RT thread */
     rd_playrec *plays[RD_MAX_PLAYS];
     int64_t next_play_id;
     char diag[RD_REASON_LEN]; /* guarded by snap_mutex */
@@ -315,6 +339,7 @@ struct rd_bus {
     int disable_settle; /* cycles at rest since the stop ramp ended */
     char stop_reason[RD_REASON_LEN];
     rd_playrec *play;
+    rd_gang gangs[RD_MAX_GANGS];
     int rt_scheduled, memory_locked;
     char rt_note[RD_REASON_LEN];
     /* DC follower */

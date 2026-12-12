@@ -338,6 +338,68 @@ static void test_limit_and_fault(void)
     rd_close(b); /* with the drive still enabled: close must disable it */
 }
 
+/* Ganged axis on sim://gantry: enable together, follower mirrors the leader,
+ * a follower play is refused, a racking trip stops both. Also runs under ASan. */
+static void test_gang(void)
+{
+    rd_slave_config cfg[4];
+    rd_open_options opt;
+    rd_gang_status st;
+    rd_bus_snapshot *s = (rd_bus_snapshot *)malloc(sizeof *s);
+    rd_bus *b;
+    double *x;
+    int64_t id, n = 400;
+    double a0, b0;
+    int i;
+    if (!s) abort();
+    for (i = 0; i < 4; i++) a6_config(&cfg[i], i);
+    rd_default_options(&opt);
+    opt.sim_fast = 1;
+    opt.rt_priority = 0;
+    opt.lock_memory = 0;
+    b = rd_open("sim://gantry", cfg, 4, &opt);
+    CHECK(b != NULL);
+    if (!b) { free(s); return; }
+    CHECK(rd_sizeof(9) == (int)sizeof(rd_gang_status));
+    CHECK(rd_set_gang(b, 0, 0, 1, 2000.0) == RD_ERR_ARG);
+    CHECK(rd_set_gang(b, 0, 1, 2, 2000.0) == RD_ERR_ARG);
+    CHECK(rd_set_gang(b, 0, 1, 1, 0.0) == RD_ERR_ARG);
+    CHECK(rd_set_gang(b, 0, 1, -1, 2000.0) == RD_OK);
+    CHECK(rd_set_gang(b, 1, 2, 1, 2000.0) == RD_ERR_STATE);
+    CHECK(rd_enable(b, 1, 2000) == RD_ERR_REFUSED);
+    CHECK(rd_enable(b, 0, 2000) == RD_OK);
+    CHECK(rd_snapshot(b, s) == RD_OK && s->axes[0].enabled && s->axes[1].enabled && !s->axes[2].enabled);
+    a0 = cmd_of(b, 0);
+    b0 = cmd_of(b, 1);
+    x = make_move(b0, 5000.0, (int)n);
+    CHECK(play1(b, 1, x, n + 1, 0.0, 0.05, &id) == RD_ERR_REFUSED);
+    free(x);
+    x = make_move(a0, 5000.0, (int)n);
+    CHECK(play1(b, 0, x, n + 1, 0.0, 0.1, &id) == RD_OK);
+    CHECK(rd_play_wait(b, id, 5000) == RD_OK);
+    rd_play_free(b, id);
+    free(x);
+    CHECK(fabs(cmd_of(b, 0) - (a0 + 5000.0)) < 1.0);
+    CHECK(fabs(cmd_of(b, 1) - (b0 - 5000.0)) < 1.0); /* mirrored */
+    CHECK(rd_gang_status_get(b, 0, &st) == RD_OK && st.offsets_latched && st.follower == 1 && st.sign == -1);
+    CHECK(fabs(st.racking_counts) < 2000.0);
+    CHECK(rd_gang_status_get(b, 1, &st) == RD_ERR_ARG);
+    CHECK(rd_gang_list(b, &st, 1) == 1);
+    /* a limit tighter than the noise trips at once, both stay in step */
+    CHECK(rd_set_racking_limit(b, 0, 0.01) == RD_OK);
+    CHECK(rd_play(b, NULL, NULL, NULL, 0, 0.02, 0.03, NULL, 0, &id) == RD_OK); /* wait 50 ms at rest */
+    CHECK(rd_play_wait(b, id, 5000) == RD_OK);
+    rd_play_free(b, id);
+    CHECK(rd_snapshot(b, s) == RD_OK);
+    CHECK(s->stop_latched && s->stop_code == RD_STOP_RACKING);
+    CHECK(rd_disable(b, 1, 2000) == RD_OK);
+    CHECK(rd_snapshot(b, s) == RD_OK && !s->axes[0].enabled && !s->axes[1].enabled);
+    CHECK(rd_clear_gang(b, 0) == RD_OK);
+    CHECK(rd_clear_gang(b, 0) == RD_ERR_ARG);
+    rd_close(b);
+    free(s);
+}
+
 int main(void)
 {
     test_library();
@@ -345,6 +407,7 @@ int main(void)
     test_startup_sdo_and_csp();
     test_motion();
     test_limit_and_fault();
+    test_gang();
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

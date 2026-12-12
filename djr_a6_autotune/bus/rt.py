@@ -107,8 +107,10 @@ _ERROR_CLASS = {
 # C structs (must match core/include/djr_a6_autotune_rt.h; checked with rd_sizeof)
 # --------------------------------------------------------------------------
 
-RD_ABI_VERSION = 3
+RD_ABI_VERSION = 4
 STOP_OBSTRUCTION = 10  # rd_stop_code: the axis stopped moving while the command went on
+STOP_RACKING = 11  # rd_stop_code: the two drives of a ganged axis drifted apart
+RD_MAX_GANGS = 4
 RD_MAX_SLAVES = 16
 RD_MAX_PDO_ENTRIES = 24
 RD_MAX_LIMIT_INPUTS = 8
@@ -291,7 +293,20 @@ class _PlayStatus(C.Structure):
     ]
 
 
+class _GangStatus(C.Structure):
+    _fields_ = [
+        ("leader", C.c_int32),
+        ("follower", C.c_int32),
+        ("sign", C.c_int32),
+        ("offsets_latched", C.c_int32),
+        ("racking_counts", C.c_double),
+        ("racking_peak_counts", C.c_double),
+        ("limit_counts", C.c_double),
+    ]
+
+
 _SIZE_CHECK = (
+    (9, _GangStatus),
     (0, _SlaveConfig),
     (1, _OpenOptions),
     (2, _BusSnapshot),
@@ -371,6 +386,11 @@ def _declare(lib: C.CDLL) -> None:
         "rd_set_stop_decel": (C.c_int, [p, C.c_int, C.c_double]),
         "rd_set_limit_creep": (C.c_int, [p, C.c_int, C.c_double, C.c_double]),
         "rd_set_stall": (C.c_int, [p, C.c_int, C.c_int, C.c_int, C.c_double]),
+        "rd_set_gang": (C.c_int, [p, C.c_int, C.c_int, C.c_int, C.c_double]),
+        "rd_clear_gang": (C.c_int, [p, C.c_int]),
+        "rd_set_racking_limit": (C.c_int, [p, C.c_int, C.c_double]),
+        "rd_gang_status_get": (C.c_int, [p, C.c_int, C.POINTER(_GangStatus)]),
+        "rd_gang_list": (C.c_int, [p, C.POINTER(_GangStatus), C.c_int]),
         "rd_play": (
             C.c_int,
             [p, i32p, C.POINTER(dp), C.POINTER(C.c_int64), C.c_int, C.c_double, C.c_double, i32p, C.c_int,
@@ -939,6 +959,61 @@ class RtBus:
             self._check(
                 self._lib.rd_set_stall(h, int(slave), int(window_us), int(hold_us), float(min_move_counts))
             )
+
+    # -- ganged axes (two drives on one machine axis) ---------------------------
+
+    def set_gang(self, leader: int, follower: int, sign: int, racking_limit_counts: float) -> None:
+        """Tie two drives into one axis (see docs/CORE.md, "Ganged axes").
+
+        Both must be disabled. From then on ``enable(leader)`` enables both,
+        ``disable`` on either disables both, ``play`` takes the leader only
+        (the follower moves with it, times ``sign``) and the core stops
+        everything when the two sides drift more than the limit apart.
+        """
+        with self._use() as h:
+            self._check(
+                self._lib.rd_set_gang(h, int(leader), int(follower), int(sign), float(racking_limit_counts))
+            )
+
+    def clear_gang(self, leader: int) -> None:
+        with self._use() as h:
+            self._check(self._lib.rd_clear_gang(h, int(leader)))
+
+    def set_racking_limit(self, leader: int, counts: float) -> None:
+        """Change the racking limit. Refused while the gang is moving."""
+        with self._use() as h:
+            self._check(self._lib.rd_set_racking_limit(h, int(leader), float(counts)))
+
+    @staticmethod
+    def _gang_dict(st: "_GangStatus") -> Dict[str, object]:
+        return {
+            "leader": int(st.leader),
+            "follower": int(st.follower),
+            "sign": int(st.sign),
+            "offsets_latched": bool(st.offsets_latched),
+            "racking_counts": float(st.racking_counts),
+            "racking_peak_counts": float(st.racking_peak_counts),
+            "limit_counts": float(st.limit_counts),
+        }
+
+    def gang_status(self, leader: int) -> Dict[str, object]:
+        """Racking of one ganged axis: ``leader``, ``follower``, ``sign``,
+        ``offsets_latched`` (both enabled, racking is being measured),
+        ``racking_counts`` (now), ``racking_peak_counts`` (largest since the
+        gang was last enabled), ``limit_counts``."""
+        st = _GangStatus()
+        with self._use() as h:
+            self._check(self._lib.rd_gang_status_get(h, int(leader), C.byref(st)))
+        return self._gang_dict(st)
+
+    def gangs(self) -> List[Dict[str, object]]:
+        """Every registered gang, as ``gang_status`` dicts."""
+        arr = (_GangStatus * RD_MAX_GANGS)()
+        with self._use() as h:
+            n = self._lib.rd_gang_list(h, arr, RD_MAX_GANGS)
+        if n < 0:
+            raise self._error(n)
+        return [self._gang_dict(arr[i]) for i in range(n)]
 
     # -- motion + capture -----------------------------------------------------
 

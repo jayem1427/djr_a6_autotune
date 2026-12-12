@@ -43,6 +43,7 @@ int rd_sizeof(int which)
     case 5: return (int)sizeof(rd_interface_info);
     case 6: return (int)sizeof(rd_slave_info);
     case 7: return (int)sizeof(rd_startup_sdo);
+    case 9: return (int)sizeof(rd_gang_status);
     case 8: return (int)sizeof(rd_limit_input);
     default: return -1;
     }
@@ -112,6 +113,14 @@ int rd_list_interfaces(rd_interface_info *out, int max)
         memset(&out[n], 0, sizeof out[n]);
         snprintf(out[n].name, sizeof out[n].name, "sim://a6x1");
         snprintf(out[n].description, sizeof out[n].description, "Simulator: 1 A6-EC drive (no hardware)");
+        out[n].is_sim = 1;
+        n++;
+    }
+    if (n < max) {
+        memset(&out[n], 0, sizeof out[n]);
+        snprintf(out[n].name, sizeof out[n].name, "sim://gantry");
+        snprintf(out[n].description, sizeof out[n].description,
+                 "Simulator: gantry, drives 0 and 1 on one beam, plus 2 A6-EC drives (no hardware)");
         out[n].is_sim = 1;
         n++;
     }
@@ -468,6 +477,7 @@ rd_bus *rd_open(const char *ifname, const rd_slave_config *slaves, int n_slaves,
         double cyc_s = (double)b->cycle_ns * 1e-9;
         b->cfg[i] = slaves[i];
         b->pos_to_idx[slaves[i].position] = i;
+        s->gang = -1;
         s->position = slaves[i].position;
         if (rd_layout_build(&slaves[i], &s->lay) != RD_OK) goto fail;
         s->n_lim = slaves[i].n_limit_inputs;
@@ -750,14 +760,37 @@ static int axis_of(const rd_bus_snapshot *s, int idx, rd_axis_snapshot *a)
     return 1;
 }
 
+/* The other drive of idx's gang (internal index), -1 when idx is not ganged.
+ * *leader is set to 1 when idx is the leader. */
+static int gang_partner(rd_bus *b, int idx, int *leader)
+{
+    int g, out = -1;
+    rd_mutex_lock(&b->api_mutex);
+    for (g = 0; g < RD_MAX_GANGS; g++) {
+        const rd_gang *G = &b->gang_api[g];
+        if (!G->used) continue;
+        if (G->a == idx) {
+            out = G->b;
+            if (leader) *leader = 1;
+        } else if (G->b == idx) {
+            out = G->a;
+            if (leader) *leader = 0;
+        }
+    }
+    rd_mutex_unlock(&b->api_mutex);
+    return out;
+}
+
 int rd_enable(rd_bus *b, int slave, int timeout_ms)
 {
     rd_cmd c;
     rd_bus_snapshot *snap;
-    rd_axis_snapshot a;
-    int idx = slave_index(b, slave), rc;
+    rd_axis_snapshot a, a2;
+    int idx = slave_index(b, slave), rc, partner, is_leader = 1;
     int64_t deadline;
     if (idx < 0) return RD_ERR_ARG;
+    partner = gang_partner(b, idx, &is_leader);
+    (void)is_leader; /* the RT thread refuses an enable that names a follower */
     if (timeout_ms <= 0) timeout_ms = 5000;
     snap = (rd_bus_snapshot *)malloc(sizeof *snap);
     if (!snap) {
@@ -774,16 +807,24 @@ int rd_enable(rd_bus *b, int slave, int timeout_ms)
         return rc;
     }
     memset(&a, 0, sizeof a);
+    memset(&a2, 0, sizeof a2);
     deadline = rd_now_ns() + (int64_t)timeout_ms * 1000000LL;
     for (;;) {
         rd_heartbeat(b); /* the caller is alive and waiting right here */
         rd_sleep_us(1000);
-        if (rd_snapshot(b, snap) != RD_OK || !axis_of(snap, idx, &a)) {
+        if (rd_snapshot(b, snap) != RD_OK || !axis_of(snap, idx, &a) ||
+            (partner >= 0 && !axis_of(snap, partner, &a2))) {
             rc = RD_ERR_STATE;
             break;
         }
-        if (a.enabled) {
+        if (a.enabled && (partner < 0 || a2.enabled)) {
             rc = RD_OK;
+            break;
+        }
+        if (partner >= 0 && a2.fault) {
+            rd_set_error("slave %d (ganged with %d) went into fault while enabling (statusword 0x%04X)", a2.position,
+                         slave, a2.statusword);
+            rc = RD_ERR_FAULT;
             break;
         }
         if (a.fault) {
@@ -797,9 +838,11 @@ int rd_enable(rd_bus *b, int slave, int timeout_ms)
             break;
         }
         if (rd_now_ns() > deadline) {
+            if (partner >= 0 && a.enabled) a = a2; /* the follower is the one that did not come up */
             rd_set_error("slave %d did not reach operation enabled in %d ms (statusword 0x%04X, controlword "
                          "0x%04X%s%s)",
-                         slave, timeout_ms, a.statusword, a.controlword, a.last_error[0] ? ": " : "", a.last_error);
+                         a.position, timeout_ms, a.statusword, a.controlword, a.last_error[0] ? ": " : "",
+                         a.last_error);
             rc = RD_ERR_TIMEOUT;
             break;
         }
@@ -859,7 +902,12 @@ int rd_disable(rd_bus *b, int slave, int timeout_ms)
     c.type = RD_CMD_DISABLE;
     c.slave = idx;
     if ((rc = simple_cmd(b, &c)) != RD_OK) return rc;
-    return wait_axis(b, idx, timeout_ms, 0);
+    rc = wait_axis(b, idx, timeout_ms, 0);
+    {
+        int partner = gang_partner(b, idx, NULL); /* a ganged pair goes off together */
+        if (rc == RD_OK && partner >= 0) rc = wait_axis(b, partner, timeout_ms, 0);
+    }
+    return rc;
 }
 
 int rd_fault_reset(rd_bus *b, int slave, int timeout_ms)
@@ -1035,6 +1083,162 @@ int rd_set_limit_creep(rd_bus *b, int slave, double step_counts, double max_dist
     return set_double(b, slave, RD_CMD_SET_CREEP, step_counts, max_distance_counts, "creep setting");
 }
 
+/* ---- ganged axes ------------------------------------------------------- */
+int rd_set_gang(rd_bus *b, int leader, int follower, int follower_sign, double racking_limit_counts)
+{
+    rd_cmd c;
+    int a = slave_index(b, leader), f, rc, g, slot = -1;
+    if (a < 0) return RD_ERR_ARG;
+    f = slave_index(b, follower);
+    if (f < 0) return RD_ERR_ARG;
+    if (a == f) {
+        rd_set_error("a gang needs two different drives (slave %d given twice)", leader);
+        return RD_ERR_ARG;
+    }
+    if (follower_sign != 1 && follower_sign != -1) {
+        rd_set_error("gang %d/%d: follower sign must be +1 or -1", leader, follower);
+        return RD_ERR_ARG;
+    }
+    if (!isfinite(racking_limit_counts) || !(racking_limit_counts > 0.0)) {
+        rd_set_error("gang %d/%d: the racking limit must be greater than 0", leader, follower);
+        return RD_ERR_ARG;
+    }
+    memset(&c, 0, sizeof c);
+    c.type = RD_CMD_SET_GANG;
+    c.slave = a;
+    c.i[0] = f;
+    c.i[1] = follower_sign;
+    c.d[0] = racking_limit_counts;
+    rd_mutex_lock(&b->api_mutex);
+    for (g = 0; g < RD_MAX_GANGS; g++) {
+        const rd_gang *G = &b->gang_api[g];
+        if (!G->used) {
+            if (slot < 0) slot = g;
+        } else if (G->a == a || G->b == a || G->a == f || G->b == f) {
+            rd_mutex_unlock(&b->api_mutex);
+            rd_set_error("slave %d is already part of a ganged axis", (G->a == a || G->b == a) ? leader : follower);
+            return RD_ERR_STATE;
+        }
+    }
+    if (slot < 0) {
+        rd_mutex_unlock(&b->api_mutex);
+        rd_set_error("too many ganged axes (at most %d)", RD_MAX_GANGS);
+        return RD_ERR_STATE;
+    }
+    c.i[2] = slot;
+    rc = send_cmd(b, &c);
+    if (rc == RD_OK) {
+        rd_gang *G = &b->gang_api[slot];
+        memset(G, 0, sizeof *G);
+        G->used = 1;
+        G->a = a;
+        G->b = f;
+        G->sign = follower_sign;
+        G->limit = racking_limit_counts;
+    }
+    rd_mutex_unlock(&b->api_mutex);
+    return rc;
+}
+
+/* Caller holds api_mutex. Slot of the gang led by internal index a, -1 if none. */
+static int gang_slot_of_leader(rd_bus *b, int a, int position)
+{
+    int g;
+    for (g = 0; g < RD_MAX_GANGS; g++)
+        if (b->gang_api[g].used && b->gang_api[g].a == a) return g;
+    rd_set_error("slave %d does not lead a ganged axis", position);
+    return -1;
+}
+
+int rd_clear_gang(rd_bus *b, int leader)
+{
+    rd_cmd c;
+    int a = slave_index(b, leader), rc, g;
+    if (a < 0) return RD_ERR_ARG;
+    memset(&c, 0, sizeof c);
+    c.type = RD_CMD_CLEAR_GANG;
+    c.slave = a;
+    rd_mutex_lock(&b->api_mutex);
+    g = gang_slot_of_leader(b, a, leader);
+    if (g < 0) {
+        rd_mutex_unlock(&b->api_mutex);
+        return RD_ERR_ARG;
+    }
+    c.i[2] = g;
+    rc = send_cmd(b, &c);
+    if (rc == RD_OK) b->gang_api[g].used = 0;
+    rd_mutex_unlock(&b->api_mutex);
+    return rc;
+}
+
+int rd_set_racking_limit(rd_bus *b, int leader, double racking_limit_counts)
+{
+    rd_cmd c;
+    int a = slave_index(b, leader), rc, g;
+    if (a < 0) return RD_ERR_ARG;
+    if (!isfinite(racking_limit_counts) || !(racking_limit_counts > 0.0)) {
+        rd_set_error("slave %d: the racking limit must be greater than 0", leader);
+        return RD_ERR_ARG;
+    }
+    memset(&c, 0, sizeof c);
+    c.type = RD_CMD_SET_RACKING;
+    c.slave = a;
+    c.d[0] = racking_limit_counts;
+    rd_mutex_lock(&b->api_mutex);
+    g = gang_slot_of_leader(b, a, leader);
+    if (g < 0) {
+        rd_mutex_unlock(&b->api_mutex);
+        return RD_ERR_ARG;
+    }
+    c.i[2] = g;
+    rc = send_cmd(b, &c);
+    if (rc == RD_OK) b->gang_api[g].limit = racking_limit_counts;
+    rd_mutex_unlock(&b->api_mutex);
+    return rc;
+}
+
+static void gang_fill(const rd_bus *b, const rd_gang *G, rd_gang_status *out)
+{
+    out->leader = b->slaves[G->a].position;
+    out->follower = b->slaves[G->b].position;
+    out->sign = G->sign;
+    out->offsets_latched = G->latched;
+    out->racking_counts = G->racking;
+    out->racking_peak_counts = G->peak;
+    out->limit_counts = G->limit;
+}
+
+int rd_gang_list(rd_bus *b, rd_gang_status *out, int max)
+{
+    int g, n = 0;
+    if (!b || !out || max < 0) return RD_ERR_ARG;
+    rd_mutex_lock(&b->snap_mutex);
+    for (g = 0; g < RD_MAX_GANGS && n < max; g++)
+        if (b->gang_snap[g].used) gang_fill(b, &b->gang_snap[g], &out[n++]);
+    rd_mutex_unlock(&b->snap_mutex);
+    return n;
+}
+
+int rd_gang_status_get(rd_bus *b, int leader, rd_gang_status *out)
+{
+    int a = slave_index(b, leader), g, found = 0;
+    if (a < 0 || !out) return RD_ERR_ARG;
+    memset(out, 0, sizeof *out);
+    rd_mutex_lock(&b->snap_mutex);
+    for (g = 0; g < RD_MAX_GANGS; g++) {
+        if (b->gang_snap[g].used && b->gang_snap[g].a == a) {
+            gang_fill(b, &b->gang_snap[g], out);
+            found = 1;
+        }
+    }
+    rd_mutex_unlock(&b->snap_mutex);
+    if (!found) {
+        rd_set_error("slave %d does not lead a ganged axis", leader);
+        return RD_ERR_ARG;
+    }
+    return RD_OK;
+}
+
 /* ---- play / capture ---------------------------------------------------- */
 static rd_playrec *find_play(rd_bus *b, int64_t id, int *slot)
 {
@@ -1100,6 +1304,37 @@ int rd_play(rd_bus *b, const int32_t *slaves, const double *const *traj, const i
         bytes += ALIGN8((size_t)lens[i] * sizeof(double));
     }
     p->n_traj = n;
+    /* Ganged axes: the follower of every leader in this play gets a mirror
+     * entry (no array of its own), and a follower named directly is refused.
+     * The RT thread checks the same again against its own gang table. */
+    rd_mutex_lock(&b->api_mutex);
+    for (i = 0; i < n; i++) {
+        int g;
+        for (g = 0; g < RD_MAX_GANGS; g++) {
+            const rd_gang *G = &b->gang_api[g];
+            if (!G->used) continue;
+            if (G->b == p->traj_slave[i]) {
+                rd_mutex_unlock(&b->api_mutex);
+                rd_set_error("slave %d is the second drive of a ganged axis: play its leader, slave %d", slaves[i],
+                             b->slaves[G->a].position);
+                rc = RD_ERR_REFUSED;
+                goto fail;
+            }
+            if (G->a == p->traj_slave[i]) {
+                if (p->n_traj >= RD_MAX_SLAVES) {
+                    rd_mutex_unlock(&b->api_mutex);
+                    rd_set_error("too many drives in one play");
+                    goto fail;
+                }
+                p->traj_slave[p->n_traj] = G->b;
+                p->len[p->n_traj] = lens[i];
+                p->mirror[p->n_traj] = i + 1; /* 1-based index of the leader's entry */
+                p->mirror_sign[p->n_traj] = G->sign;
+                p->n_traj++;
+            }
+        }
+    }
+    rd_mutex_unlock(&b->api_mutex);
     if (n_capture == 0) {
         p->n_cap = b->n_slaves;
         for (i = 0; i < b->n_slaves; i++) p->cap_slave[i] = i;
@@ -1116,6 +1351,20 @@ int rd_play(rd_bus *b, const int32_t *slaves, const double *const *traj, const i
             p->cap_slave[i] = idx;
         }
         p->n_cap = n_capture;
+        /* A captured leader brings its follower along. */
+        rd_mutex_lock(&b->api_mutex);
+        for (i = 0; i < n_capture; i++) {
+            int g;
+            for (g = 0; g < RD_MAX_GANGS; g++) {
+                const rd_gang *G = &b->gang_api[g];
+                int have = 0;
+                if (!G->used || G->a != p->cap_slave[i]) continue;
+                for (j = 0; j < p->n_cap; j++)
+                    if (p->cap_slave[j] == G->b) have = 1;
+                if (!have && p->n_cap < RD_MAX_SLAVES) p->cap_slave[p->n_cap++] = G->b;
+            }
+        }
+        rd_mutex_unlock(&b->api_mutex);
     }
     if (pre_n + run_n + post_n < 1) {
         rd_set_error("nothing to play or capture");
@@ -1149,6 +1398,7 @@ int rd_play(rd_bus *b, const int32_t *slaves, const double *const *traj, const i
         off += ALIGN8((size_t)lens[i] * sizeof(double));
         memcpy(p->traj[i], traj[i], (size_t)lens[i] * sizeof(double));
     }
+    for (i = n; i < p->n_traj; i++) p->traj[i] = p->traj[p->mirror[i] - 1];
     for (i = 0; i < p->n_cap; i++) {
         p->c_cmd[i] = (double *)(void *)(blk + off);
         off += ALIGN8((size_t)capacity * sizeof(double));
@@ -1203,6 +1453,31 @@ int rd_play(rd_bus *b, const int32_t *slaves, const double *const *traj, const i
         if (fabs(prev_v) > amax) amax = fabs(prev_v); /* the stop at the end of the trajectory */
         p->a_max[i] = amax;
         p->v_max[i] = vmax;
+        if (rc == RD_OK) {
+            double lo = x[0], hi = x[0];
+            for (k = 1; k < p->len[i]; k++) {
+                if (x[k] < lo) lo = x[k];
+                if (x[k] > hi) hi = x[k];
+            }
+            p->t_min[i] = lo;
+            p->t_max[i] = hi;
+        }
+    }
+    /* Followers: same steps as their leader, against the follower's own step
+     * limit. Their soft limits are checked by the RT thread at the start
+     * (the follower's command is only known there) and on every sample. */
+    for (i = n; i < p->n_traj && rc == RD_OK; i++) {
+        int li = p->mirror[i] - 1;
+        const rd_shadow *sh = &b->shadow[p->traj_slave[i]];
+        p->a_max[i] = p->a_max[li];
+        p->v_max[i] = p->v_max[li];
+        p->t_min[i] = p->t_min[li];
+        p->t_max[i] = p->t_max[li];
+        if (sh->max_step > 0.0 && p->v_max[i] > sh->max_step * (1.0 + 1e-9)) {
+            rd_set_error("slave %d (ganged with %d): step of %.1f counts exceeds its max_step_counts %.1f",
+                         b->slaves[p->traj_slave[i]].position, slaves[li], p->v_max[i], sh->max_step);
+            rc = RD_ERR_REFUSED;
+        }
     }
     if (rc == RD_OK) {
         for (i = 0; i < RD_MAX_PLAYS && slot < 0; i++)
