@@ -1896,6 +1896,13 @@ class AutotuneService:
         except Exception:  # noqa: BLE001
             on = {}
         if not any(on.get(s, True) for s in self._drives(setup)):
+            # Already off (the gang IO switches the pair off itself): say why.
+            rt.armed = False
+            rt.error = (
+                f"a parameter write failed on one drive ({why}): the two sides may differ. "
+                "Both drives are off. Restore a backup before arming again."
+            )
+            self._log("error", f"axis {setup.name}: {rt.error}")
             return
         if setup.vertical:
             rt.error = (
