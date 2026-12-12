@@ -1891,8 +1891,11 @@ class AutotuneService:
             raise ServiceError("an axis is listed twice")
         if req.profile not in PROFILES:
             raise ServiceError(f"unknown profile {req.profile!r}")
-        if req.mode not in ("sequential", "simultaneous"):
+        if req.mode not in ("sequential", "simultaneous", "interpolation"):
             raise ServiceError(f"unknown mode {req.mode!r}")
+        if req.mode == "interpolation":
+            self._check_interpolation(req)
+            return
         from .engine.algorithms import factory_for  # noqa: PLC0415
 
         try:
@@ -1917,8 +1920,146 @@ class AutotuneService:
             except (TypeError, ValueError) as exc:
                 raise ServiceError(f"axis {name}: {exc}") from exc
 
+    # ------------------------------------------- two axes together (measure)
+
+    def _check_interpolation(self, req: TuneRequest) -> None:
+        """Two armed linear axes, nothing written. See engine/interp_run.py."""
+        from .engine.interp_run import InterpolationError, check_pair  # noqa: PLC0415
+
+        if req.parent_run:
+            raise BadRequest("two axes together measures only: it cannot be a re-tune")
+        try:
+            check_pair([self._axis(n) for n in req.axes], req.options)
+        except InterpolationError as exc:
+            raise BadRequest(str(exc)) from None
+        snap = self._bus.snapshot()
+        if snap.stop_latched:
+            raise ServiceError(f"stop is latched ({snap.stop_reason}): clear it first")
+        for name in req.axes:
+            _, rt, _ = self._require(name)
+            if not rt.armed or rt.origin_counts is None:
+                raise ServiceError(f"axis {name} is not armed")
+
+    def _pair(self, names: Sequence[str]) -> List[Any]:
+        from .engine.interp_run import PairAxis  # noqa: PLC0415
+
+        snap = self._bus.snapshot()
+        by = {a.position: a for a in snap.axes}
+        out = []
+        for name in names:
+            axis, rt, _ = self._require(name)
+            a = by.get(axis.slave)
+            if a is None:
+                raise ServiceError(f"slave {axis.slave} is not on the bus")
+            if rt.armed and rt.origin_counts is not None:
+                out.append(PairAxis(axis, float(rt.origin_counts), float(a.cmd_counts)))
+            else:  # Start arms it where it sits: that point becomes its zero
+                out.append(PairAxis(axis, float(a.pos_counts), float(a.pos_counts)))
+        return out
+
+    def _lag_feed_cap(self, names: Sequence[str]) -> Optional[float]:
+        """Feed cap from each axis' position gain and speed feedforward."""
+        from .engine.interp_run import lag_feed_cap  # noqa: PLC0415
+
+        rows = []
+        for name in names:
+            axis, rt, bus = self._require(name)
+            try:
+                gains, _ = self._io(axis, rt).read_params()
+            except Exception:  # noqa: BLE001 - no reading, no cap: the core still trips
+                continue
+            ff = float(gains.get("speed_ff_pct") or 0.0) if gains.get("speed_ff_source", 1) else 0.0
+            limit = float(axis.ferr_trip)
+            try:
+                key = rt.profile.ferr_window_key
+                win = rt.profile.read_params(bus, axis.slave, axis.counts_per_unit)[0].get(key)
+                if win:
+                    limit = min(limit, 0.8 * float(win))
+            except Exception:  # noqa: BLE001
+                pass
+            rows.append({"kp": gains.get("pos_gain_rad_s") or 0.0, "ff": ff, "limit": limit})
+        return lag_feed_cap(rows)
+
+    def contour_plan(self, axes: Sequence[str], options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """The moves of a two-axes-together run and the box they sweep. Moves nothing."""
+        from .engine.interp_run import InterpolationError, make_plan, plan_to_json  # noqa: PLC0415
+
+        req = TuneRequest(axes=list(axes), mode="interpolation", dry_run=True, options=dict(options or {}))
+        self._check_tunable(req)
+        try:
+            plan = make_plan(self._pair(req.axes), self._setup.cycle_us, req.options,
+                             self._lag_feed_cap(req.axes))
+        except InterpolationError as exc:
+            raise BadRequest(str(exc)) from None
+        return jsonable(plan_to_json(plan))
+
+    def _interp_worker(self, state: "_TuneState", req: TuneRequest) -> None:
+        from .engine.interp_run import InterpolationRun  # noqa: PLC0415
+
+        run_dir = os.path.join(self.paths.runs_dir, state.run_id)
+        pair_name = "+".join(req.axes)
+        meta = {
+            "run_id": state.run_id,
+            "started": datetime.now().isoformat(timespec="seconds"),
+            "axes": list(req.axes),
+            "mode": req.mode,
+            "profile": req.profile,
+            "dry_run": True,
+            "request": asdict(req),
+            "machine": self._setup.name,
+            "interface": self._ifname,
+            "backend": self.backend,
+            "parent_run": "",
+        }
+        _write_json(os.path.join(run_dir, "run.json"), {**meta, "status": "running"})
+        out: Dict[str, Any] = {"status": "failed", "error": "", "report": None, "results": [], "plan": None}
+
+        def progress(message: str, step: int, of: int) -> None:
+            state.phase, state.axis = "contour", pair_name
+            self._emit_run(state, {"type": "tune.progress", "run_id": state.run_id, "axis": pair_name,
+                                   "phase": "contour", "message": message, "step": step, "of": of})
+
+        def on_move(result: Dict[str, Any]) -> None:
+            self._emit_run(state, {"type": "tune.contour", "run_id": state.run_id, "axis": pair_name,
+                                   "result": jsonable(result)})
+
+        with self._motion:
+            try:
+                runner = InterpolationRun(
+                    self._bus, self._pair(req.axes), self._setup.cycle_us, req.options,
+                    cancel=state.cancel, run_dir=run_dir, progress=progress, on_move=on_move,
+                    feed_cap=self._lag_feed_cap(req.axes),
+                )
+                out = runner.run()
+            except Exception as exc:  # noqa: BLE001 - never lose a run to a bug
+                out["error"] = f"{type(exc).__name__}: {exc}"
+            finally:
+                status = out["status"]
+                if out["error"] and status != "cancelled":
+                    self._log("error", f"two axes together: {out['error']}")
+                summary = {pair_name: {"status": status, "reason": out["error"] or "Measured. Nothing was written to a drive.",
+                                       "contour": out["report"]}}
+                record = {**meta, "status": status, "finished": datetime.now().isoformat(timespec="seconds"),
+                          "error": out["error"] if status != "cancelled" else "", "summary": summary,
+                          "coupling": [], "plan": out["plan"]}
+                state.running = False
+                state.phase = ""
+                state.axis = ""
+                self._emit_run(state, {"type": "tune.finished", "run_id": state.run_id, "status": status,
+                                       "summary": jsonable(summary), "coupling": [],
+                                       "error": record["error"]})
+                try:
+                    _write_json(os.path.join(run_dir, "run.json"), record)
+                    _write_json(os.path.join(run_dir, "contour.json"),
+                                {"plan": out["plan"], "results": out["results"], "report": out["report"]})
+                    _write_json(os.path.join(run_dir, "events.json"), state.events, indent=None)
+                except Exception as exc:  # noqa: BLE001
+                    self._log("error", f"could not write run files: {exc}")
+
     def start_tune(self, req: TuneRequest) -> str:
         req = tune_request_from(req)
+        if req.mode == "interpolation":
+            req.dry_run = True  # measures only, always
         self._no_readout()
         self._no_head_to_head()
         with self._lock:
@@ -1945,7 +2086,12 @@ class AutotuneService:
             )
             self._tune = state
         estimate = 0.0
-        for name in req.axes:
+        if req.mode == "interpolation":
+            try:
+                estimate = self.contour_plan(req.axes, req.options)["duration_s"] * 1.3 + 2.0
+            except Exception:  # noqa: BLE001 - the worker reports the real refusal
+                estimate = 0.0
+        for name in req.axes if req.mode != "interpolation" else []:
             cfg, _ = self._engine_config(self._axis(name), req)
             estimate = (
                 max(estimate, estimate_campaign_seconds(cfg))
@@ -2023,6 +2169,9 @@ class AutotuneService:
         return engine, io
 
     def _tune_worker(self, state: _TuneState, req: TuneRequest) -> None:
+        if req.mode == "interpolation":
+            self._interp_worker(state, req)
+            return
         run_dir = os.path.join(self.paths.runs_dir, state.run_id)
         started = datetime.now().isoformat(timespec="seconds")
         results: Dict[str, OneClickResult] = {}
@@ -2264,6 +2413,16 @@ class AutotuneService:
                 pass
         data["events"] = events
         data["measurements"] = [e for e in events if e.get("type") == "tune.measurement"]
+        if data.get("mode") == "interpolation":
+            report = None
+            for res in (data.get("summary") or {}).values():
+                if isinstance(res, dict) and res.get("contour"):
+                    report = res["contour"]
+            data["contour"] = {
+                "results": [e.get("result") for e in events if e.get("type") == "tune.contour"],
+                "report": report,
+                "plan": data.get("plan"),
+            }
         csv_names: Dict[str, List[str]] = {}
         for name in data.get("axes") or []:
             folder = os.path.join(run_dir, re.sub(r"[^A-Za-z0-9._-]+", "_", str(name)))

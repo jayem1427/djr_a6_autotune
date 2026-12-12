@@ -1,7 +1,7 @@
 // Everything that arrives over /ws, kept in one place.
 import { api, msg } from './api';
 import { PHASE_TEXT, VERDICT_TEXT, phaseOfLabel, say, stepName, stopReason } from './fmt';
-import type { AxisState, LogLine, MachineSetup, Measurement, Progress, StateEvent, Trip, TuneRequest, Unit } from './types';
+import type { AxisState, ContourResult, LogLine, MachineSetup, Measurement, Progress, StateEvent, Trip, TuneRequest, Unit } from './types';
 
 const JITTER_N = 1200; // one minute at 20 Hz
 const SCOPE_N = 2400; // twelve seconds at 200 Hz
@@ -31,6 +31,8 @@ export interface TuneLive {
   progress: Record<string, Progress>;
   phases: Record<string, string[]>; // phases seen, per axis, in order
   measurements: Measurement[];
+  /** Scored moves of a two-axes-together run, in order. */
+  contour: ContourResult[];
   finished: { status: string; summary: Record<string, any>; error?: string } | null;
   finishedWall: number;
   /** 'full': every event since the start is here. 'partial': the page joined late and the earlier ones could not be read. */
@@ -229,6 +231,11 @@ class Live {
           `${ev.axis}, ${stepName(ev.label ?? '').toLowerCase()}: ${(VERDICT_TEXT[ev.verdict] ?? ev.verdict).toLowerCase()}, score ${((ev.metrics?.score ?? NaN) * 1000).toFixed(1)}`, ev.t);
         break;
       }
+      case 'tune.contour': {
+        const t = this.tuneFor(ev.run_id);
+        if (ev.result) this.tune = { ...t, contour: [...t.contour, ev.result] };
+        break;
+      }
       case 'tune.finished': {
         const t = this.tuneFor(ev.run_id);
         this.tune = { ...t, finished: { status: ev.status, summary: ev.summary ?? {}, error: ev.error }, finishedWall: Date.now() };
@@ -279,6 +286,8 @@ class Live {
           t.measurements.push({ ...ev, phase: t.progress[ev.axis]?.phase ?? phaseOfLabel(ev.label ?? '') });
           lines.push({ t: ev.t ?? 0, wall, level: ev.verdict === 'stable' ? 'meas' : 'warn',
             message: `${ev.axis}, ${stepName(ev.label ?? '').toLowerCase()}: ${(VERDICT_TEXT[ev.verdict] ?? ev.verdict).toLowerCase()}, score ${((ev.metrics?.score ?? NaN) * 1000).toFixed(1)}` });
+        } else if (ev.type === 'tune.contour') {
+          if (ev.result) t.contour.push(ev.result);
         } else if (ev.type === 'tune.finished') {
           t.finished = { status: ev.status, summary: ev.summary ?? {}, error: ev.error }; t.finishedWall = wall;
         }
@@ -303,7 +312,7 @@ class Live {
   private addTrip(t: Trip) { this.trips = [t, ...this.trips].slice(0, 200); }
 
   private blankTune(runId: string, request: TuneRequest | null, estimate: number): TuneLive {
-    return { runId, request, estimate, startedWall: Date.now(), progress: {}, phases: {}, measurements: [], finished: null, finishedWall: 0, history: 'partial' };
+    return { runId, request, estimate, startedWall: Date.now(), progress: {}, phases: {}, measurements: [], contour: [], finished: null, finishedWall: 0, history: 'partial' };
   }
 
   private tuneFor(runId: string): TuneLive {

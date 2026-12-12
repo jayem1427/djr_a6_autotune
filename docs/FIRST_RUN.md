@@ -302,6 +302,26 @@ Things to look at in each run's History page:
   applies 100 % + C01.14; check that 100 % on source 1 means unity: cruise
   following error should be near zero, not negative.
 
+## Stage 8b: two axes together (measure only)
+
+Only after X and Y have each had a tune of their own (stage 8), with someone
+at the E-stop. This run changes no gain and writes nothing to a drive.
+
+1. Jog X and Y to the middle of the table, clear of the vise and anything
+   clamped. The run sweeps a box, not a line.
+2. Tune, tick X and Y only, choose **Two axes together (measure only)**.
+   Read the box each axis will sweep on the right. Keep it small (the default
+   stroke is the single-axis test stroke). If the box does not fit, the screen
+   says so and Start stays off.
+3. Start. The first three moves are slow creep passes. **Pass:** the run ends
+   as "Dry run", both axes end where they started, and the table shows a
+   diagonal shift close to its prediction at every feed.
+4. Send back the run folder. The numbers are servo matching only: backlash,
+   screw error and squareness are not in them.
+
+If anything trips, the run stops at once and is not retried. Read the message
+before running it again.
+
 ## Stage 9: engine against engine
 
 ![Two engines head to head](screenshots/16-engines-result-1920.png)

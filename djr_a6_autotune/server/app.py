@@ -173,8 +173,8 @@ def tune_request_from_dict(data: Any) -> TuneRequest:
     req, _ = _build(TuneRequest, data, "tune request")
     if not isinstance(req.axes, list) or not all(isinstance(a, str) for a in req.axes):
         raise BadRequest("tune request: axes must be a list of axis names")
-    if req.mode not in ("sequential", "simultaneous"):
-        raise BadRequest("tune request: mode must be sequential or simultaneous")
+    if req.mode not in ("sequential", "simultaneous", "interpolation"):
+        raise BadRequest("tune request: mode must be sequential, simultaneous or interpolation")
     if req.profile not in ("conservative", "balanced", "aggressive"):
         raise BadRequest("tune request: profile must be conservative, balanced or aggressive")
     req.dry_run = bool(req.dry_run)
@@ -654,6 +654,17 @@ async def feedback_limits(request):
     return _json(await _call(request, _svc(request).feedback_limits, request.match_info["id"], axis))
 
 
+async def contour_plan(request):
+    """Moves of a two-axes-together run and the box they sweep. Moves nothing."""
+    fn = getattr(_svc(request), "contour_plan", None)
+    if fn is None:
+        raise BadRequest("this server cannot plan two axes together")
+    axes = [a for a in request.query.get("axes", "").split(",") if a]
+    if len(axes) != 2:
+        raise BadRequest("axes must name two axes, e.g. axes=X,Y")
+    return _json(await _call(request, fn, axes))
+
+
 async def test_move(request):
     body = await _body(request)
     axes = body.get("axes") if isinstance(body, dict) else None
@@ -818,6 +829,7 @@ def create_app(service: Any, host: str = "127.0.0.1", static_dir: Optional[Path]
     r.add_get("/api/runs/{id}/feedback/limits", feedback_limits)
     r.add_delete("/api/runs/{id}/feedback/{axis}/{step}", feedback_remove)
     r.add_post("/api/test_move", test_move)
+    r.add_get("/api/contour/plan", contour_plan)
     if callable(getattr(service, "demo_set_input", None)):
         r.add_post("/api/demo/input", demo_input)
     r.add_get("/ws", websocket)

@@ -519,7 +519,7 @@ often not reachable; the move then runs at what it can reach.
 tool leaves the path. From every sample each axis needs v²/(2a) more in the
 direction it is moving, and all of that must be inside the travel window.
 If not, the feed is lowered, then the shape is made smaller. The Tune panel
-should show the resulting box per axis before Start: both axes move at once,
+shows the resulting box per axis before Start: both axes move at once,
 so the tool sweeps an area, not a line.
 
 **What is measured** (from commanded and measured position of both drives,
@@ -539,6 +539,17 @@ same capture rows):
 **What it cannot see.** The drives report the motor encoder. Backlash, screw
 error, squareness and frame flex are after the encoder and are invisible.
 This is servo matching, not a ballbar test.
+
+**How a run uses it** (`engine/interp_run.py`, Tune screen mode "Two axes
+together (measure only)"). The service builds the plan from the two axes'
+setups, lowers the top feed if either axis would trail more than half its
+following-error limit (a drive with no speed feedforward trails v / Kp),
+and checks the box against both travel windows from where the axes sit. The
+creep passes run first. Each move is one play of both axes; its capture gives
+`measure_move` the commanded and measured position of both drives on the same
+rows. Any trip or obstruction ends the run there. After each move both axes
+must be back on the start point within one count. `contour_report` turns the
+scored moves into the table and sentences the Tune screen shows.
 
 **Not built:** the matching stage of issue #10 (equalise the feedforward
 filter, trim feedforward, lower the faster axis' position gain). It waits

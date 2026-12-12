@@ -1,4 +1,4 @@
-import type { Backup, BusHandover, CompareResult, FeedbackLimits, Mark, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
+import type { Backup, BusHandover, CompareResult, ContourPlan, FeedbackLimits, Mark, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -66,6 +66,7 @@ export const api = {
     call<{ marks: Mark[] }>('DELETE', `/api/runs/${encodeURIComponent(id)}/feedback/${encodeURIComponent(axis)}/${step}`),
   feedbackLimits: (id: string, axis: string) =>
     call<FeedbackLimits>('GET', `/api/runs/${encodeURIComponent(id)}/feedback/limits?axis=${encodeURIComponent(axis)}`),
+  contourPlan: (axes: string[]) => call<ContourPlan>('GET', `/api/contour/plan?axes=${axes.map(encodeURIComponent).join(',')}`),
   testMove: (axes: string[]) => call<any>('POST', '/api/test_move', { axes }),
   demoInput: (axis: string, bit: number, active: boolean) => call('POST', '/api/demo/input', { axis, bit, active }),
 };

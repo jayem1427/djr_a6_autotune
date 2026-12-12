@@ -121,7 +121,8 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | PUT | /api/axes/{axis}/params | `{values}` -> `{params, backup_id}` |
 | GET | /api/axes/{axis}/backups | `[{id, created, label}]` |
 | POST | /api/axes/{axis}/backups/{id}/restore | |
-| POST | /api/tune | `TuneRequest` (with optional `parent_run`) -> `{run_id}` |
+| POST | /api/tune | `TuneRequest` (with optional `parent_run`) -> `{run_id}`. `mode` is `sequential`, `simultaneous` or `interpolation` (two axes together, measure only, below) |
+| GET | /api/contour/plan?axes=X,Y | the two-axes-together plan for two armed or unarmed linear axes, moves nothing: `{axes, unit, stroke, radius, feed, feed_factors, box: {axis: [lo, hi]}, notes, duration_s, moves, scored_moves}`. `box` is relative to where each axis sits now. 400 unless exactly two axes |
 | POST | /api/tune/cancel | |
 | GET | /api/runs, /api/runs/{id} | run summaries / full journal |
 | GET, POST | /api/runs/{id}/feedback | marks on a run's steps; POST `{axis, step, kind, severity?, note?}` -> `{marks}`. Changes only the run's `feedback.json` |
@@ -156,6 +157,8 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
  "spectrum": {"freq_hz": [...], "amp": [...]}}
 {"type": "tune.finished", "run_id": "...", "status": "improved|margin_limited|no_change|dry_run|failed|cancelled",
  "summary": {"X": {"before": {...gains, metrics}, "after": {...}, "notes": [...]}}}
+{"type": "tune.contour", "run_id": "...", "axis": "X+Y", "result": {...}}
+// one per scored move of a two-axes-together run: engine/contour.measure_move's dict, trace thinned
 {"type": "limit", "axis": "X", "side": "neg", "active": true, "t": 12.3}
 {"type": "stop", "reason": "limit X neg", "t": 12.3}
 {"type": "log", "level": "info|warn|error", "message": "...", "t": 12.3}
@@ -171,6 +174,37 @@ change on X that makes Y ring is visible as Y's rest/ferr metrics getting
 worse; the coordinator reports cross-axis coupling when an axis that did not
 change degrades by more than its noise bar). Sequential mode tunes axes one
 after another with the others enabled and holding.
+
+## Two axes together (interpolation, measure only)
+
+`mode = "interpolation"` takes exactly two armed linear axes on different
+drives, neither ganged. It runs `engine/interp_run.py` instead of a tuning
+engine and writes nothing: `dry_run` is forced on and any option other than
+`stroke`, `feed`, `feed_factors` and `scored_turns` is refused, as is
+`parent_run`. The plan is `engine/contour.build_plan` (docs/ALGORITHM.md,
+"Interpolation"), with two additions in `interp_run`:
+
+- **Feed cap.** Without speed feedforward an axis trails its command by
+  v / Kp. The top feed is lowered so neither axis trails more than half its
+  following-error limit (the smaller of `ferr_trip` and 80 % of the drive's
+  0x6065 window). The plan says so in `notes`.
+- **Travel.** The plan's box is checked against each axis' travel window from
+  where it sits now, room to stop included, before anything moves.
+
+Then each move is one `bus.play` of both axes, the slow creep passes first.
+Before each move both axes must be enabled, the stop latch clear, and both
+commands within one count of the start point. Any trip, obstruction or stop
+ends the run with nothing more played; nothing is retried. Cancel works
+between moves and through the stop latch during one.
+
+Events: `tune.started` (estimate from the plan), `tune.progress` with
+`axis = "X+Y"`, phase `contour`, one `tune.contour` per scored move, and
+`tune.finished` with status `dry_run`, `failed` or `cancelled` and
+`summary = {"X+Y": {status, reason, contour: contour_report}}`. The run
+folder holds `run.json` (with `plan`), `contour.json`, `events.json` and a
+CSV per move (`NN_<move>.csv`: t, both commands, both positions, in axis
+units from the start point). `GET /api/runs/{id}` adds
+`contour: {results, report, plan}` for such a run.
 
 ## LinuxCNC
 

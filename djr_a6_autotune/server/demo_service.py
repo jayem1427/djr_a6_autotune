@@ -979,8 +979,12 @@ class DemoService:
     def _tune_request(self, req: TuneRequest) -> None:
         if not req.axes:
             raise ValueError("Choose at least one axis to tune")
-        if req.mode not in ("sequential", "simultaneous"):
+        if req.mode not in ("sequential", "simultaneous", "interpolation"):
             raise ValueError(f"Unknown mode {req.mode}")
+        if req.mode == "interpolation":
+            from ..engine.interp_run import check_pair  # noqa: PLC0415
+
+            check_pair([self._setup_axis(n) for n in req.axes], req.options)
         if req.profile not in PROFILES:
             raise ValueError(f"Unknown profile {req.profile}")
         if len(set(req.axes)) != len(req.axes):
@@ -1011,9 +1015,100 @@ class DemoService:
                 n += 1
             self._tune = {"running": True, "run_id": run_id, "phase": "preflight", "axis": req.axes[0]}
             self._cancel.clear()
-            self._tune_thread = threading.Thread(target=self._run_tune, args=(run_id, req), name="demo-tune", daemon=True)
+            target = self._run_contour if req.mode == "interpolation" else self._run_tune
+            self._tune_thread = threading.Thread(target=target, args=(run_id, req), name="demo-tune", daemon=True)
             self._tune_thread.start()
         return run_id
+
+    # -- two axes together (simulated measurement) --------------------------
+
+    DEMO_TAU_S = {"X": 0.0005, "Y": 0.0009, "Z": 0.0012}
+
+    def _setup_axis(self, name: str) -> AxisSetup:
+        for a in self._setup.axes:
+            if a.name == name:
+                return a
+        raise KeyError(f"Unknown axis {name}")
+
+    def contour_plan(self, axes: List[str], options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        from ..engine.interp_run import PairAxis, make_plan, plan_to_json  # noqa: PLC0415
+
+        req = TuneRequest(axes=list(axes), mode="interpolation", dry_run=True, options=dict(options or {}))
+        self._tune_request(req)
+        pair = [PairAxis(self._setup_axis(n), 0.0, 0.0) for n in axes]
+        return plan_to_json(make_plan(pair, self._setup.cycle_us, req.options))
+
+    def _run_contour(self, run_id: str, req: TuneRequest) -> None:
+        """Plays nothing: the measured path is the command through a first-order lag per axis."""
+        from ..engine import contour  # noqa: PLC0415
+        from ..engine.interp_run import PairAxis, make_plan, plan_to_json  # noqa: PLC0415
+
+        started = datetime.now().replace(microsecond=0)
+        journal: List[Dict[str, Any]] = []
+        pair_name = "+".join(req.axes)
+
+        def emit(ev: Dict[str, Any]) -> None:
+            ev = dict(ev, run_id=run_id)
+            ev.setdefault("t", self._now())
+            journal.append(ev)
+            self._emit(ev)
+
+        status, error, report, plan_json = "dry_run", "", None, None
+        results: List[Dict[str, Any]] = []
+        try:
+            pair = [PairAxis(self._setup_axis(n), 0.0, 0.0) for n in req.axes]
+            dt = self._setup.cycle_us * 1e-6
+            plan = make_plan(pair, self._setup.cycle_us, req.options)
+            plan_json = plan_to_json(plan)
+            emit({"type": "tune.started", "request": asdict(req),
+                  "estimate_s": round(len(plan["moves"]) * max(self._step_s, 0.01), 1)})
+            rng = np.random.default_rng(7)
+            taus = [self.DEMO_TAU_S.get(n, 0.0007) for n in req.axes]
+            for i, move in enumerate(plan["moves"], start=1):
+                if self._cancel.is_set():
+                    status, error = "cancelled", ""
+                    break
+                with self._lock:
+                    self._tune.update(phase="contour", axis=pair_name)
+                emit({"type": "tune.progress", "axis": pair_name, "phase": "contour",
+                      "message": f"{move.meta['name']} at {move.meta['feed']:.3g} mm/s, {i} of {len(plan['moves'])}",
+                      "step": i, "of": len(plan["moves"])})
+                time.sleep(min(0.3, self._step_s))
+                pre = int(round(0.1 / dt))
+                cmd = [np.concatenate([np.zeros(pre), arr, np.zeros(pre)]) for arr in (move.x, move.y)]
+                pos = []
+                for c, tau in zip(cmd, taus):
+                    out = np.zeros_like(c)
+                    k = dt / (tau + dt)
+                    for j in range(1, c.size):
+                        out[j] = out[j - 1] + k * (c[j] - out[j - 1])
+                    pos.append(out + rng.normal(0.0, 0.00004, c.size))
+                res = contour.measure_move(move.meta, cmd[0], cmd[1], pos[0], pos[1], dt, offset=pre)
+                res["index"] = i
+                results.append(res)
+                if not move.meta.get("creep"):
+                    emit({"type": "tune.contour", "axis": pair_name, "result": res})
+            scored = [r for r in results if r.get("scored")]
+            report = contour.contour_report(scored, axes=list(req.axes)) if scored else None
+        except Exception as exc:  # noqa: BLE001
+            status, error = "failed", str(exc)
+        summary = {pair_name: {"status": status, "reason": error or "Measured. Nothing was written to a drive.", "contour": report}}
+        run = {
+            "run_id": run_id, "started": started.isoformat(),
+            "finished": datetime.now().replace(microsecond=0).isoformat(),
+            "status": status, "axes": list(req.axes), "mode": req.mode, "profile": req.profile,
+            "dry_run": True, "request": asdict(req), "summary": summary, "parent_run": "",
+            "machine": self._setup.name, "interface": self._interface, "plan": plan_json,
+            "contour": {"results": [r for r in results if not r.get("creep")], "report": report, "plan": plan_json},
+            "measurements": [], "events": journal,
+        }
+        with self._lock:
+            self._tune = {"running": False, "run_id": "", "phase": "", "axis": ""}
+            self._runs.append(run)
+        finished = {"type": "tune.finished", "status": status, "summary": summary}
+        if error:
+            finished["error"] = error
+        emit(finished)
 
     def cancel_tune(self) -> None:
         with self._lock:
