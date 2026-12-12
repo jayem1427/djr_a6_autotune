@@ -28,6 +28,31 @@ static int cia_state(uint16_t sw)
     return ST_NOT_READY;
 }
 
+/* The motor may carry current: enable requested, operation enabled, quick
+ * stop active or fault reaction active. */
+static int rt_powered(const rd_slave *s)
+{
+    int st = cia_state(s->sw);
+    return s->want_enable || s->qstop || st == ST_OP_ENABLED || st == ST_QUICK_STOP || st == ST_FAULT_REACTION;
+}
+
+/* Takes a drive's enable away in this cycle: called after the CiA402 pass,
+ * before the outputs are written, so "enable operation" is not sent again.
+ * A fault reset, quick stop or fault controlword in progress is kept. */
+static void rt_force_off(rd_slave *s)
+{
+    s->want_enable = 0;
+    if (s->cw == 0x000F || s->cw == 0x0007) s->cw = s->cw_prev = 0x0006;
+    s->tracking = (s->cw != 0x000F) && !s->op;
+}
+
+/* The other drive of a ganged one. */
+static rd_slave *rt_partner(rd_bus *b, const rd_slave *s)
+{
+    const rd_gang *G = &b->gangs[s->gang];
+    return &b->slaves[s == &b->slaves[G->a] ? G->b : G->a];
+}
+
 /* ---- stop handling ----------------------------------------------------- */
 
 /* Every drive that is moving starts its decel ramp. The active play (if
@@ -350,17 +375,24 @@ static void rt_obstruction(rd_bus *b, rd_slave *s, double dc, double da, int wit
     rt_latch(b, RD_STOP_OBSTRUCTION, msg, 0);
     s->mode = RD_MODE_HOLD;
     s->vel = 0.0;
-    s->want_enable = 0;
+    rt_force_off(s); /* its controlword drops in this cycle */
     rt_stall_reset(s);
-    if (s->gang >= 0) {
-        /* The other side of a ganged axis must not keep pushing the frame. */
-        const rd_gang *G = &b->gangs[s->gang];
-        rd_slave *o = &b->slaves[s == &b->slaves[G->a] ? G->b : G->a];
-        o->want_enable = 0;
-    }
+    if (s->gang >= 0) rt_force_off(rt_partner(b, s)); /* the other side must not keep pushing the frame */
 }
 
 /* ---- CiA402 ------------------------------------------------------------ */
+
+/* The other drive of a gang is asked to be on and can take "enable
+ * operation" now: switched on in CSP, or already enabled. */
+static int rt_partner_ready(rd_bus *b, const rd_slave *s)
+{
+    const rd_slave *o = rt_partner(b, s);
+    int st = cia_state(o->sw);
+    if (!o->want_enable || o->fault || o->qstop || o->reset_cycles > 0) return 0;
+    if (st == ST_OP_ENABLED) return 1;
+    return st == ST_SWITCHED_ON && (o->lay.mode_disp < 0 || o->mode_disp == 8);
+}
+
 static void rt_cia402(rd_bus *b, rd_slave *s)
 {
     int st = cia_state(s->sw);
@@ -425,6 +457,8 @@ static void rt_cia402(rd_bus *b, rd_slave *s)
                 rd_sb_int(&sb, s->mode_disp);
                 rd_sb_str(&sb, ")");
                 slave_error(s, msg);
+            } else if (s->gang >= 0 && !rt_partner_ready(b, s)) {
+                cw = 0x0007; /* a ganged pair gets "enable operation" in the same cycle, or not at all */
             } else {
                 cw = 0x000F;
             }
@@ -458,55 +492,126 @@ static void rt_cia402(rd_bus *b, rd_slave *s)
 
 /* ---- ganged axes ------------------------------------------------------- */
 
-/* Runs after the CiA402 pass, every cycle.
- *  - The two drives of a gang are powered together or not at all: when one
- *    lost its enable request this cycle (fault, left "operation enabled" on
- *    its own, quick stop, obstruction), the other loses it in the same cycle.
- *  - Racking: offsets are latched on the first cycle both are enabled; from
- *    then on |(posA - offA) - sign * (posB - offB)| above the limit latches
- *    RD_STOP_RACKING, moving or holding. */
-static void rt_gangs(rd_bus *b, int in_op)
+/* Before the CiA402 pass: a pair asked to be on must both be asked. */
+static void rt_gang_sync(rd_bus *b)
 {
     int g;
     for (g = 0; g < RD_MAX_GANGS; g++) {
+        const rd_gang *G = &b->gangs[g];
+        if (G->used && b->slaves[G->a].want_enable != b->slaves[G->b].want_enable)
+            b->slaves[G->a].want_enable = b->slaves[G->b].want_enable = 0;
+    }
+}
+
+static void gang_msg(char *msg, int n, const char *what, const rd_slave *sa, const rd_slave *sb)
+{
+    rd_sb sb2;
+    rd_sb_init(&sb2, msg, (size_t)n);
+    rd_sb_str(&sb2, what);
+    rd_sb_int(&sb2, sa->position);
+    rd_sb_str(&sb2, "/");
+    rd_sb_int(&sb2, sb->position);
+}
+
+/* Writes text to a drive's last_error, after what is there already (the
+ * first cause stays first). */
+static void slave_error_add(rd_slave *s, const char *text)
+{
+    size_t len = strlen(s->last_error);
+    rd_sb sb;
+    if (len == 0) {
+        slave_error(s, text);
+        return;
+    }
+    if (len + 3 >= sizeof s->last_error) return;
+    rd_sb_init(&sb, s->last_error + len, sizeof s->last_error - len);
+    rd_sb_str(&sb, "; ");
+    rd_sb_str(&sb, text);
+}
+
+/* Runs after the CiA402 pass, every cycle.
+ *  - The two drives of a gang are powered together or not at all: when one
+ *    lost its enable request this cycle (fault, left "operation enabled" on
+ *    its own), the other loses it in the same cycle.
+ *  - Watchdog: one side enabled without the other for 50 ms switches both
+ *    off and latches RD_STOP_DRIVE_DISABLED.
+ *  - Racking against the reference taken at rd_set_gang / rd_gang_rebase,
+ *    every cycle. While either side is powered, |racking| > limit latches
+ *    RD_STOP_RACKING (or is recorded when another stop is latched), and both
+ *    are switched off once at rest; above 2x the limit at once.
+ *  - drop_pending (racking, quick stop): both off after 200 ms at rest. */
+static void rt_gangs(rd_bus *b, int in_op)
+{
+    int g;
+    int alone_max = (int)(50000000LL / b->cycle_ns);
+    int settle = (int)(200000000LL / b->cycle_ns) + 1;
+    char msg[RD_REASON_LEN];
+    if (alone_max < 1) alone_max = 1;
+    for (g = 0; g < RD_MAX_GANGS; g++) {
         rd_gang *G = &b->gangs[g];
         rd_slave *sa, *sb;
-        int both;
+        int on_a, on_b, powered;
+        double r;
         if (!G->used) continue;
         sa = &b->slaves[G->a];
         sb = &b->slaves[G->b];
-        if (in_op && sa->want_enable != sb->want_enable) {
-            rd_slave *o = sa->want_enable ? sa : sb; /* the one still asked to be on */
-            o->want_enable = 0;
-            rt_cia402(b, o); /* its controlword drops in this cycle, not the next */
+        if (in_op && sa->want_enable != sb->want_enable)
+            rt_force_off(sa->want_enable ? sa : sb); /* the one still asked to be on, in this cycle */
+
+        on_a = in_op && sa->op && sa->cw == 0x000F;
+        on_b = in_op && sb->op && sb->cw == 0x000F;
+        if (on_a != on_b) {
+            if (++G->alone_cycles > alone_max) {
+                rd_sb sb2;
+                rd_sb_init(&sb2, msg, sizeof msg);
+                rd_sb_str(&sb2, "slave ");
+                rd_sb_int(&sb2, (on_a ? sa : sb)->position);
+                rd_sb_str(&sb2, " was enabled without slave ");
+                rd_sb_int(&sb2, (on_a ? sb : sa)->position);
+                rd_sb_str(&sb2, " (the other drive of its ganged axis) for 50 ms");
+                if (!b->stop_latched) {
+                    slave_error(sa, msg);
+                    slave_error(sb, msg);
+                }
+                rt_force_off(sa);
+                rt_force_off(sb);
+                rt_latch(b, RD_STOP_DRIVE_DISABLED, msg, 0);
+                G->alone_cycles = 0;
+            }
+        } else {
+            G->alone_cycles = 0;
         }
-        both = in_op && sa->op && sa->cw == 0x000F && sb->op && sb->cw == 0x000F;
-        if (!both) {
-            G->latched = 0;
-            G->racking = 0.0;
-            continue;
-        }
-        if (!G->latched) {
-            G->off_a = sa->pos;
+
+        powered = in_op && (rt_powered(sa) || rt_powered(sb));
+        if (!G->latched && sa->have_inputs && sb->have_inputs && !powered) {
+            G->off_a = sa->pos; /* rd_set_gang ran before the first inputs */
             G->off_b = sb->pos;
             G->latched = 1;
             G->peak = 0.0;
+        }
+        if (!G->latched || !sa->have_inputs || !sb->have_inputs) {
+            G->racking = 0.0;
+            continue;
         }
         {
             /* wrap-safe 32-bit differences */
             double da = (double)(int32_t)((uint32_t)sa->pos - (uint32_t)G->off_a);
             double db = (double)(int32_t)((uint32_t)sb->pos - (uint32_t)G->off_b);
-            double r = da - (double)G->sign * db;
-            G->racking = r;
-            if (fabs(r) > G->peak) G->peak = fabs(r);
-            if (fabs(r) > G->limit && !(b->stop_latched && b->stop_code == RD_STOP_RACKING)) {
-                char msg[RD_REASON_LEN];
+            r = da - (double)G->sign * db;
+        }
+        G->racking = r;
+        if (!powered) {
+            G->over = 0;
+            G->drop_pending = 0;
+            G->drop_settle = 0;
+            continue;
+        }
+        if (fabs(r) > G->peak) G->peak = fabs(r);
+        if (fabs(r) > G->limit) {
+            if (!G->over) {
                 rd_sb sb2;
-                rd_sb_init(&sb2, msg, sizeof msg);
-                rd_sb_str(&sb2, "racking slave ");
-                rd_sb_int(&sb2, sa->position);
-                rd_sb_str(&sb2, "/");
-                rd_sb_int(&sb2, sb->position);
+                gang_msg(msg, (int)sizeof msg, "racking slave ", sa, sb);
+                rd_sb_init(&sb2, msg + strlen(msg), sizeof msg - strlen(msg));
                 rd_sb_str(&sb2, ": the two sides are ");
                 rd_sb_int(&sb2, (int64_t)llrint(r));
                 rd_sb_str(&sb2, " counts apart, limit ");
@@ -514,10 +619,65 @@ static void rt_gangs(rd_bus *b, int in_op)
                 if (!b->stop_latched) {
                     slave_error(sa, msg);
                     slave_error(sb, msg);
+                } else {
+                    slave_error_add(sa, msg);
+                    slave_error_add(sb, msg);
                 }
-                rt_latch(b, RD_STOP_RACKING, msg, 0);
+                rt_latch(b, RD_STOP_RACKING, msg, 0); /* keeps an earlier stop's code */
+                G->over = 1;
+            }
+            if (!G->drop_pending) G->drop_settle = 0;
+            G->drop_pending = 1;
+            if (fabs(r) > 2.0 * G->limit) { /* the frame is being twisted: no time to wait for rest */
+                rt_force_off(sa);
+                rt_force_off(sb);
             }
         }
+        if (G->drop_pending) {
+            if (sa->mode == RD_MODE_HOLD && sb->mode == RD_MODE_HOLD) {
+                if (++G->drop_settle >= settle) {
+                    rt_force_off(sa);
+                    rt_force_off(sb);
+                    G->drop_pending = 0;
+                    G->drop_settle = 0;
+                }
+            } else {
+                G->drop_settle = 0;
+            }
+        }
+    }
+}
+
+/* One stop-ramp step for a ganged pair: the leader's speed is ramped down
+ * once and the follower gets sign times the same step. The step is cut
+ * short where either drive would cross its soft limit, so the two never
+ * part. */
+static void rt_gang_stop_ramp(rd_slave *a, rd_slave *f, int sign)
+{
+    double v = a->vel, acc = a->stop_a, room = HUGE_VAL, dir, fdir;
+    int end = 0;
+    if (fabs(v) <= acc) v = 0.0;
+    else v -= (v > 0 ? acc : -acc);
+    if (v != 0.0) {
+        dir = v > 0 ? 1.0 : -1.0;
+        fdir = dir * (double)sign;
+        if (dir > 0 && a->has_max) room = fmin(room, a->soft_max - a->cmd);
+        if (dir < 0 && a->has_min) room = fmin(room, a->cmd - a->soft_min);
+        if (fdir > 0 && f->has_max) room = fmin(room, f->soft_max - f->cmd);
+        if (fdir < 0 && f->has_min) room = fmin(room, f->cmd - f->soft_min);
+        if (room < 0.0) room = 0.0; /* already at or past a limit: do not move on */
+        if (fabs(v) >= room) {
+            v = dir * room;
+            end = 1;
+        }
+    }
+    a->cmd += v;
+    f->cmd += (double)sign * v;
+    a->vel = v;
+    f->vel = (double)sign * v;
+    if (v == 0.0 || end) {
+        a->vel = f->vel = 0.0;
+        a->mode = f->mode = RD_MODE_HOLD;
     }
 }
 
@@ -871,13 +1031,33 @@ static void rt_handle_cmd(rd_bus *b, rd_cmd *c)
         } else if (s->gang >= 0 && b->slaves[b->gangs[s->gang].b].fault) {
             cmd_fail(c, RD_ERR_FAULT, "slave ", b->slaves[b->gangs[s->gang].b].position,
                      " (second drive of the ganged axis) is in fault: reset it first");
+        } else if (s->gang >= 0 && !b->gangs[s->gang].latched) {
+            cmd_fail(c, RD_ERR_STATE, "slave ", s->position,
+                     ": no racking reference yet (no position from both drives), try again");
+        } else if (s->gang >= 0 && fabs(b->gangs[s->gang].racking) > b->gangs[s->gang].limit) {
+            const rd_gang *G = &b->gangs[s->gang];
+            rd_sb sb;
+            gang_msg(c->err, (int)sizeof c->err, "ganged axis ", s, &b->slaves[G->b]);
+            rd_sb_init(&sb, c->err + strlen(c->err), sizeof c->err - strlen(c->err));
+            rd_sb_str(&sb, " is racked: the two sides are ");
+            rd_sb_int(&sb, (int64_t)llrint(G->racking));
+            rd_sb_str(&sb, " counts apart, limit ");
+            rd_sb_int(&sb, (int64_t)llrint(G->limit));
+            rd_sb_str(&sb, ". Square the axis, then rd_gang_rebase");
+            c->result = RD_ERR_REFUSED;
         } else {
             s->last_error[0] = 0;
             s->want_enable = 1;
             if (s->gang >= 0) {
-                rd_slave *o = &b->slaves[b->gangs[s->gang].b];
+                rd_gang *G = &b->gangs[s->gang];
+                rd_slave *o = &b->slaves[G->b];
                 o->last_error[0] = 0;
                 o->want_enable = 1;
+                G->peak = 0.0;
+                G->over = 0;
+                G->drop_pending = 0;
+                G->drop_settle = 0;
+                G->alone_cycles = 0;
             }
         }
         break;
@@ -907,17 +1087,25 @@ static void rt_handle_cmd(rd_bus *b, rd_cmd *c)
         rd_sb_init(&sb, msg, sizeof msg);
         rd_sb_str(&sb, "quick stop slave ");
         rd_sb_int(&sb, s->position);
+        if (s->gang >= 0) {
+            /* Not the drives' own quick stop: each would brake on its own ramp
+             * and rack the frame. Both ramp down on the core's common ramp,
+             * hold 200 ms, then go off together (rt_gangs). */
+            rd_gang *G = &b->gangs[s->gang];
+            rd_slave *sa = &b->slaves[G->a], *sb2 = &b->slaves[G->b];
+            rt_latch(b, RD_STOP_USER, msg, 0);
+            if (!sa->op && !sb2->op) {
+                sa->want_enable = sb2->want_enable = 0; /* not up yet: nothing to ramp */
+            } else {
+                if (!G->drop_pending) G->drop_settle = 0;
+                G->drop_pending = 1;
+            }
+            break;
+        }
         s->qstop = 1;
         s->want_enable = 0;
         s->mode = RD_MODE_HOLD; /* the drive brakes on its own; the command follows once it is off */
         s->vel = 0.0;
-        if (s->gang >= 0) { /* both sides of a ganged axis brake together */
-            rd_slave *o = &b->slaves[s->gang_leader ? b->gangs[s->gang].b : b->gangs[s->gang].a];
-            o->qstop = 1;
-            o->want_enable = 0;
-            o->mode = RD_MODE_HOLD;
-            o->vel = 0.0;
-        }
         rt_latch(b, RD_STOP_USER, msg, 0);
         break;
     }
@@ -943,6 +1131,11 @@ static void rt_handle_cmd(rd_bus *b, rd_cmd *c)
             G->b = c->i[0];
             G->sign = c->i[1] < 0 ? -1 : 1;
             G->limit = c->d[0];
+            if (s->have_inputs && f->have_inputs) { /* the racking reference: where both are now */
+                G->off_a = s->pos;
+                G->off_b = f->pos;
+                G->latched = 1;
+            }
             G->used = 1;
             s->gang = f->gang = c->i[2];
             s->gang_leader = 1;
@@ -975,9 +1168,37 @@ static void rt_handle_cmd(rd_bus *b, rd_cmd *c)
             break;
         }
         G = &b->gangs[s->gang];
-        if (s->mode != RD_MODE_HOLD || b->slaves[G->b].mode != RD_MODE_HOLD)
+        if (!(c->d[0] > 0.0) || c->d[0] > RD_MAX_RACKING_COUNTS)
+            cmd_fail(c, RD_ERR_ARG, "racking limit out of range", -1, NULL);
+        else if (s->mode != RD_MODE_HOLD || b->slaves[G->b].mode != RD_MODE_HOLD)
             cmd_fail(c, RD_ERR_STATE, "slave ", s->position, " is moving");
+        else if (c->d[0] > G->limit && b->stop_latched && b->stop_code == RD_STOP_RACKING)
+            cmd_fail(c, RD_ERR_REFUSED, "slave ", s->position,
+                     ": a racking stop is latched, the limit cannot be loosened until it is cleared");
         else G->limit = c->d[0];
+        break;
+    }
+    case RD_CMD_GANG_REBASE: {
+        rd_gang *G;
+        rd_slave *f;
+        if (s->gang < 0 || !s->gang_leader || s->gang != c->i[2]) {
+            cmd_fail(c, RD_ERR_ARG, "slave ", s->position, " does not lead a ganged axis");
+            break;
+        }
+        G = &b->gangs[s->gang];
+        f = &b->slaves[G->b];
+        if (rt_powered(s) || rt_powered(f) || s->op || f->op || s->mode != RD_MODE_HOLD || f->mode != RD_MODE_HOLD) {
+            cmd_fail(c, RD_ERR_STATE, "slave ", s->position, ": disable the ganged axis before rebasing it");
+        } else if (!s->have_inputs || !f->have_inputs) {
+            cmd_fail(c, RD_ERR_STATE, "slave ", s->position, ": no position from both drives yet");
+        } else {
+            G->off_a = s->pos;
+            G->off_b = f->pos;
+            G->latched = 1;
+            G->racking = 0.0;
+            G->peak = 0.0;
+            G->over = 0;
+        }
         break;
     }
     case RD_CMD_STOP_ALL:
@@ -1215,6 +1436,7 @@ static void rt_cycle(rd_bus *b, int64_t now)
             rt_latch(b, RD_STOP_HEARTBEAT, "host heartbeat lost", 1);
         if (b->opt.no_enable)
             for (i = 0; i < b->n_slaves; i++) b->slaves[i].want_enable = 0;
+        rt_gang_sync(b);
         for (i = 0; i < b->n_slaves; i++) rt_cia402(b, &b->slaves[i]);
     } else {
         for (i = 0; i < b->n_slaves; i++) {
@@ -1231,9 +1453,21 @@ static void rt_cycle(rd_bus *b, int64_t now)
     /* 5. motion */
     if (b->play) consume = rt_play_step(b);
     moving = 0;
+    {
+        unsigned char ramped[RD_MAX_SLAVES];
+        memset(ramped, 0, sizeof ramped);
+        for (i = 0; i < RD_MAX_GANGS; i++) {
+            const rd_gang *G = &b->gangs[i];
+            if (G->used && b->slaves[G->a].mode == RD_MODE_STOP && b->slaves[G->b].mode == RD_MODE_STOP) {
+                rt_gang_stop_ramp(&b->slaves[G->a], &b->slaves[G->b], G->sign);
+                ramped[G->a] = ramped[G->b] = 1;
+            }
+        }
+        for (i = 0; i < b->n_slaves; i++)
+            if (b->slaves[i].mode == RD_MODE_STOP && !ramped[i]) rt_stop_ramp(&b->slaves[i]);
+    }
     for (i = 0; i < b->n_slaves; i++) {
         rd_slave *s = &b->slaves[i];
-        if (s->mode == RD_MODE_STOP) rt_stop_ramp(s);
         if (s->mode != RD_MODE_HOLD) moving = 1;
         else s->vel = 0.0;
     }

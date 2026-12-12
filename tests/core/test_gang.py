@@ -7,6 +7,7 @@ independent drives of ``sim://a6x4``.
 
 from __future__ import annotations
 
+import threading
 import time
 
 import numpy as np
@@ -148,10 +149,11 @@ def test_set_gang_checks_its_arguments(gantry):
         gantry.set_gang(2, 1, 1, LIMIT)
     with pytest.raises(rt.RtBusError, match="already"):
         gantry.set_gang(0, 3, 1, LIMIT)
-    assert gantry.gangs() == [
-        {"leader": 0, "follower": 1, "sign": 1, "offsets_latched": False, "racking_counts": 0.0,
-         "racking_peak_counts": 0.0, "limit_counts": LIMIT}
-    ]
+    (g,) = gantry.gangs()
+    assert {k: g[k] for k in ("leader", "follower", "sign", "racking_peak_counts", "limit_counts")} == {
+        "leader": 0, "follower": 1, "sign": 1, "racking_peak_counts": 0.0, "limit_counts": LIMIT}
+    assert g["offsets_latched"]  # the racking reference is taken here, with both drives off
+    assert abs(g["racking_counts"]) < 5
     with pytest.raises(rt.RtBusError):
         gantry.gang_status(1)  # only the leader names the gang
     with pytest.raises(rt.RtBusError):
@@ -177,7 +179,7 @@ def test_enable_and_disable_act_on_both(gantry):
     assert gantry.gang_status(0)["offsets_latched"]
     gantry.disable(1)  # either one switches both off
     assert enabled(gantry)[:2] == [False, False]
-    assert not gantry.gang_status(0)["offsets_latched"]
+    assert gantry.gang_status(0)["offsets_latched"]  # the reference outlives the enable
     gantry.enable(0)
     gantry.disable(0)
     assert enabled(gantry)[:2] == [False, False]
@@ -187,7 +189,7 @@ def test_quick_stop_on_either_takes_both_down(gantry):
     gantry.set_gang(0, 1, 1, LIMIT)
     gantry.enable(0)
     gantry.quick_stop(1)
-    time.sleep(0.05)
+    sleep_hb(gantry, 0.4)  # the core's ramp, 200 ms at rest, then both off
     assert enabled(gantry)[:2] == [False, False]
     assert gantry.snapshot().stop_latched
 
@@ -205,13 +207,56 @@ def test_enable_fails_for_both_when_the_follower_is_in_fault(gantry):
     assert enabled(gantry)[:2] == [True, True]
 
 
-def test_follower_that_does_not_come_up_takes_the_leader_down(gantry):
-    gantry.set_gang(0, 1, 1, LIMIT)
-    gantry.sim_set_param(1, "servo_on_ms", 60000.0)  # never reaches operation enabled
-    with pytest.raises(rt.BusTimeout, match="slave 1"):
-        gantry.enable(0, timeout=0.3)
-    time.sleep(0.02)
-    assert enabled(gantry)[:2] == [False, False]
+def _watch_alone(bus, stop):
+    """Longest stretch (s) in which drive 0 was enabled and drive 1 was not."""
+    longest, since = 0.0, None
+    while not stop.is_set():
+        ax = bus.snapshot().axes
+        now = time.monotonic()
+        if ax[0].enabled and not ax[1].enabled:
+            since = now if since is None else since
+            longest = max(longest, now - since)
+        else:
+            since = None
+        time.sleep(0.0005)
+    return longest
+
+
+def test_follower_that_does_not_come_up_takes_the_leader_down(make_gantry):
+    bus = make_gantry(fast=False)
+    bus.set_gang(0, 1, 1, LIMIT)
+    bus.sim_set_param(1, "servo_on_ms", 60000.0)  # never reaches operation enabled
+    stop, out = threading.Event(), []
+    t = threading.Thread(target=lambda: out.append(_watch_alone(bus, stop)))
+    t.start()
+    try:
+        with pytest.raises(rt.RtBusError, match="slave 1"):
+            bus.enable(0, timeout=0.3)
+        sleep_hb(bus, 0.05)
+    finally:
+        stop.set()
+        t.join()
+    assert enabled(bus)[:2] == [False, False]
+    assert out[0] < 0.08  # the 50 ms watchdog, plus snapshot timing
+    assert stop_code(bus) == rt.STOP_DRIVE_DISABLED and "without slave 1" in bus.snapshot().stop_reason
+
+
+def test_neither_side_is_sent_enable_operation_alone(make_gantry):
+    """The follower is slow to switch on: the leader waits for it."""
+    bus = make_gantry(fast=False)
+    bus.set_gang(0, 1, 1, LIMIT)
+    bus.sim_set_param(1, "switch_on_ms", 40.0)
+    stop, out = threading.Event(), []
+    t = threading.Thread(target=lambda: out.append(_watch_alone(bus, stop)))
+    t.start()
+    try:
+        bus.enable(0)
+    finally:
+        stop.set()
+        t.join()
+    assert enabled(bus)[:2] == [True, True]
+    assert out[0] < 0.005
+    assert not bus.snapshot().stop_latched
 
 
 # ---- motion ---------------------------------------------------------------------
@@ -258,15 +303,56 @@ def test_mirrored_follower_moves_the_other_way(make_bus):
     assert abs(bus.gang_status(0)["racking_counts"]) < 100
 
 
-def test_soft_limit_of_the_follower_refuses_the_move(gantry):
-    gantry.set_gang(0, 1, 1, LIMIT)
-    gantry.enable(0)
-    x0, x1 = cmd_of(gantry, 0), cmd_of(gantry, 1)
-    gantry.set_soft_limits(1, x1 - 100, x1 + 100)
+@pytest.mark.parametrize("sign", [1, -1])
+def test_soft_limit_of_the_follower_refuses_the_move(make_bus, sign):
+    bus = make_bus(4)  # independent drives: a mirrored pair would fight the gantry beam
+    for s in (0, 1):
+        stiffen(bus, s)
+    bus.set_gang(0, 1, sign, 5000.0)
+    bus.enable(0)
+    x0, x1 = cmd_of(bus, 0), cmd_of(bus, 1)
+    bus.set_soft_limits(1, x1 - 100, x1 + 3000)  # lopsided: 3000 up, 100 down
+    up, down = (2000, -2000) if sign > 0 else (-2000, 2000)  # leader moves that take the follower up / down
     with pytest.raises(rt.MotionRefused, match="soft limits"):
-        gantry.play({0: there_and_back(x0, 5000, 0.2)})
-    assert cmd_of(gantry, 0) == x0 and cmd_of(gantry, 1) == x1
-    gantry.play({0: there_and_back(x0, 80, 0.2)}).wait(10)  # inside: fine
+        bus.play({0: there_and_back(x0, down, 0.2)})
+    with pytest.raises(rt.MotionRefused, match="soft limits"):
+        bus.play({0: there_and_back(x0, 2 * up, 0.2)})
+    assert cmd_of(bus, 0) == x0 and cmd_of(bus, 1) == x1
+    cap = bus.play({0: there_and_back(x0, up, 0.2)}).wait(10)  # inside: fine
+    assert not cap.aborted and np.max(cap.cmd[1] - x1) == pytest.approx(2000, abs=1)  # the follower went up
+
+
+def test_rt_thread_refuses_a_play_when_the_gang_changed_before_its_start(make_bus):
+    """The core's own check at the start, not the API's: the gang is changed
+    between rd_play's check and the start."""
+    bus = make_bus(4)
+    bus.set_gang(0, 1, 1, 5000.0)
+    x0 = cmd_of(bus, 0)
+    for change, why in (
+        (lambda: bus.set_gang(1, 0, 1, 5000.0), "second drive of a ganged axis"),  # roles swapped
+        (lambda: bus.set_gang(0, 1, -1, 5000.0), "ganged axis changed"),  # sign flipped
+    ):
+        bus.sim_set_param(-1, "play_start_gap_ms", 300.0)
+        res = []
+
+        def run():
+            try:
+                bus.play({0: there_and_back(x0, 500, 0.1)})
+                res.append(None)
+            except rt.RtBusError as exc:
+                res.append(exc)
+
+        t = threading.Thread(target=run)
+        t.start()
+        time.sleep(0.1)
+        bus.clear_gang(bus.gangs()[0]["leader"])
+        change()
+        t.join()
+        bus.sim_set_param(-1, "play_start_gap_ms", 0.0)
+        assert isinstance(res[0], rt.MotionRefused) and why in str(res[0])
+        bus.clear_gang(bus.gangs()[0]["leader"])
+        bus.set_gang(0, 1, 1, 5000.0)
+    assert cmd_of(bus, 0) == x0
 
 
 def test_step_limit_of_the_follower_refuses_the_move(gantry):
@@ -308,13 +394,21 @@ def test_racking_trip_when_one_side_lags(make_bus):
     k = int(np.argmax(r > LIMIT))
     assert r.max() < 4 * LIMIT  # bounded: both ramped down from the trip
     assert cap.cmd[0][-1] < x0 + 2 * CPR - 1000  # the move did not finish
-    np.testing.assert_allclose(cap.cmd[1] - x1, cap.cmd[0] - x0, atol=1.0)  # one ramp for both
-    assert k > 0 and enabled(bus)[:2] == [True, True]  # holding, not dropped
-    assert r[-1] < LIMIT  # the soft side caught up once the command stood still
+    # one ramp for both (after the ramp both are switched off and their commands follow the axes)
+    np.testing.assert_allclose(cap.cmd[1][: k + 50] - x1, cap.cmd[0][: k + 50] - x0, atol=1.0)
+    assert k > 0
     with pytest.raises(rt.StopLatched):
         bus.play({0: smooth_move(cmd_of(bus, 0), 100, 0.1)})
+    sleep_hb(bus, 0.4)
+    assert enabled(bus)[:2] == [False, False]  # a racking stop ends with both off
     bus.clear_stop()
-    assert not bus.snapshot().stop_latched  # back inside the limit: stays clear
+    assert not bus.snapshot().stop_latched
+    if abs(bus.gang_status(0)["racking_counts"]) > LIMIT:
+        with pytest.raises(rt.MotionRefused, match="racked"):
+            bus.enable(0)
+        bus.rebase_gang(0)
+    bus.enable(0)
+    assert enabled(bus)[:2] == [True, True]
 
 
 def test_racking_is_watched_while_holding(gantry):
@@ -359,12 +453,17 @@ def test_wall_on_one_side_stops_and_switches_both_off(gantry):
 
 
 def test_wall_on_one_side_with_a_tight_limit_trips(gantry):
+    for s in (0, 1):
+        gantry.set_stall(s, 0.0)  # stall detector off: racking is the check that fires
     gantry.set_gang(0, 1, 1, 400.0)
     gantry.enable(0)
     gantry.sim_set_param(1, "wall_pos", axis_of(gantry, 1).pos_counts + 6000.0)
     cap = gantry.play({0: smooth_move(cmd_of(gantry, 0), 60000, 0.6)}).wait(10)
-    assert cap.aborted and stop_code(gantry) in (rt.STOP_RACKING, rt.STOP_OBSTRUCTION)
+    assert cap.aborted and cap.abort_reason.startswith("racking slave 0/1")
+    assert stop_code(gantry) == rt.STOP_RACKING
     assert cap.cmd[0][-1] - cap.cmd[0][0] < 30000
+    sleep_hb(gantry, 0.3)
+    assert enabled(gantry)[:2] == [False, False]  # racked against a wall: both off, not holding
 
 
 # ---- one side drops out -------------------------------------------------------------
@@ -453,3 +552,150 @@ def test_ungrouped_drives_are_untouched_by_a_gang(gantry):
     assert not cap.aborted and np.ptp(cap.pos[3]) > 9000
     gantry.disable(3)
     assert enabled(gantry) == [True, True, False, False]
+
+
+# ---- stop ramp, quick stop, reference ------------------------------------------
+
+
+def _move_while_off(bus, slave, counts):
+    """Move a disabled drive by ``counts`` (the simulator's "position")."""
+    bus.sim_set_param(slave, "position", axis_of(bus, slave).pos_counts + counts)
+    sleep_hb(bus, 0.02)
+
+
+def _independent_pair(make_bus, sign, fast=True):
+    bus = make_bus(4, fast=fast)
+    for s in (0, 1):
+        stiffen(bus, s)
+    bus.set_gang(0, 1, sign, LIMIT)
+    return bus
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_stop_ramp_stops_both_where_the_first_would_cross_its_soft_limit(make_bus, sign):
+    """The follower's soft limit sits just past the end of the move. A stop
+    late in the move with a gentle ramp would carry it past: the pair stops
+    there together instead of the follower alone."""
+    bus = _independent_pair(make_bus, sign, fast=False)
+    bus.set_stop_decel(0, 1.0e5)  # counts/s^2: a long ramp
+    bus.enable(0)
+    x0, x1 = cmd_of(bus, 0), cmd_of(bus, 1)
+    edge = x1 + sign * 40050.0
+    if sign > 0:
+        bus.set_soft_limits(1, None, edge)
+    else:
+        bus.set_soft_limits(1, edge, None)
+    h = bus.play({0: smooth_move(x0, 40000, 1.0)}, pre_s=0.0, post_s=0.3)
+    sleep_hb(bus, 0.6)
+    bus.stop_all("late stop")
+    cap = h.wait(10)
+    assert cap.aborted
+    np.testing.assert_allclose(cap.cmd[1] - x1, sign * (cap.cmd[0] - x0), atol=1.0)  # never apart
+    assert sign * (cap.cmd[1].max() if sign > 0 else cap.cmd[1].min()) <= sign * edge + 1e-6
+    assert abs(cap.cmd[1][-1] - edge) < 1.0  # it did reach the limit (the ramp was long enough to)
+    assert bus.gang_status(0)["racking_peak_counts"] < 300
+
+
+def test_quick_stop_of_a_gang_is_one_ramp_then_both_off(make_bus):
+    bus = _independent_pair(make_bus, 1, fast=False)
+    bus.enable(0)
+    x0, x1 = cmd_of(bus, 0), cmd_of(bus, 1)
+    h = bus.play({0: smooth_move(x0, 3 * CPR, 1.0)}, pre_s=0.0, post_s=0.15)  # ends inside the 200 ms hold
+    sleep_hb(bus, 0.5)
+    bus.quick_stop(1)
+    assert enabled(bus)[:2] == [True, True]  # still powered: ramping on the core's ramp
+    cap = h.wait(10)
+    assert cap.aborted and "quick stop" in cap.abort_reason
+    np.testing.assert_allclose(cap.cmd[1] - x1, cap.cmd[0] - x0, atol=1.0)
+    assert cap.cmd[0][-1] < x0 + 3 * CPR - 1000
+    sleep_hb(bus, 0.4)
+    assert enabled(bus)[:2] == [False, False]
+    assert stop_code(bus) == rt.STOP_USER
+
+
+def test_racking_is_watched_during_a_quick_stop(gantry):
+    gantry.set_gang(0, 1, 1, 300.0)
+    gantry.enable(0)
+    gantry.quick_stop(0)  # at rest: both hold for 200 ms, then go off
+    gantry.sim_set_param(1, "wall_neg", axis_of(gantry, 1).pos_counts + 600.0)  # shove end 1 meanwhile
+    sleep_hb(gantry, 0.4)
+    assert enabled(gantry)[:2] == [False, False]
+    assert stop_code(gantry) == rt.STOP_USER  # the first reason stays
+    assert "racking" in axis_of(gantry, 0).last_error and "racking" in axis_of(gantry, 1).last_error
+    assert gantry.gang_status(0)["racking_peak_counts"] > 300
+
+
+def test_racking_after_another_stop_still_switches_both_off(make_bus):
+    """A stop is latched first; then one side is shoved past the limit while
+    both still hold."""
+    bus = _independent_pair(make_bus, 1)
+    bus.set_racking_limit(0, 300.0)
+    bus.enable(0)
+    bus.stop_all("first")
+    bus.sim_set_param(1, "wall_neg", axis_of(bus, 1).pos_counts + 450.0)  # 1.5x the limit: wait for rest
+    sleep_hb(bus, 0.5)
+    assert bus.snapshot().stop_reason == "first"
+    assert "racking" in axis_of(bus, 1).last_error
+    assert enabled(bus)[:2] == [False, False]
+
+
+def test_reenable_keeps_the_reference(make_bus):
+    bus = _independent_pair(make_bus, 1)
+    bus.enable(0)
+    bus.disable(0)
+    _move_while_off(bus, 1, -1000)  # end 1 moves while off
+    r = bus.gang_status(0)["racking_counts"]
+    assert r == pytest.approx(1000, abs=20)  # seen while off
+    bus.enable(0)
+    sleep_hb(bus, 0.05)
+    assert bus.gang_status(0)["racking_counts"] == pytest.approx(r, abs=150)  # not zeroed by the enable
+
+
+def test_enable_is_refused_while_racked_until_rebased(make_bus):
+    bus = _independent_pair(make_bus, 1)
+    _move_while_off(bus, 1, -3000)  # racked while off
+    assert abs(bus.gang_status(0)["racking_counts"]) > LIMIT
+    with pytest.raises(rt.MotionRefused, match="racked"):
+        bus.enable(0)
+    assert enabled(bus)[:2] == [False, False]
+    with pytest.raises(rt.RtBusError):
+        bus.rebase_gang(1)  # the leader names the gang
+    bus.rebase_gang(0)
+    st = bus.gang_status(0)
+    assert st["offsets_latched"] and abs(st["racking_counts"]) < 5
+    bus.enable(0)
+    assert enabled(bus)[:2] == [True, True]
+    with pytest.raises(rt.RtBusError, match="disable"):
+        bus.rebase_gang(0)  # not while powered
+
+
+def test_racking_limit_is_capped_and_not_loosened_while_a_racking_stop_is_latched(make_bus):
+    bus = _independent_pair(make_bus, 1)
+    with pytest.raises(rt.RtBusError):
+        bus.set_racking_limit(0, 2e7)
+    with pytest.raises(rt.RtBusError):
+        bus.set_gang(2, 3, 1, 1e8)
+    bus.set_racking_limit(0, rt.RD_MAX_RACKING_COUNTS)
+    bus.set_racking_limit(0, 300.0)
+    bus.enable(0)
+    bus.sim_set_param(1, "wall_neg", axis_of(bus, 1).pos_counts + 450.0)
+    sleep_hb(bus, 0.1)
+    assert stop_code(bus) == rt.STOP_RACKING
+    with pytest.raises(rt.MotionRefused, match="loosened"):
+        bus.set_racking_limit(0, 5000.0)
+    bus.set_racking_limit(0, 200.0)  # tighter is fine
+    sleep_hb(bus, 0.4)
+    bus.clear_stop()
+    bus.set_racking_limit(0, 5000.0)
+
+
+def test_obstruction_drops_the_partner_in_the_same_cycle(gantry):
+    gantry.set_gang(0, 1, 1, 50000.0)
+    gantry.enable(0)
+    gantry.sim_set_param(1, "wall_pos", axis_of(gantry, 1).pos_counts + 6000.0)
+    cap = gantry.play({0: smooth_move(cmd_of(gantry, 0), 60000, 0.6)}).wait(10)
+    assert cap.aborted and cap.abort_reason.startswith("obstruction")
+    tq = int(cap.abort_reason.split("torque ")[1].split(")")[0].split(",")[0])
+    k = int(np.flatnonzero(cap.torque[1] == tq)[-1])  # the cycle the stall was seen
+    # both controlwords dropped in that cycle: no torque on either from the next sample on
+    assert not cap.torque[0][k + 1:].any() and not cap.torque[1][k + 1:].any()

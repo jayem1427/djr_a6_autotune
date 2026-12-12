@@ -132,6 +132,7 @@ typedef enum rd_cmd_type {
     RD_CMD_SET_GANG,     /* slave = leader, i[0] = follower index, i[1] = sign, d[0] = limit */
     RD_CMD_CLEAR_GANG,   /* slave = leader */
     RD_CMD_SET_RACKING,  /* slave = leader, d[0] = limit */
+    RD_CMD_GANG_REBASE,  /* slave = leader: take the racking reference again (drives off) */
     RD_CMD_TRANSPORT /* handled by transport->rt_cmd (simulator) */
 } rd_cmd_type;
 
@@ -279,9 +280,13 @@ typedef struct rd_gang {
     int a, b;           /* internal slave index of leader and follower */
     int sign;           /* +1 / -1 */
     double limit;       /* counts */
-    int latched;        /* offsets valid: both drives enabled */
+    int latched;        /* reference (off_a, off_b) valid: taken at rd_set_gang or rd_gang_rebase */
     int32_t off_a, off_b;
     double racking, peak;
+    int over;           /* |racking| > limit already handled in this powered stretch */
+    int drop_pending;   /* switch both off once both are at rest for 200 ms */
+    int drop_settle;    /* cycles at rest while drop_pending */
+    int alone_cycles;   /* cycles one side is enabled without the other */
 } rd_gang;
 
 typedef struct rd_shadow { /* API-side copy of the limits, for validating a play */
@@ -311,6 +316,7 @@ struct rd_bus {
     rd_gang gang_snap[RD_MAX_GANGS]; /* guarded by snap_mutex: published by the RT thread */
     rd_playrec *plays[RD_MAX_PLAYS];
     int64_t next_play_id;
+    rd_atomic64 sim_play_gap_ms; /* simulator only: pause inside rd_play before the start (tests) */
     char diag[RD_REASON_LEN]; /* guarded by snap_mutex */
 
     /* command slot */

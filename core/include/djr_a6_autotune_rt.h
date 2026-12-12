@@ -42,6 +42,7 @@ extern "C" {
 #define RD_MAX_PDO_ENTRIES 24  /* per direction, per drive */
 #define RD_MAX_LIMIT_INPUTS 8  /* per drive */
 #define RD_MAX_GANGS 4         /* ganged axes (two drives on one machine axis) per bus */
+#define RD_MAX_RACKING_COUNTS 1e7 /* largest racking limit accepted (76 turns of a 17-bit encoder) */
 #define RD_MAX_STARTUP_SDO_BYTES 32
 #define RD_NAME_LEN 128
 #define RD_REASON_LEN 160
@@ -92,7 +93,8 @@ typedef enum rd_stop_code {
     RD_STOP_SOFT_LIMIT = 5,
     RD_STOP_FERR = 6,       /* host following-error trip */
     RD_STOP_HEARTBEAT = 7,  /* host stopped calling rd_heartbeat(); drives get disabled */
-    RD_STOP_DRIVE_DISABLED = 8, /* a drive left "operation enabled" on its own */
+    RD_STOP_DRIVE_DISABLED = 8, /* a drive left "operation enabled" on its own, or one side of a
+                                 * ganged axis was enabled without the other for 50 ms */
     RD_STOP_INTERNAL = 9,
     RD_STOP_OBSTRUCTION = 10,/* the axis stopped moving while the command went on (hard stop, crash);
                               * that drive is disabled at once so it stops pushing */
@@ -254,8 +256,8 @@ typedef struct rd_gang_status {
     int32_t leader;           /* bus position of the first drive: the one every call names */
     int32_t follower;         /* bus position of the second drive */
     int32_t sign;             /* +1 / -1: follower counts move with this sign relative to the leader */
-    int32_t offsets_latched;  /* 1 = both drives are enabled and racking is being measured */
-    double racking_counts;    /* (posA - offA) - sign * (posB - offB), now; 0 while not latched */
+    int32_t offsets_latched;  /* 1 = the racking reference is taken (rd_set_gang / rd_gang_rebase) */
+    double racking_counts;    /* (posA - offA) - sign * (posB - offB), now, powered or not */
     double racking_peak_counts; /* largest |racking| since the gang was last enabled */
     double limit_counts;
 } rd_gang_status;
@@ -355,23 +357,42 @@ RD_API int rd_set_stall(rd_bus *bus, int slave, int window_us, int hold_us, doub
 
 /* Ties two drives into one machine axis. From then on, until rd_clear_gang:
  *   - rd_enable(leader) enables both or neither; rd_enable(follower) is refused.
- *   - rd_disable / rd_quick_stop on either drive acts on both in the same cycle.
+ *     Neither drive is sent "enable operation" until both are switched on and
+ *     in CSP; then both get it in the same cycle. One side enabled alone for
+ *     more than 50 ms switches both off and latches RD_STOP_DRIVE_DISABLED.
+ *   - rd_disable / rd_quick_stop on either drive acts on both in the same
+ *     cycle. A quick stop of a gang is the core's own stop ramp for both
+ *     (one ramp, in step), then both are switched off after 200 ms at rest.
  *   - rd_play takes a trajectory for the leader only. The follower plays its
  *     mirror, target_B[k] = cmdB_at_start + sign * (traj[k] - traj[0]), with
  *     every per-sample check. A play that names the follower is refused.
- *   - Every cycle while both are enabled the core compares the two sides:
- *     racking = (posA - offA) - sign * (posB - offB), offsets latched on the
- *     first cycle both are enabled. |racking| > limit latches RD_STOP_RACKING:
- *     both ramp down together and hold.
+ *   - racking = (posA - offA) - sign * (posB - offB). The reference offA/offB
+ *     is the position of both drives when rd_set_gang ran (both off) and is
+ *     kept across disable and enable; rd_gang_rebase takes it again.
+ *     rd_enable is refused (RD_ERR_REFUSED) while |racking| > limit.
+ *   - While either drive is powered (enable requested, operation enabled,
+ *     quick stop active or fault reaction) |racking| > limit latches
+ *     RD_STOP_RACKING (or, when another stop is latched already, is written to
+ *     both drives' last_error): both ramp down together, hold 200 ms and are
+ *     switched off. Above 2x the limit both are switched off at once.
+ *   - A stop ramps both drives on one ramp, the leader's, clamped so that
+ *     neither crosses its soft limit: the pair always stays in step.
  *   - When one drive faults, leaves "operation enabled" on its own or is
- *     disabled by the stall detector, the other is switched off as well.
+ *     disabled by the stall detector, the other is switched off in the same
+ *     cycle.
+ *   - SDO writes are not gated: rd_sdo_write to either drive goes through.
  * follower_sign is +1 or -1. Both drives must be disabled and at rest, and in
- * no other gang. racking_limit_counts > 0. */
+ * no other gang. 0 < racking_limit_counts <= RD_MAX_RACKING_COUNTS. */
 RD_API int rd_set_gang(rd_bus *bus, int leader, int follower, int follower_sign, double racking_limit_counts);
 /* Both drives disabled. */
 RD_API int rd_clear_gang(rd_bus *bus, int leader);
-/* Allowed while enabled and holding, refused while the gang moves. */
+/* Allowed while enabled and holding, refused while the gang moves. Loosening
+ * it is refused while a RD_STOP_RACKING stop is latched. */
 RD_API int rd_set_racking_limit(rd_bus *bus, int leader, double racking_limit_counts);
+/* Takes the racking reference again from where both drives are now: racking
+ * becomes 0. Both drives must be off and at rest. Use it after squaring the
+ * axis by hand, or after homing both sides. */
+RD_API int rd_gang_rebase(rd_bus *bus, int leader);
 RD_API int rd_gang_status_get(rd_bus *bus, int leader, rd_gang_status *out);
 /* Every registered gang. Returns the number written. */
 RD_API int rd_gang_list(rd_bus *bus, rd_gang_status *out, int max);
@@ -406,7 +427,9 @@ RD_API int rd_sim_set_limit_switch(rd_bus *bus, int slave, int slot, int bit, do
                                    double hi_counts, int active_level);
 RD_API int rd_sim_clear_limit_switches(rd_bus *bus, int slave);
 /* Plant parameters by name, see docs/CORE.md ("Simulator"). "sim://gantry"
- * is four drives of which 0 and 1 are the two ends of one beam. */
+ * is four drives of which 0 and 1 are the two ends of one beam. slave -1,
+ * "play_start_gap_ms" (tests only): rd_play pauses this long between its
+ * gang check and the start. */
 RD_API int rd_sim_set_param(rd_bus *bus, int slave, const char *name, double value);
 RD_API int rd_sim_get_param(rd_bus *bus, int slave, const char *name, double *value);
 /* Drops the next `cycles` frames (working counter 0), to test comms loss. */

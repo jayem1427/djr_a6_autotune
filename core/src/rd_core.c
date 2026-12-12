@@ -762,10 +762,9 @@ static int axis_of(const rd_bus_snapshot *s, int idx, rd_axis_snapshot *a)
 
 /* The other drive of idx's gang (internal index), -1 when idx is not ganged.
  * *leader is set to 1 when idx is the leader. */
-static int gang_partner(rd_bus *b, int idx, int *leader)
+static int gang_partner_locked(rd_bus *b, int idx, int *leader)
 {
     int g, out = -1;
-    rd_mutex_lock(&b->api_mutex);
     for (g = 0; g < RD_MAX_GANGS; g++) {
         const rd_gang *G = &b->gang_api[g];
         if (!G->used) continue;
@@ -777,7 +776,6 @@ static int gang_partner(rd_bus *b, int idx, int *leader)
             if (leader) *leader = 0;
         }
     }
-    rd_mutex_unlock(&b->api_mutex);
     return out;
 }
 
@@ -789,8 +787,6 @@ int rd_enable(rd_bus *b, int slave, int timeout_ms)
     int idx = slave_index(b, slave), rc, partner, is_leader = 1;
     int64_t deadline;
     if (idx < 0) return RD_ERR_ARG;
-    partner = gang_partner(b, idx, &is_leader);
-    (void)is_leader; /* the RT thread refuses an enable that names a follower */
     if (timeout_ms <= 0) timeout_ms = 5000;
     snap = (rd_bus_snapshot *)malloc(sizeof *snap);
     if (!snap) {
@@ -801,7 +797,13 @@ int rd_enable(rd_bus *b, int slave, int timeout_ms)
     memset(&c, 0, sizeof c);
     c.type = RD_CMD_ENABLE;
     c.slave = idx;
-    rc = simple_cmd(b, &c);
+    /* The partner is looked up and the enable sent under one lock: a gang
+     * set in between would otherwise be enabled with only one side waited for. */
+    rd_mutex_lock(&b->api_mutex);
+    partner = gang_partner_locked(b, idx, &is_leader);
+    (void)is_leader; /* the RT thread refuses an enable that names a follower */
+    rc = send_cmd(b, &c);
+    rd_mutex_unlock(&b->api_mutex);
     if (rc != RD_OK) {
         free(snap);
         return rc;
@@ -895,18 +897,19 @@ static int wait_axis(rd_bus *b, int idx, int timeout_ms, int want_fault_clear)
 int rd_disable(rd_bus *b, int slave, int timeout_ms)
 {
     rd_cmd c;
-    int idx = slave_index(b, slave), rc;
+    int idx = slave_index(b, slave), rc, partner;
     if (idx < 0) return RD_ERR_ARG;
     if (timeout_ms <= 0) timeout_ms = 3000;
     memset(&c, 0, sizeof c);
     c.type = RD_CMD_DISABLE;
     c.slave = idx;
-    if ((rc = simple_cmd(b, &c)) != RD_OK) return rc;
+    rd_mutex_lock(&b->api_mutex);
+    partner = gang_partner_locked(b, idx, NULL); /* a ganged pair goes off together */
+    rc = send_cmd(b, &c);
+    rd_mutex_unlock(&b->api_mutex);
+    if (rc != RD_OK) return rc;
     rc = wait_axis(b, idx, timeout_ms, 0);
-    {
-        int partner = gang_partner(b, idx, NULL); /* a ganged pair goes off together */
-        if (rc == RD_OK && partner >= 0) rc = wait_axis(b, partner, timeout_ms, 0);
-    }
+    if (rc == RD_OK && partner >= 0) rc = wait_axis(b, partner, timeout_ms, 0);
     return rc;
 }
 
@@ -1099,8 +1102,10 @@ int rd_set_gang(rd_bus *b, int leader, int follower, int follower_sign, double r
         rd_set_error("gang %d/%d: follower sign must be +1 or -1", leader, follower);
         return RD_ERR_ARG;
     }
-    if (!isfinite(racking_limit_counts) || !(racking_limit_counts > 0.0)) {
-        rd_set_error("gang %d/%d: the racking limit must be greater than 0", leader, follower);
+    if (!isfinite(racking_limit_counts) || !(racking_limit_counts > 0.0) ||
+        racking_limit_counts > RD_MAX_RACKING_COUNTS) {
+        rd_set_error("gang %d/%d: the racking limit must be greater than 0 and at most %.0f counts", leader, follower,
+                     RD_MAX_RACKING_COUNTS);
         return RD_ERR_ARG;
     }
     memset(&c, 0, sizeof c);
@@ -1176,8 +1181,10 @@ int rd_set_racking_limit(rd_bus *b, int leader, double racking_limit_counts)
     rd_cmd c;
     int a = slave_index(b, leader), rc, g;
     if (a < 0) return RD_ERR_ARG;
-    if (!isfinite(racking_limit_counts) || !(racking_limit_counts > 0.0)) {
-        rd_set_error("slave %d: the racking limit must be greater than 0", leader);
+    if (!isfinite(racking_limit_counts) || !(racking_limit_counts > 0.0) ||
+        racking_limit_counts > RD_MAX_RACKING_COUNTS) {
+        rd_set_error("slave %d: the racking limit must be greater than 0 and at most %.0f counts", leader,
+                     RD_MAX_RACKING_COUNTS);
         return RD_ERR_ARG;
     }
     memset(&c, 0, sizeof c);
@@ -1193,6 +1200,26 @@ int rd_set_racking_limit(rd_bus *b, int leader, double racking_limit_counts)
     c.i[2] = g;
     rc = send_cmd(b, &c);
     if (rc == RD_OK) b->gang_api[g].limit = racking_limit_counts;
+    rd_mutex_unlock(&b->api_mutex);
+    return rc;
+}
+
+int rd_gang_rebase(rd_bus *b, int leader)
+{
+    rd_cmd c;
+    int a = slave_index(b, leader), rc, g;
+    if (a < 0) return RD_ERR_ARG;
+    memset(&c, 0, sizeof c);
+    c.type = RD_CMD_GANG_REBASE;
+    c.slave = a;
+    rd_mutex_lock(&b->api_mutex);
+    g = gang_slot_of_leader(b, a, leader);
+    if (g < 0) {
+        rd_mutex_unlock(&b->api_mutex);
+        return RD_ERR_ARG;
+    }
+    c.i[2] = g;
+    rc = send_cmd(b, &c);
     rd_mutex_unlock(&b->api_mutex);
     return rc;
 }
@@ -1335,6 +1362,8 @@ int rd_play(rd_bus *b, const int32_t *slaves, const double *const *traj, const i
         }
     }
     rd_mutex_unlock(&b->api_mutex);
+    if (b->tr->is_sim && rd_atomic_load(&b->sim_play_gap_ms) > 0)
+        rd_sleep_us(rd_atomic_load(&b->sim_play_gap_ms) * 1000); /* test hook, see rd_sim_set_param */
     if (n_capture == 0) {
         p->n_cap = b->n_slaves;
         for (i = 0; i < b->n_slaves; i++) p->cap_slave[i] = i;
@@ -1703,6 +1732,16 @@ int rd_sim_set_param(rd_bus *b, int slave, const char *name, double value)
 {
     rd_cmd c;
     if (!name) return RD_ERR_ARG;
+    if (slave == -1 && b && b->tr->is_sim && strcmp(name, "play_start_gap_ms") == 0) {
+        /* Test hook: rd_play pauses this long between its gang check and the
+         * start, so a test can change a gang in between. */
+        if (!(value >= 0.0) || value > 10000.0) {
+            rd_set_error("play_start_gap_ms: 0 to 10000");
+            return RD_ERR_ARG;
+        }
+        rd_atomic_store(&b->sim_play_gap_ms, (int64_t)value);
+        return RD_OK;
+    }
     memset(&c, 0, sizeof c);
     c.i[0] = RD_SIM_SET_PARAM;
     c.slave = slave;

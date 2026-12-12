@@ -394,6 +394,11 @@ static void test_gang(void)
     CHECK(s->stop_latched && s->stop_code == RD_STOP_RACKING);
     CHECK(rd_disable(b, 1, 2000) == RD_OK);
     CHECK(rd_snapshot(b, s) == RD_OK && !s->axes[0].enabled && !s->axes[1].enabled);
+    CHECK(rd_set_racking_limit(b, 0, 2e7) == RD_ERR_ARG);   /* above RD_MAX_RACKING_COUNTS */
+    CHECK(rd_set_racking_limit(b, 0, 1000.0) == RD_ERR_REFUSED); /* looser while the racking stop is latched */
+    CHECK(rd_gang_rebase(b, 1) == RD_ERR_ARG);
+    CHECK(rd_gang_rebase(b, 0) == RD_OK);
+    CHECK(rd_gang_status_get(b, 0, &st) == RD_OK && st.offsets_latched && fabs(st.racking_counts) < 5.0);
     CHECK(rd_clear_gang(b, 0) == RD_OK);
     CHECK(rd_clear_gang(b, 0) == RD_ERR_ARG);
     rd_close(b);

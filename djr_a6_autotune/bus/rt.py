@@ -108,9 +108,12 @@ _ERROR_CLASS = {
 # --------------------------------------------------------------------------
 
 RD_ABI_VERSION = 4
+STOP_USER = 1  # rd_stop_code: rd_stop_all / rd_quick_stop
+STOP_DRIVE_DISABLED = 8  # rd_stop_code: a drive left operation enabled, or one side of a gang came up alone
 STOP_OBSTRUCTION = 10  # rd_stop_code: the axis stopped moving while the command went on
 STOP_RACKING = 11  # rd_stop_code: the two drives of a ganged axis drifted apart
 RD_MAX_GANGS = 4
+RD_MAX_RACKING_COUNTS = 1e7  # core/include: largest racking limit accepted
 RD_MAX_SLAVES = 16
 RD_MAX_PDO_ENTRIES = 24
 RD_MAX_LIMIT_INPUTS = 8
@@ -389,6 +392,7 @@ def _declare(lib: C.CDLL) -> None:
         "rd_set_gang": (C.c_int, [p, C.c_int, C.c_int, C.c_int, C.c_double]),
         "rd_clear_gang": (C.c_int, [p, C.c_int]),
         "rd_set_racking_limit": (C.c_int, [p, C.c_int, C.c_double]),
+        "rd_gang_rebase": (C.c_int, [p, C.c_int]),
         "rd_gang_status_get": (C.c_int, [p, C.c_int, C.POINTER(_GangStatus)]),
         "rd_gang_list": (C.c_int, [p, C.POINTER(_GangStatus), C.c_int]),
         "rd_play": (
@@ -980,9 +984,19 @@ class RtBus:
             self._check(self._lib.rd_clear_gang(h, int(leader)))
 
     def set_racking_limit(self, leader: int, counts: float) -> None:
-        """Change the racking limit. Refused while the gang is moving."""
+        """Change the racking limit (at most ``RD_MAX_RACKING_COUNTS``).
+        Refused while the gang is moving, and loosening it is refused while a
+        racking stop is latched."""
         with self._use() as h:
             self._check(self._lib.rd_set_racking_limit(h, int(leader), float(counts)))
+
+    def rebase_gang(self, leader: int) -> None:
+        """Take the racking reference again from where both drives are now
+        (racking becomes 0). Both drives must be off and at rest. ``enable``
+        is refused while the axis is racked past its limit: square the axis
+        (by hand, or home both sides), then call this."""
+        with self._use() as h:
+            self._check(self._lib.rd_gang_rebase(h, int(leader)))
 
     @staticmethod
     def _gang_dict(st: "_GangStatus") -> Dict[str, object]:
@@ -998,9 +1012,10 @@ class RtBus:
 
     def gang_status(self, leader: int) -> Dict[str, object]:
         """Racking of one ganged axis: ``leader``, ``follower``, ``sign``,
-        ``offsets_latched`` (both enabled, racking is being measured),
-        ``racking_counts`` (now), ``racking_peak_counts`` (largest since the
-        gang was last enabled), ``limit_counts``."""
+        ``offsets_latched`` (the racking reference is taken: at ``set_gang``
+        or ``rebase_gang``), ``racking_counts`` (now, powered or not),
+        ``racking_peak_counts`` (largest since the gang was last enabled),
+        ``limit_counts``."""
         st = _GangStatus()
         with self._use() as h:
             self._check(self._lib.rd_gang_status_get(h, int(leader), C.byref(st)))

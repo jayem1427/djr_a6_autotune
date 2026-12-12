@@ -79,6 +79,7 @@ typedef struct sim_drive {
     double torque_noise; /* torque fraction rms */
     double current_bw_hz;
     double servo_on_ms;
+    double switch_on_ms; /* delay from "switch on" to the switched-on state (0) */
     double qstop_decel;  /* counts/s^2 */
     double wall_pos, wall_neg; /* hard stops for the load, counts (rd_sim_set_param "wall_pos"/"wall_neg") */
     int has_wall_pos, has_wall_neg;
@@ -91,7 +92,7 @@ typedef struct sim_drive {
     /* plant state */
     double thm, wm, thl, wl;
     /* loop state */
-    int state, enable_wait;
+    int state, enable_wait, switch_on_wait;
     uint16_t cw, cw_prev;
     double target_prev, target_cur, demand, qs_vel;
     double xi, w_fb, tq_lpf, tq_cur, tq_delay, vff_f, tff_f, vff_prev;
@@ -599,7 +600,14 @@ static void drive_state(sim_t *S, sim_drive *d)
         break;
     case S_RTSO:
         if ((cw & 0x82) == 0x00) d->state = S_SOD;
-        else if ((cw & 0x8F) == 0x07 || (cw & 0x8F) == 0x0F) d->state = S_SO;
+        else if ((cw & 0x8F) == 0x07 || (cw & 0x8F) == 0x0F) {
+            if (++d->switch_on_wait * S->cycle_s * 1000.0 >= d->switch_on_ms) {
+                d->state = S_SO;
+                d->switch_on_wait = 0;
+            }
+        } else {
+            d->switch_on_wait = 0;
+        }
         break;
     case S_SO:
         if ((cw & 0x82) == 0x00) {
@@ -1078,6 +1086,7 @@ static const struct { const char *name; size_t off; int derive; } g_params[] = {
     {"torque_noise", offsetof(sim_drive, torque_noise), 0},
     {"current_bw_hz", offsetof(sim_drive, current_bw_hz), 1},
     {"servo_on_ms", offsetof(sim_drive, servo_on_ms), 0},
+    {"switch_on_ms", offsetof(sim_drive, switch_on_ms), 0},
     {"qstop_decel", offsetof(sim_drive, qstop_decel), 0},
 };
 

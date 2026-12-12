@@ -459,6 +459,7 @@ axis of every four (index 2, "Z") has a gravity torque and a holding brake.
 | `enc_noise`, `speed_noise`, `torque_noise` | 0.5 counts, 0.02 rad/s, 0.002 | Noise levels |
 | `current_bw_hz` | 1500 | Current-loop bandwidth |
 | `servo_on_ms` | 8 | Delay from enable to torque |
+| `switch_on_ms` | 0 | Delay from "switch on" to the switched-on state |
 | `qstop_decel` | 4e7 | Quick-stop deceleration, counts/s² |
 | `position` | 0 | Set the axis position (drive off only) |
 
@@ -505,34 +506,48 @@ even if Python hangs.
 ```c
 rd_set_gang(bus, leader, follower, sign, racking_limit_counts); /* both off, at rest */
 rd_set_racking_limit(bus, leader, counts); /* while holding, not while moving */
-rd_gang_status_get(bus, leader, &st);       /* racking now, peak, limit, latched */
+rd_gang_rebase(bus, leader);                /* both off: racking reference = where both are now */
+rd_gang_status_get(bus, leader, &st);       /* racking now, peak, limit, reference taken */
 rd_gang_list(bus, out, max);
 rd_clear_gang(bus, leader);                 /* both off */
 ```
 
 Python (`bus/rt.py`): `set_gang(leader, follower, sign, racking_limit_counts)`,
 `clear_gang(leader)`, `set_racking_limit(leader, counts)`,
-`gang_status(leader)` and `gangs()` (dicts with the fields of
-`rd_gang_status`).
+`rebase_gang(leader)`, `gang_status(leader)` and `gangs()` (dicts with the
+fields of `rd_gang_status`).
 
 Rules once a gang is set:
 
 | What | Behaviour |
 |---|---|
-| Enable | `rd_enable(leader)` enables both in one command and waits for both. If either fails, both end off. `rd_enable(follower)` is refused |
-| Disable, quick stop | On either drive, both go off in the same cycle |
+| Enable | `rd_enable(leader)` enables both in one command and waits for both. If either fails, both end off. `rd_enable(follower)` is refused. Refused while `|racking| > limit` (see Reference) |
+| Enable timing | Neither drive gets "enable operation" (0x000F) until both are switched on and in CSP. Then both get it in the same cycle |
+| Watchdog | One side enabled without the other for more than 50 ms: both off, `RD_STOP_DRIVE_DISABLED`. Both drives need the same servo-on delay |
+| Disable | On either drive, both go off in the same cycle |
+| Quick stop | On either drive: not the drives' own quick stop (each would brake on its own ramp). Latches `RD_STOP_USER`, both ramp down on the core's common ramp, hold 200 ms, then both go off |
 | Play | Name the leader only. The follower plays `cmdB_start + sign * (traj[k] - traj[0])`, built in the cyclic thread. A play naming the follower is refused. The follower is added to the capture |
 | Checks | Every per-sample check (enabled, soft limits, max step, limit inputs) runs for the follower too. All drives are checked before any steps, so a refusal leaves the pair on the same sample. The follower's soft limits are checked against the whole move before the first cycle |
-| Stop ramp | The follower uses the leader's deceleration, so the two stop in step |
-| Racking | `(posA - offA) - sign * (posB - offB)`. Offsets latch on the first cycle both are enabled. Above the limit, moving or holding: `RD_STOP_RACKING`, both ramp down and hold |
+| Stop ramp | One ramp for the pair: the leader's speed is ramped down and the follower gets `sign` times the same step. The ramp is cut short where either drive would cross its soft limit, so both stop there together (a hard stop at the limit, as for a single drive). The pair never parts during a stop |
+| Racking | `(posA - offA) - sign * (posB - offB)`, every cycle, powered or not |
+| Racking trip | While either drive is powered (enable asked, operation enabled, quick stop or fault reaction): above the limit latches `RD_STOP_RACKING`. If another stop is latched already, the racking is added to both drives' `last_error` instead. Either way both ramp down, hold 200 ms and are switched off. Above 2x the limit both are switched off at once |
 | One side drops out | Fault, leaving "operation enabled" on its own, or the stall detector: the other drive is switched off in the same cycle |
+| Racking limit | 0 < limit <= `RD_MAX_RACKING_COUNTS` (1e7 counts). Loosening it is refused while a `RD_STOP_RACKING` stop is latched; tightening is fine |
+| SDO | Not gated: an SDO write to either drive goes through. Change gains on both sides together |
 
 **Cost of the last rule:** both motors free-wheel. That is fine on a
 horizontal gantry, not on a vertical or sloped one. What the A6-EC does on a
 fault (coast, brake or ramp; object 0x605E) is not known yet.
 
-There is no homing. Squareness is whatever it was when the gang was enabled:
-the core holds that offset, it does not correct it.
+**Reference.** `offA`/`offB` are the positions of both drives when
+`rd_set_gang` ran (both off). They are kept across disable and enable, so a
+side that moved while off (pushed by hand, a brake that slipped) shows up as
+racking and `rd_enable` is refused with "racked". Square the axis, then call
+`rd_gang_rebase(leader)` (both off and at rest): racking becomes 0 from where
+both are now. Call it too after homing both sides.
+
+There is no homing in the core. Squareness is whatever it was at the
+reference: the core holds that offset, it does not correct it.
 
 **Simulator.** `sim://gantry` is four simulated A6 drives. Drives 0 and 1 are
 the two ends of one beam: their loads are joined by a twist spring and damper,
@@ -546,7 +561,10 @@ normal axes. The simulator does not register a gang; the caller does.
 | `carriage_pos` | 0.5 | 0 = carriage at drive 0's end, 1 = at drive 1's |
 | `twist_hz` | read only | Twist resonance with the drives off |
 
-`wall_pos`, faults and dropped frames work per side, as on `sim://a6xN`.
+`wall_pos`, `position`, `switch_on_ms`, faults and dropped frames work per
+side, as on `sim://a6xN`. Test hook: `rd_sim_set_param(bus, -1,
+"play_start_gap_ms", ms)` makes `rd_play` pause between its gang check and
+the start (simulator only), so a test can change a gang in between.
 Tests: `tests/core/test_gang.py`.
 
 **Not known on real hardware:** how much two A6-ECs rack with the same gains
