@@ -356,6 +356,7 @@ class OneClickTuner:
         self._rest_baseline: Optional[Dict[str, float]] = None
         self._rest_noise_ref: Optional[float] = None  # baseline standstill torque noise, %
         self._racking_ref: Optional[float] = None  # ganged axes: baseline racking peak, units
+        self._racking_hard = False  # verify and later: racking above the gate is unstable
         self._racking_spread: float = 0.0
         self._sff_overshoot_limit: Optional[float] = None
         self._sff_gave_up = False  # first pass found nothing to gain
@@ -496,6 +497,9 @@ class OneClickTuner:
             ref = yield from self._phase_integral(ref)
             ref = yield from self._phase_speed_ff(ref, trim=True)
             ref = yield from self._phase_feedforward(ref)
+            # From verify on, racking above the gate counts as unstable: there
+            # is no ladder left to step back, so it must back off or revert.
+            self._racking_hard = True
             final_m, verify_outcome = yield from self._phase_verify(ref)
             if verify_outcome in ("pass", "keep_best") and self.cfg.verify_offsets:
                 final_m, verify_outcome = yield from self._phase_verify_positions(
@@ -2390,6 +2394,10 @@ class OneClickTuner:
         # Racking is judged like rest noise (_too_loud): the ladder puts the
         # step back and stops one lower. It is not ringing, so no notch.
         racking_peak = meta.get("racking_peak")
+        if getattr(self, "_racking_hard", False):
+            racked = self._too_racked(racking_peak)
+            if racked:
+                reasons.append(racked)
         dominant = report.dominant if report is not None else None
 
         m = Measurement(

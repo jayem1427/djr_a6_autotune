@@ -189,6 +189,13 @@ pictures come from" says exactly what is real in each.
   does this while a drive is armed or a run is going; with nothing enabled it
   keeps its normal job of closing a dialog. If the server does not confirm the
   stop, a red band says so and tells the user to use the machine's E-stop.
+- **Ganged axis out of square.** The core refuses to switch a racked pair
+  on. With both drives off, Jog shows "Racked" and a **Set as square** key
+  (`POST /api/axes/{axis}/rebase_gang`). Square the axis by hand first: the
+  key takes the racking reference from where both sides stand. Writing gains
+  that differ between the two drives switches the pair off first (a vertical
+  pair refuses the write). From verify on, racking above the gate counts as
+  unstable.
 - **Starting motion** always takes two steps for a tune run: the confirmation
   lists stroke, feed, cycles and the travel window per axis, and the start key
   stays disabled until "I am at the machine" is ticked. Jogs and the single

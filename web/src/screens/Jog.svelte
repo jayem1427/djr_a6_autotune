@@ -136,6 +136,14 @@
                   peak <span class="num">{a.gang.racking_peak != null ? num(a.gang.racking_peak * 1000, 1) : '--'}</span>,
                   stop at <span class="num">{num(a.gang.racking_limit * 1000, 0)}</span> {errUnit(u)}.
                 </div>
+                {#if !a.armed && !a.enabled && !a.gang.enabled && a.gang.racking != null && Math.abs(a.gang.racking) > a.gang.racking_limit}
+                  <p class="note warn">
+                    Racked: the two sides are out of square. Square the axis by hand, then
+                    <button class="btn sm" disabled={pending[a.name]}
+                      title="Takes the racking reference from where both sides are now. Only after squaring."
+                      onclick={() => act(a.name, () => api.rebaseGang(a.name))}>Set as square</button>
+                  </p>
+                {/if}
               {/if}
             </div>
             <div class="jog">

@@ -608,6 +608,10 @@ async def arm(request):
     return _json({"ok": True, **({"warning": warning} if warning else {})})
 
 
+async def rebase_gang(request):
+    return _json(await _call(request, _svc(request).rebase_gang, _axis(request)))
+
+
 async def disarm(request):
     await _call(request, _svc(request).disarm, _axis(request))
     return _json({"ok": True})
@@ -989,6 +993,7 @@ def create_app(
     r.add_get("/api/import/linuxcnc/configs", linuxcnc_configs)
     r.add_post("/api/axes/{axis}/arm", arm)
     r.add_post("/api/axes/{axis}/disarm", disarm)
+    r.add_post("/api/axes/{axis}/rebase_gang", rebase_gang)
     r.add_post("/api/axes/{axis}/jog", jog)
     r.add_post("/api/stop", stop)
     r.add_post("/api/clear_stop", clear_stop)

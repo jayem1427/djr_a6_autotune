@@ -53,6 +53,7 @@ export const api = {
   linuxcncConfigs: () => call<IniCandidate[]>('GET', '/api/import/linuxcnc/configs'),
   arm: (a: string) => call<{ ok: boolean; warning?: string }>('POST', `${ax(a)}/arm`),
   disarm: (a: string) => call('POST', `${ax(a)}/disarm`),
+  rebaseGang: (a: string) => call<{ racking_before: number | null }>('POST', `${ax(a)}/rebase_gang`),
   jog: (a: string, distance: number, speed?: number) => call('POST', `${ax(a)}/jog`, { distance, speed }),
   stop: () => call('POST', '/api/stop'),
   clearStop: () => call('POST', '/api/clear_stop'),

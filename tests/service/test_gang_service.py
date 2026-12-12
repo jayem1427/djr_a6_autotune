@@ -501,3 +501,38 @@ def test_a_write_that_fails_on_one_side_while_enabled_switches_the_pair_off(svc,
     with pytest.raises(Exception, match="SDO timeout"):
         io.write_profile_params({key: io.read_follower_params()[0][key]})
     assert not any(enabled(svc).values())
+
+
+# --- second review (2026-12-12) --------------------------------------------
+
+
+def test_a_no_change_run_never_leaves_the_pair_powered_on_different_gains(svc, monkeypatch):
+    from djr_a6_autotune.engine.tuner import OneClickResult, OneClickTuner
+
+    svc.arm("X")
+    wr16(svc._bus, 0, *SPEED_GAIN, 400)
+    wr16(svc._bus, 1, *SPEED_GAIN, 250)
+    monkeypatch.setattr(OneClickTuner, "run", lambda self: OneClickResult("X", "no_change", "nothing", None))
+    _tune(svc)
+    differ = rd16(svc._bus, 0, *SPEED_GAIN) != rd16(svc._bus, 1, *SPEED_GAIN)
+    assert not (differ and any(enabled(svc).values()))
+
+
+def test_restoring_a_mixed_backup_while_armed_switches_the_pair_off(svc):
+    wr16(svc._bus, 1, *SPEED_GAIN, 300)
+    b = svc._save_backup("X", "diff")
+    wr16(svc._bus, 1, *SPEED_GAIN, rd16(svc._bus, 0, *SPEED_GAIN))
+    svc.arm("X")
+    svc.restore_backup("X", b)
+    assert rd16(svc._bus, 0, *SPEED_GAIN) != rd16(svc._bus, 1, *SPEED_GAIN)
+    assert not any(enabled(svc).values())
+    assert not svc.status()["axes"][0]["armed"]
+
+
+def test_set_as_square_needs_both_drives_off(svc):
+    svc.arm("X")
+    with pytest.raises(ServiceError, match="switch both drives off"):
+        svc.rebase_gang("X")
+    svc.disarm("X")
+    out = svc.rebase_gang("X")
+    assert "racking_before" in out

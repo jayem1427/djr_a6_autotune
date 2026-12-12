@@ -336,7 +336,10 @@ class GangTuneIO(StandaloneTuneIO):
                         break
                     except Exception:  # noqa: BLE001
                         if time.monotonic() >= deadline:
-                            raise
+                            # Refused while a racking stop is latched. The
+                            # halved limit is the safer side; Clear Stop puts
+                            # the setup value back. Do not hide the first error.
+                            break
                         time.sleep(0.02)
 
     def rest_from_capture(self, capture: Capture) -> Dict[str, Any]:

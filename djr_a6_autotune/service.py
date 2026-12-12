@@ -808,7 +808,7 @@ class AutotuneService:
     # Fields that keep an axis safe. A connect body that names an axis the
     # saved setup does not have must give them: defaults are no basis for
     # travel or speed limits.
-    AXIS_SAFETY_FIELDS = ("counts_per_unit", "travel_neg", "travel_pos", "max_vel", "max_accel", "ferr_trip")
+    AXIS_SAFETY_FIELDS = ("counts_per_unit", "travel_neg", "travel_pos", "max_vel", "max_accel", "ferr_trip", "vertical")
 
     def _merge_saved(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """A connect body with axes: each axis is laid over the saved axis of
@@ -1516,6 +1516,11 @@ class AutotuneService:
                 raise
             raise ServiceError(f"could not arm axis {axis}: {exc}. It was switched off again.") from exc
         warning = self._arm_noise_check(setup, rt, noise_limit_pct)
+        snap, a_now = self._snap(setup.slave)
+        if snap.stop_latched or not a_now.enabled:
+            # A stop (or a fault) switched the axis off during the noise check.
+            self._forget_origin(rt)
+            raise ServiceError(f"axis {axis} was switched off while arming: it is not armed")
         rt.armed = True
         limits = self._limit_state(setup, a, {x.position: x for x in self._bus.snapshot().axes})
         if limits["neg"] or limits["pos"]:
@@ -1596,6 +1601,32 @@ class AutotuneService:
             bus.set_soft_limits(slave, None, None)
         self._forget_origin(rt)
         self._log("info", f"axis {axis} disarmed")
+
+    def rebase_gang(self, axis: str) -> Dict[str, Any]:
+        """Take the racking reference of a ganged axis again from where both
+        drives stand now. Only with both drives off and at rest, and only after
+        the user has squared the axis: the old racking is logged and returned."""
+        setup, rt, bus = self._require(axis)
+        self._no_tune()
+        if not setup.followers:
+            raise BadRequest(f"axis {axis} has no second drive")
+        fn = getattr(self._bus, "rebase_gang", None)
+        if not callable(fn):
+            raise ServiceError("this bus cannot re-take the racking reference")
+        on = {x.position: x for x in self._bus.snapshot().axes}
+        for slave in self._drives(setup):
+            x = on.get(slave)
+            if x is None or x.enabled or x.busy:
+                raise ServiceError(f"axis {axis}: switch both drives off before re-taking the reference")
+        info = self._gang_info(setup, on) or {}
+        before = info.get("racking")
+        fn(setup.slave)
+        self._log(
+            "warn",
+            f"axis {axis}: racking reference re-taken (was {before} {setup.unit} apart). "
+            "Only do this with the axis squared.",
+        )
+        return {"racking_before": before}
 
     def jog(self, axis: str, distance: float, speed: Optional[float] = None) -> None:
         setup, rt, bus = self._require(axis)
@@ -1748,6 +1779,16 @@ class AutotuneService:
             raise ServiceError("not connected")
         self._bus.clear_stop()
         self._last_stop = False
+        # A racking stop during the travel check leaves the halved limit in the
+        # core (it refuses to loosen while latched): put the setup value back.
+        set_limit = getattr(self._bus, "set_racking_limit", None)
+        if callable(set_limit):
+            for axis in self._setup.axes:
+                if axis.followers:
+                    try:
+                        set_limit(axis.slave, axis.racking_limit * axis.counts_per_unit)
+                    except Exception as exc:  # noqa: BLE001
+                        self._log("warn", f"axis {axis.name}: racking limit not restored ({exc})")
 
     # ------------------------------------------------------ drive parameters
 
@@ -1851,6 +1892,27 @@ class AutotuneService:
         _, a = self._snap(setup.slave)
         if a.busy:
             raise ServiceError(f"axis {axis} is moving: wait for it to stop")
+        if fclean is not None and any(fclean.get(k) != v for k, v in clean.items()):
+            # The two drives would end with different gains. Never leave such
+            # a pair powered: switch it off first. A vertical axis cannot be
+            # switched off safely, so the write is refused there instead.
+            try:
+                on = {x.position: x.enabled for x in self._bus.snapshot().axes}
+            except Exception:  # noqa: BLE001
+                on = {s: True for s in self._drives(setup)}
+            if any(on.get(s, True) for s in self._drives(setup)):
+                if setup.vertical:
+                    raise ServiceError(
+                        f"axis {axis}: this write gives the two drives different gains. "
+                        "A vertical axis is not switched off for that: lower it onto a stop, "
+                        "disarm it, then write again."
+                    )
+                if not self._switch_off(setup, rt, f"axis {axis}: different gains on its two drives"):
+                    raise ServiceError(f"axis {axis}: could not switch the pair off before the write")
+                self._log(
+                    "warn",
+                    f"axis {axis} switched off: the write gives its two drives different gains",
+                )
         backup_id = self._save_backup(axis, label, "automatic backup before a parameter write") if backup else ""
         rt.writing = True
         try:
@@ -2635,7 +2697,21 @@ class AutotuneService:
         mine = {**defaults, **PROFILES.get(req.profile, {})}
         theirs = {**defaults, **PROFILES.get(parent_profile, {})}
         ran = parent_req.get("options") if isinstance(parent_req.get("options"), dict) else {}
-        options = req.options or {}
+        options = dict(req.options or {})
+        # Any other option must be what the parent ran with: a re-tune changes
+        # only the feedback limits, and only downwards.
+        for key, value in options.items():
+            if key in self.RETUNE_KEYS:
+                continue
+            if key not in ran or ran[key] != value:
+                raise BadRequest(
+                    f"re-tune: option {key} can not be changed from the parent run. "
+                    "A re-tune from feedback changes only the feedback limits."
+                )
+        # A key left out keeps the parent's value, never the profile default.
+        for key, value in ran.items():
+            options.setdefault(key, value)
+        req.options = options
         for key in self.RETUNE_KEYS:
             caps = [float(c) for c in (mine.get(key), theirs.get(key), ran.get(key))
                     if isinstance(c, (int, float)) and not isinstance(c, bool)

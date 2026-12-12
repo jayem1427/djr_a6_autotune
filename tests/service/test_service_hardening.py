@@ -192,6 +192,7 @@ def test_a_failed_connect_saves_nothing(harness):
     h = harness().connect()
     h.svc.disconnect()
     full = {k: 1.0 for k in ("counts_per_unit", "travel_neg", "travel_pos", "max_vel", "max_accel", "ferr_trip")}
+    full["vertical"] = False
     with pytest.raises(ServiceError, match="no drive at bus position 9"):
         h.svc.connect({"interface": "sim://a6x4", "axes": [{"name": "Q", "slave": 9, **full}]})
     assert [a["name"] for a in _saved(h)["axes"]] == ["X", "Y"]
@@ -281,3 +282,34 @@ def test_retune_with_tighter_limits_is_accepted(harness):
             h.svc._check_retune_tightens(
                 TuneRequest(axes=["X"], parent_run=parent, options={"speed_gain_max_hz": value})
             )
+
+
+def _retune_check(tmp_path, parent_options, options):
+    import json
+    import types
+    from djr_a6_autotune.contracts import TuneRequest
+    from djr_a6_autotune.service import AutotuneService
+
+    (tmp_path / "r1").mkdir()
+    (tmp_path / "r1" / "run.json").write_text(json.dumps(
+        {"profile": "conservative", "request": {"profile": "conservative", "options": parent_options}}))
+    fake = types.SimpleNamespace(paths=types.SimpleNamespace(runs_dir=str(tmp_path)),
+                                 PROFILE_ORDER=AutotuneService.PROFILE_ORDER,
+                                 RETUNE_KEYS=AutotuneService.RETUNE_KEYS)
+    req = TuneRequest(axes=["X"], profile="conservative", parent_run="r1", options=options)
+    AutotuneService._check_retune_tightens(fake, req)
+    return req
+
+
+@pytest.mark.parametrize("opts", [
+    {"speed_step_ratio": 3.0}, {"torque_guard_pct": 400}, {"ms_max": 0}, {"racking_gate_ratio": 1.0},
+])
+def test_a_retune_can_not_change_other_options(tmp_path, opts):
+    with pytest.raises(BadRequest, match="can not be changed"):
+        _retune_check(tmp_path, {}, opts)
+
+
+def test_a_retune_keeps_the_parents_limits_when_left_out(tmp_path):
+    req = _retune_check(tmp_path, {"speed_gain_max_hz": 60.0, "rest_noise_max_pct": 1.0}, {})
+    assert req.options["speed_gain_max_hz"] == 60.0
+    assert req.options["rest_noise_max_pct"] == 1.0
