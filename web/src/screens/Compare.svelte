@@ -74,10 +74,11 @@
 
   let armBusy = $state(false);
   let armError = $state('');
+  let armWarn = $state('');
   async function arm() {
     if (!axis) return;
     armBusy = true;
-    try { await api.arm(axis.name); armError = ''; } catch (e) { armError = msg(e); } finally { armBusy = false; }
+    try { const r = await api.arm(axis.name); armError = ''; armWarn = r?.warning ?? ''; } catch (e) { armError = msg(e); } finally { armBusy = false; }
   }
 
   let confirmOpen = $state(false);
@@ -199,6 +200,7 @@
           {#if axis.armed}<span class="tag ok">armed</span>
           {:else}<button class="btn" onclick={arm} disabled={armBusy || live.stopLatched}>{armBusy ? 'Arming…' : `Arm ${axis.name}`}</button>{/if}
         </div>
+        {#if armWarn}<p class="note warn">{armWarn}</p>{/if}
         {#if armError}<p class="note error">{armError}</p>{/if}
         {#if listError}<p class="note error">{listError}</p>{/if}
 

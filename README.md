@@ -62,7 +62,7 @@ To see real tuning runs instead of simulated ones, run
 | ![Set up](docs/screenshots/03-setup-1366.png) | By hand, only three things need an answer per axis: what it is, how far it may move, and where its limit switches are (including a switch wired to another drive). Speeds, the test move, the following-error trip, direction and bus cycle have safe starting values under *More settings*. Turn a motor by hand and its row says "moving", which settles which drive is which. |
 | ![Jog](docs/screenshots/04-jog-1366.png) | **Jog.** Arm an axis where it stands (that spot becomes zero for the session, there is no homing) and nudge it to check direction and scale before anything automatic runs. |
 | ![Limits](docs/screenshots/05-limits-1366.png) | **Limits.** Live view of every drive input and end stop, with a log of each edge. Useful on its own when wiring a machine. |
-| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **3. Tune.** Tick the axes, pick how far to push (Balanced is recommended), confirm you are at the machine, and start. The motors are switched on when you press Start. On a machine that is already set up this is three clicks from launch: Find drives, the confirmation, Start. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. The numbers behind each profile are under *Advanced*. |
+| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **3. Tune.** Tick the axes, pick how far to push (Conservative is the default), confirm you are at the machine, and start. The motors are switched on when you press Start. On a machine that is already set up this is three clicks from launch: Find drives, the confirmation, Start. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. The numbers behind each profile are under *Advanced*. |
 | ![Tune finished](docs/screenshots/11-tune-finished-1366.png) | The result in one line per axis ("3.2× closer"), with **Undo** to put the old gains back. Every gain and measurement, before and after, is one click below. |
 | ![Compare](docs/screenshots/14-compare-result-1366.png) | **Compare.** A/B testing for a machine that is already tuned: the same test move on up to four saved gain sets (your current tune, a tune run's result, a preset from the LinuxCNC tuning tab), back to back in both orders, scored side by side. The drive ends as it started; **Keep this one** writes the winner. [docs/COMPARE.md](docs/COMPARE.md) |
 | ![Engines head to head](docs/screenshots/16-engines-result-1366.png) | **Engine against engine.** Each tuning engine tunes the axis from the same start, then all results are judged on the same moves. Plus a simulator bench (`python3 -m djr_a6_autotune.bench`) that runs every engine on eight simulated machines. [docs/ENGINES.md](docs/ENGINES.md) |
@@ -73,7 +73,7 @@ The same engine runs without the UI:
 
 ```sh
 djr_a6_autotune scan enp3s0
-djr_a6_autotune tune --axis X --axis Y --simultaneous --profile balanced
+djr_a6_autotune tune --axis X --axis Y --simultaneous --profile conservative
 djr_a6_autotune tune --axis Z --dry-run          # measure only, write nothing
 ```
 
@@ -135,8 +135,9 @@ branch, and the discussion is in
   moment its write is attempted. Until this has been seen on the machine,
   after a stopped or failed run check the gains on the Drive parameters
   screen against the backup taken before the run.
-- **Jog is too fast by default** once a LinuxCNC config is imported: "Slow"
-  is 10 % of the axis' maximum speed
+- **Fixed, not yet run on the mill: jog was too fast** after a LinuxCNC
+  import. Jog speed is now set per axis, starts at 2 mm/s and is capped at
+  a quarter of the axis' maximum
   ([issue 1](https://github.com/jayem1427/djr_a6_autotune/issues/1)).
 
 **Also run on the mill since (2026-12-09 evening)**

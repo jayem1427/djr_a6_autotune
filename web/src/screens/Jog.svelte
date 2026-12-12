@@ -38,6 +38,7 @@
 
   let errors = $state<Record<string, string>>({});
   let pending = $state<Record<string, boolean>>({});
+  let warns = $state<Record<string, string>>({});
   let watch = $state('');
   let testing = $state(false);
   let testError = $state('');
@@ -61,12 +62,16 @@
     }
   }
 
-  const arm = (a: AxisState) => act(a.name, () => (a.armed ? api.disarm(a.name) : api.arm(a.name)));
+  async function armOne(name: string) {
+    const r = await api.arm(name);
+    warns = { ...warns, [name]: r?.warning ?? '' };
+  }
+  const arm = (a: AxisState) => act(a.name, () => (a.armed ? api.disarm(a.name) : armOne(a.name)));
   function jog(a: AxisState, dir: number) {
     return act(a.name, () => api.jog(a.name, dir * stepOf(a.name), speedOf(a.name)));
   }
   async function armAll(on: boolean) {
-    for (const a of axes) if (a.armed !== on) await act(a.name, () => (on ? api.arm(a.name) : api.disarm(a.name)));
+    for (const a of axes) if (a.armed !== on) await act(a.name, () => (on ? armOne(a.name) : api.disarm(a.name)));
   }
 
   const stim = $derived(watched ? setupOf(watched.name)?.stimulus : undefined);
@@ -154,6 +159,12 @@
                 <span class="small muted">{unitLabel(u)}/s</span>
               </span>
             </div>
+            {#if warns[a.name] && a.armed}
+              <p class="note warn msg">
+                <span>{warns[a.name]}</span><span class="spacer"></span>
+                <button class="btn sm quiet" onclick={() => (warns = { ...warns, [a.name]: '' })}>Dismiss</button>
+              </p>
+            {/if}
             {#if errors[a.name] || a.error || a.fault}
               <p class="note error msg">
                 <span>{errors[a.name] || a.error || 'Drive fault'}</span><span class="spacer"></span>

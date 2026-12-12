@@ -180,7 +180,8 @@ pictures come from" says exactly what is real in each.
 - **Stop.** The STOP key ("all axes off") and the Escape key call
   `POST /api/stop`. Every moving axis ramps down at its own deceleration and
   the stop latches. As soon as every axis stands still (at most 1 s), every
-  armed drive is switched off and disarmed, and only then is a running tune,
+  enabled drive (armed or not, a gang follower included) is switched off and
+  disarmed, and only then is a running tune,
   compare or readout told to end, so its restore writes find the drives off.
   A drive is never switched off while it still moves, which would let it
   coast. A vertical axis stays powered and holding, so it cannot fall. After a

@@ -34,6 +34,7 @@
   api.algorithms().then((a) => (algos = a)).catch(() => {});
   let atMachine = $state(false);
   let startError = $state('');
+  let armWarn = $state('');
   let starting = $state(false);
   let cancelError = $state('');
   let cancelling = $state(false);
@@ -189,14 +190,15 @@
   // Start arms the chosen axes that are not armed yet, then starts the run.
   // If either step is refused, the axes this press armed are disarmed again.
   async function start() {
-    starting = true; startError = '';
+    starting = true; startError = ''; armWarn = '';
     const armedHere: string[] = [];
     try {
       picked = null;
       for (const name of cfg.axes) {
         if (live.axis(name)?.armed) continue;
-        await api.arm(name);
+        const r = await api.arm(name);
         armedHere.push(name);
+        if (r?.warning) armWarn = `${name}: ${r.warning}`;
       }
       const req = cfg.request();
       if (rt && rtOn) { req.options = { ...req.options, ...rt.limits.options }; req.parent_run = rt.runId; }
@@ -519,6 +521,7 @@
             <p class="muted">Working out the area the two axes sweep.</p>
           {/if}
           <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> I am at the machine, the whole box is clear, and I can reach the E&#8209;stop.</label>
+          {#if armWarn}<p class="note warn">{armWarn}</p>{/if}
           {#if startError}<p class="note error">{startError}</p>{/if}
         {:else}
           <table class="data moves" aria-label="The moves of this run">
@@ -541,6 +544,7 @@
             {#each plan.filter((p) => p.noLimit) as p}<li><strong>{p.name} has no limit input.</strong> Only the travel window protects it.</li>{/each}
           </ul>
           <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> I am at the machine, the path is clear, and I can reach the E&#8209;stop.</label>
+          {#if armWarn}<p class="note warn">{armWarn}</p>{/if}
           {#if startError}<p class="note error">{startError}</p>{/if}
         {/if}
         <button class="btn primary big" onclick={start} disabled={!!blocker || !atMachine || starting || (together && !cPlan)}>
