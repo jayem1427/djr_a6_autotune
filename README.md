@@ -1,5 +1,16 @@
 # DJR A6 Autotune
 
+> [!CAUTION]
+> ## This is the `mill-test` branch. Nothing on it has run on real drives.
+>
+> **It is untested on hardware. jonathan tests it on his mill first.**
+> Do not run this branch on your machine. Use `main` instead. This branch
+> holds every new feature and fix since 2026-12-11 (ganged axes, two-axis
+> measurement, "This rang" feedback, the Debian package, the jog and arm
+> changes, review fixes). All of it has only run in the simulator and the
+> drive emulator. It may move an axis in a way nobody has seen yet.
+> What to test, in order: [Machine test on the mill-test branch](#machine-test-on-the-mill-test-branch).
+
 Servo tuning for EtherCAT CiA402 drives, without a CNC controller in the loop.
 
 DJR A6 Autotune is its own EtherCAT master. Plug the PC into the drives, say which
@@ -32,6 +43,43 @@ nobody has worked out its protocol yet
 > evenings. Keep a hand on the E-stop, start with short travel limits, and try
 > the built-in simulator first. Read [Status](#status) before you connect it
 > to a drive.
+
+## Machine test on the mill-test branch
+
+For jonathan, at the mill, with a hand on the E-stop. Do these in order and
+stop at the first one that fails. Send back the run folder and the event log
+(History) for any failure. The stages are in [docs/FIRST_RUN.md](docs/FIRST_RUN.md).
+
+1. **Install.** `packaging/build-deb.sh`, then `sudo apt install ./dist/*.deb`
+   (or `packaging/install.sh` as before). Run `djr_a6_autotune check`.
+   **Pass:** every line OK or a clear fix to run. The same list is on
+   Connect ([docs/INSTALL.md](docs/INSTALL.md)).
+2. **Stages 0 to 3 as before** (no drive is enabled).
+3. **Arm and jog each axis** (stages 4 to 6). New: jog starts at 2 mm/s and
+   is capped at a quarter of max speed, per axis. Arm listens for 0.5 s and
+   switches the axis off if it hisses. On Z it only warns (Z must not drop).
+   **Pass:** jog speeds feel slow; no axis refused on a quiet machine.
+4. **STOP with an axis armed and one not.** **Pass:** every drive that was
+   on goes off (Z keeps holding).
+5. **Tune A, then X, conservative** (stage 8; conservative is now the
+   default). The "I am at the machine" tick is now checked by the server too.
+   Stop one run half-way. **Pass:** gains on Drive parameters match the
+   backup taken before the run, including the position gain.
+6. **Mark a step "This rang"** on a run that rang (or one you heard), then
+   **Re-tune below step N**. **Pass:** the profile is locked, the new run
+   stays under that step's gain, and its rest noise stays under the limit
+   shown.
+7. **Compare and Engines on Y** (stage 9). **Pass:** a set that rings is no
+   longer picked; captures are saved under the data folder (`compare/`).
+8. **Two axes together, X and Y** (stage 8b). Measure only, writes nothing.
+   **Pass:** diagonal shift close to the prediction at each feed.
+9. **Optional: pretend gantry** (FIRST_RUN "Optional: ganged axes"). Only
+   with time to spare. Put the normal setup back afterwards.
+10. **Hand back to LinuxCNC** (stage 10) and home once.
+
+Watch for: any axis moving when you did not press anything, a jog that
+is faster than the speed shown, a stop that leaves a drive on, and a run
+that ends with gains different from both the backup and the result shown.
 
 ## Try it in two minutes (no hardware)
 

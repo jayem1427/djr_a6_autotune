@@ -112,6 +112,13 @@
 
   {#if live.connected || (!live.wsUp && live.everUp)}<Readouts />{/if}
 
+  <!-- START test-branch banner (REVERT: delete this block when mill-test is merged into main) -->
+  <div class="notice" role="status">
+    <strong>Test branch.</strong>
+    <span>Untested on real drives. jonathan tests it first. Keep a hand on the E-stop.</span>
+  </div>
+  <!-- END test-branch banner -->
+
   {#if !live.wsUp && live.everUp}
     <div class="banner warn" role="status">
       <strong>Lost contact with the DJR A6 Autotune server.</strong>

@@ -365,13 +365,17 @@ stays at the E-stop.
    hold different gains: restore a backup or Undo first.
 3. Jog X by 0.1 mm, then 1 mm, at 2 mm/s. **Pass:** the table moves on the
    diagonal, both readouts follow, racking stays a few µm.
-4. Write one gain on the Parameters page. **Pass:** the write goes through.
+4. Write one gain on the Parameters page with X disarmed. **Pass:** the write goes through.
+   Restoring a backup whose two drives differ while X is armed switches X
+   off first.
    The app reads both drives back after a write and says so if they differ.
    A write that fails on one drive switches both off. Put the gain back from
    the automatic backup it took.
 5. Racking trip: set the racking limit to 0.005 mm, reconnect, arm, jog 5 mm
    at 10 mm/s. **Pass:** the bus stops with "racking slave 0/1" and both
-   drives go off.
+   drives go off. Clear the stop. If Jog then shows "Racked", jog nothing:
+   square the pair (here: nothing to square, they are not joined) and press
+   **Set as square**. **Pass:** arm works again.
 6. Dry run on X. Then, only if all of the above passed, a conservative tune.
    **Pass:** both drives end with the same gains; the summary shows racking.
 7. Put the normal setup back and check X and Y each on their own.

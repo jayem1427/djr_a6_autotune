@@ -219,7 +219,7 @@
           <p class="note warn left">{handover?.setup_hint} Until then, stop the master in a terminal: <span class="num">sudo systemctl stop ethercat</span></p>
         {/if}
       {:else}
-        <p class="lede">Plug this PC into the first drive and switch the drives on.{#if !shared} Close LinuxCNC first.{/if}</p>
+        <p class="lede">Plug this PC into the first drive and switch the drives on.{#if !shared}{' '}Close LinuxCNC first.{/if}</p>
         <div class="row center">
           <button class="btn primary big" onclick={find} disabled={scanning || working || !interfaces.length || !!handing}>
             {scanning ? `Looking on ${looking}…` : working ? 'Connecting…' : tried.length || scanError ? 'Look again' : 'Find drives'}
