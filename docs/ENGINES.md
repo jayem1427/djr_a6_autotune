@@ -145,6 +145,15 @@ No code is copied.
 | `serval_sweep` | Speed feedforward first. Then factory position gain (40 rad/s) and integral (31.84 ms), and the speed gain at 50, 65, 80 and 100 Hz. Keeps the highest step not flagged. A step is flagged when the strongest peak of the following-error spectrum in 20 to 450 Hz is 8 × the mean in 1 to 4 Hz, or the torque hits the guard | The spectrum is over the whole capture, not only the moving parts. The sweep stops at the first flagged step (serval plays them all). The usual verify still runs at the end. serval also streams torque and velocity feedforward from its planner, which this app does not |
 | `ladder_measured_inertia` | Before the ladder, fits the measured torque against acceleration, velocity, the sign of velocity and a constant. Torque per acceleration plus the motor's rated torque and rotor inertia give C00.06. Writes it when it differs by more than 10 %, then runs the normal ladder | serval fits on the command's constant-acceleration plateaus. Our test move is jerk-limited and has none, so the fit uses the measured motion (command minus following error) while the axis accelerates |
 
+**Both are bench only since mill-test** (issue #3). On the mill
+`serval_sweep` left Y 9 × worse than its start (70 µm against 7.9 µm), and
+`ladder_measured_inertia` wrote C00.06 = 0 % from a fit of −49 %. Neither
+shows in Tune > Advanced, and `POST /api/tune` and head to head refuse them;
+`python3 -m djr_a6_autotune.bench` still runs them as baselines. The
+inertia step now writes only a fit that is positive, at or above the bare
+rotor, strong against its residual and within 3 × of the drive's value;
+anything else is logged and skipped.
+
 The measured-inertia engine needs the motor's datasheet: Set up > axis >
 **Motor datasheet** (rated torque in N·m, rotor inertia in kg·m²). Without
 them it skips the step and runs as the plain ladder.

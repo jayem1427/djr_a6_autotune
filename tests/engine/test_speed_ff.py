@@ -178,3 +178,36 @@ def test_variants_are_offered_for_compare(rig):
     plain = factory_for("ladder_no_speed_ff")(engine.cfg, r.io("X", engine.cfg))
     plain.run()
     assert r.bus.raw(0, *SRC) == 0
+
+
+def _m(move_score, rest_noise, overshoot=0.0):
+    from djr_a6_autotune.engine.tracking import TrackingMetrics
+    from djr_a6_autotune.engine.tuner import Measurement
+
+    tr = TrackingMetrics(v_cruise=40.0, cruise_lag=0.001, move_rms=move_score / 3, move_peak=move_score / 3,
+                         move_score=move_score, overshoot=overshoot, legs=2)
+    return Measurement("sff", 100, 0.0, 0.0, move_score, False, "", False, "", None, None,
+                       tracking=tr, rest_noise_pct=rest_noise)
+
+
+def test_a_feedforward_step_that_makes_the_axis_loud_at_rest_is_refused(rig):
+    """Issue 2/5: a speed FF filter step that tracks better but hisses at rest is no gain."""
+    r = rig("X")
+    engine = r.engine("X")
+    engine._rest_noise_ref = 0.3  # conservative-like gate: max(5 x 0.3, 1.5) = 1.5 %
+    ref = _m(10.0, 0.3)
+    verdict, text = engine._speed_ff_verdict(_m(5.0, 2.8), ref, allowed_overshoot=1.0)
+    assert verdict == "loud", text
+    assert "standstill" in text
+    assert engine._speed_ff_verdict(_m(5.0, 0.6), ref, allowed_overshoot=1.0)[0] == "accept"
+
+
+def test_feedforward_verdict_says_better_or_worse_in_words(rig):
+    """The mill log read 'error while moving -19.5%': worse, but it looked like less error."""
+    r = rig("X")
+    engine = r.engine("X")
+    verdict, text = engine._speed_ff_verdict(_m(11.95, None), _m(10.0, None), allowed_overshoot=1.0)
+    assert verdict == "stall"
+    assert "19.5% worse" in text
+    verdict, text = engine._speed_ff_verdict(_m(8.0, None), _m(10.0, None), allowed_overshoot=1.0)
+    assert verdict == "accept" and "20.0% better" in text

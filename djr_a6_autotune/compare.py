@@ -7,6 +7,13 @@ and then backwards (A B, B A), so slow drift such as a warming machine does
 not favour whichever went first. When it ends, however it ends, the drive is
 put back to what it had at the start: comparing never changes the tuning.
 
+A score cannot hear. On the mill (2026-12-09) Compare picked the Y set that
+rang audibly, because it had the lowest following error. So every candidate's
+torque noise at standstill is measured too (it is in each test move's dwells),
+and a set much noisier than the start cannot win: the same rule as the
+tuner's rest-noise gate, ``max(ratio x the start's noise, floor)``, with the
+conservative profile's numbers unless the caller gives others.
+
 The services supply three callables, so the real service and the simulator
 share this file:
 
@@ -20,7 +27,8 @@ from __future__ import annotations
 import math
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-METRIC_KEYS = ("score", "ferr_rms", "ferr_peak", "torque_peak_pct", "ms")
+METRIC_KEYS = ("score", "ferr_rms", "ferr_peak", "torque_peak_pct", "ms", "rest_noise_pct")
+REFERENCE_MOVES = 2  # moves on the starting gains when they are not a candidate themselves
 VERDICT_RANK = {"stable": 0, "hf": 1, "ringing": 2, "fault": 3}
 MAX_CANDIDATES = 4
 
@@ -42,17 +50,62 @@ def summarise(moves: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {"metrics": metrics, "spread": spread, "n": len(scores), "verdict": worst, "why": why or ""}
 
 
-def decide(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Pick the winner by score among the candidates that stayed stable."""
+def noise_limit(reference_pct: Optional[float], ratio: float, floor_pct: float) -> Optional[float]:
+    """Loudest standstill torque noise a candidate may have, in % of rated torque.
+    None when the gate is off (ratio <= 0) or the start's noise is unknown."""
+    if ratio <= 0 or reference_pct is None:
+        return None
+    return max(ratio * reference_pct, floor_pct)
+
+
+def decide(
+    rows: List[Dict[str, Any]],
+    reference_noise_pct: Optional[float] = None,
+    noise_ratio: float = 3.0,
+    noise_floor_pct: float = 0.9,
+) -> Dict[str, Any]:
+    """Pick the winner by score among the candidates that stayed stable and
+    are not much noisier at standstill than the start. Marks the refused rows
+    (``too_loud``: the reason, or "")."""
+    limit = noise_limit(reference_noise_pct, noise_ratio, noise_floor_pct)
+    loud: List[Dict[str, Any]] = []
+    for r in rows:
+        noise = r["metrics"].get("rest_noise_pct")
+        r["too_loud"] = ""
+        if limit is not None and noise is not None and noise > limit + 1e-9:
+            r["too_loud"] = (
+                f"torque noise at standstill {noise:.2f} % against {reference_noise_pct:.2f} % "
+                f"at the start (limit {limit:.2f} %)"
+            )
+            loud.append(r)
+    out = _pick([r for r in rows if not r["too_loud"]], len(rows))
+    out["noise_limit_pct"] = limit
+    out["reference_noise_pct"] = reference_noise_pct
+    scored = [r for r in rows if r["verdict"] == "stable" and r["metrics"].get("score") is not None]
+    best_by_score = min(scored, key=lambda r: r["metrics"]["score"], default=None)
+    if best_by_score is not None and best_by_score["too_loud"]:
+        out["reason"] = (
+            f"{best_by_score['label']} follows closest but is refused: {best_by_score['too_loud']}. "
+            "It would likely ring or hiss. " + out["reason"]
+        )
+    elif loud:
+        out["reason"] += " Refused as too noisy at standstill: " + ", ".join(r["label"] for r in loud) + "."
+    if limit is None:
+        out["reason"] += " Noise at standstill was not judged (no reading for the start)."
+    return out
+
+
+def _pick(rows: List[Dict[str, Any]], total: int) -> Dict[str, Any]:
     ok = [r for r in rows if r["verdict"] == "stable" and r["metrics"].get("score") is not None]
     if not ok:
-        return {"winner": None, "clear": False, "reason": "No candidate stayed stable through every move."}
+        return {"winner": None, "clear": False,
+                "reason": "No candidate stayed stable and quiet through every move."}
     ok.sort(key=lambda r: r["metrics"]["score"])
     best = ok[0]
     if len(ok) == 1:
-        others = len(rows) - 1
+        others = total - 1
         return {"winner": best["id"], "clear": others > 0,
-                "reason": "The only one that stayed stable." if others else "Only one candidate was measured."}
+                "reason": "The only one that stayed stable and quiet." if others else "Only one candidate was measured."}
     second = ok[1]
     gap = second["metrics"]["score"] - best["metrics"]["score"]
     noise = best["spread"] + second["spread"]
@@ -72,24 +125,49 @@ def run_compare(
     restore: Callable[[str], None],
     measure: Callable[[], Dict[str, Any]],
     progress: Callable[[str, int, int], None] = lambda label, step, of: None,
+    reference: Optional[str] = None,
+    noise_ratio: float = 3.0,
+    noise_floor_pct: float = 0.9,
+    record: Callable[[str, str, int, Dict[str, Any]], None] = lambda cand_id, label, n, m: None,
 ) -> Dict[str, Any]:
-    """``candidates`` is ``[{"id", "label"}]``; the id ``"current"`` means what is on the drive now."""
+    """``candidates`` is ``[{"id", "label"}]``; the id ``"current"`` means what is on the drive now.
+
+    ``reference`` names the candidate whose standstill noise the others are
+    held against. Default: ``"current"`` when it is a candidate; otherwise
+    the gains on the drive at the start are measured for it first
+    (``REFERENCE_MOVES`` moves, not scored). ``record(candidate id, label,
+    move number, measurement)`` is called for every scored move, so the
+    caller can keep the captures."""
     if not 1 <= repeats <= 10:
         raise ValueError("repeats must be between 1 and 10")
     if not 2 <= len(candidates) <= MAX_CANDIDATES:
         raise ValueError(f"choose 2 to {MAX_CANDIDATES} gain sets to compare")
     if len({c["id"] for c in candidates}) != len(candidates):
         raise ValueError("a gain set is listed twice")
+    ids = [c["id"] for c in candidates]
+    if reference is None and "current" in ids:
+        reference = "current"
+    if reference is not None and reference not in ids:
+        raise ValueError("the reference gain set is not one of the candidates")
 
     start_id = snapshot("Before compare")
     real = {c["id"]: (start_id if c["id"] == "current" else c["id"]) for c in candidates}
     moves: Dict[str, List[Dict[str, Any]]] = {c["id"]: [] for c in candidates}
     last: Dict[str, Dict[str, Any]] = {}
     order = list(candidates) + list(reversed(candidates))
-    total = len(order) * (repeats + 1)
+    total = len(order) * (repeats + 1) + (0 if reference else REFERENCE_MOVES)
     step = 0
     error = ""
+    start_moves: List[Dict[str, Any]] = []
     try:
+        if reference is None:
+            # The drive still has its starting gains: how loud is it at rest?
+            for i in range(REFERENCE_MOVES):
+                step += 1
+                progress(f"Gains at the start: noise reference, move {i + 1} of {REFERENCE_MOVES}", step, total)
+                m = measure()
+                start_moves.append(m)
+                record("start", "Gains at the start", len(start_moves), m)
         for cand in order:
             restore(real[cand["id"]])
             step += 1
@@ -101,6 +179,7 @@ def run_compare(
                 m = measure()
                 moves[cand["id"]].append(m)
                 last[cand["id"]] = m
+                record(cand["id"], cand["label"], len(moves[cand["id"]]), m)
     except Exception as exc:  # noqa: BLE001 - report it, after the drive is put back
         error = str(exc) or type(exc).__name__
     finally:
@@ -124,10 +203,18 @@ def run_compare(
             row["spectrum"] = m.get("spectrum")
             row["resonance"] = m.get("resonance")
         rows.append(row)
+    if reference is not None:
+        ref_noise = next(r["metrics"].get("rest_noise_pct") for r in rows if r["id"] == reference)
+    else:
+        ref_noise = _mean([m.get("metrics", {}).get("rest_noise_pct") for m in start_moves])
+    for r in rows:
+        r.setdefault("too_loud", "")
     measured = [r for r in rows if r["n"]]
-    verdict = decide(measured) if len(measured) == len(rows) else {
-        "winner": None, "clear": False, "reason": "Not every candidate was measured."}
-    return {"axis": axis, "repeats": repeats, "start_id": start_id, "candidates": rows, "error": error, **verdict}
+    verdict = decide(measured, ref_noise, noise_ratio, noise_floor_pct) if len(measured) == len(rows) else {
+        "winner": None, "clear": False, "reason": "Not every candidate was measured.",
+        "noise_limit_pct": noise_limit(ref_noise, noise_ratio, noise_floor_pct), "reference_noise_pct": ref_noise}
+    return {"axis": axis, "repeats": repeats, "start_id": start_id, "reference": reference or "start",
+            "candidates": rows, "error": error, **verdict}
 
 
 def preset_from_backup(axis: str, backup: Dict[str, Any]) -> Dict[str, Any]:

@@ -10,7 +10,7 @@ from .config import (
     default_stimulus,
     estimate_campaign_seconds,
 )
-from .io import StandaloneTuneIO, TuneIOError
+from .io import ReenableError, StandaloneTuneIO, TuneIOError
 from .tuner import (
     Measurement,
     OneClickCancelled,
@@ -29,6 +29,7 @@ __all__ = [
     "OneClickTuner",
     "StandaloneTuneIO",
     "StimulusSpec",
+    "ReenableError",
     "TuneIOError",
     "config_for_axis",
     "default_stimulus",

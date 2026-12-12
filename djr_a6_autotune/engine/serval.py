@@ -1,5 +1,8 @@
 """Two ideas from dderg's serval, as engines to test against the gain ladder.
 
+Both are bench only (engine/algorithms.py): they cannot be picked for a run
+on a machine. See docs/ENGINES.md and docs/INERTIA.md for why.
+
 serval (https://github.com/dderg/serval, tuning tools in
 https://github.com/dderg/serval-dashboard) drives A6-EC servos from a 3D
 printer firmware. This file re-writes two of its methods for this app; no
@@ -27,9 +30,10 @@ code is copied. See docs/ENGINES.md "serval" for what was tested and why.
     fit in ``servo-ident``): the measured torque is regressed on the
     acceleration, velocity, sign of velocity and a constant. serval uses the
     command's constant-acceleration plateaus; this app's test move has none,
-    so the fit uses the measured motion while the axis accelerates. Torque per acceleration plus the motor's rated torque
-    and rotor inertia give the load inertia ratio C00.06. Written before the
-    gain ladder when it differs by more than 10 %. Needs the motor's
+    so the fit uses the measured motion while the axis accelerates. Torque per
+    acceleration plus the motor's rated torque and rotor inertia give the load
+    inertia ratio C00.06. Written before the gain ladder when it differs by
+    more than 10 % and the fit passes ``inertia_fit_problem``. Needs the motor's
     datasheet values (``motor_rated_torque_nm``, ``motor_rotor_inertia_kgm2``);
     without them the step is skipped and the run is the plain ladder.
 """
@@ -117,6 +121,47 @@ class InertiaFit:
     samples: int
     residual_pct: float
     condition: float
+    accel_peak: float = 0.0  # largest |acceleration| in the fitted samples, unit/s^2
+
+    @property
+    def accel_torque_pct(self) -> float:
+        """Torque the fit says the acceleration took at its peak, % rated."""
+        return abs(self.torque_per_accel) * self.accel_peak
+
+
+# What a fit must show before C00.06 is written from it (issue 2: on the mill's
+# Y axis the fit gave -49 % and the engine wrote 0 %).
+INERTIA_MIN_ACCEL_TORQUE_PCT = 1.5    # the acceleration must take this much torque, % rated (the bench plant reads about 2.0 %)
+INERTIA_MIN_SIGNAL_TO_RESIDUAL = 5.0  # ... and this many times the fit's residual
+INERTIA_MAX_CONDITION = 1000.0
+INERTIA_MAX_STEP = 3.0                # total inertia may change by at most this factor
+
+
+def inertia_fit_problem(fit: InertiaFit, ratio_pct: float, drive_pct: float) -> str:
+    """Why this fit must not be written to the drive, or "" when it may be.
+
+    ``ratio_pct`` is the C00.06 value the fit gives, ``drive_pct`` what the
+    drive holds now."""
+    if not all(math.isfinite(v) for v in (fit.torque_per_accel, fit.residual_pct, fit.condition, ratio_pct)):
+        return "the fit is not a number"
+    if fit.torque_per_accel <= 0:
+        return "the fit says torque falls as the axis accelerates, which cannot be"
+    if ratio_pct < 0:
+        return (f"the fit gives {ratio_pct:.0f} %: less inertia than the bare motor, "
+                "which cannot be")
+    if fit.accel_torque_pct < INERTIA_MIN_ACCEL_TORQUE_PCT:
+        return (f"the move is too gentle: accelerating takes only {fit.accel_torque_pct:.1f} % "
+                f"of rated torque (need {INERTIA_MIN_ACCEL_TORQUE_PCT:g} %)")
+    if fit.accel_torque_pct < INERTIA_MIN_SIGNAL_TO_RESIDUAL * fit.residual_pct:
+        return (f"the fit is poor: {fit.residual_pct:.2f} % torque left unexplained against "
+                f"{fit.accel_torque_pct:.1f} % for the acceleration")
+    if fit.condition > INERTIA_MAX_CONDITION:
+        return "the move does not separate inertia from friction"
+    now, new = 1.0 + max(drive_pct, 0.0) / 100.0, 1.0 + ratio_pct / 100.0
+    if not 1.0 / INERTIA_MAX_STEP <= new / now <= INERTIA_MAX_STEP:
+        return (f"the fit ({ratio_pct:.0f} %) is more than {INERTIA_MAX_STEP:g} times away from "
+                f"what the drive has ({drive_pct:g} %)")
+    return ""
 
 
 def fit_inertia(pos_cmd: Any, ferr: Any, torque_pct: Any, fs: float,
@@ -161,7 +206,7 @@ def fit_inertia(pos_cmd: Any, ferr: Any, torque_pct: Any, fs: float,
     resid = float(np.sqrt(np.mean((A @ coef - y) ** 2)))
     cond = float(np.linalg.cond(A / np.maximum(np.abs(A).max(axis=0), 1e-12)))
     return InertiaFit(float(coef[0]), float(coef[1]), float(coef[2]), float(coef[3]),
-                      int(sel.sum()), resid, cond)
+                      int(sel.sum()), resid, cond, float(np.max(np.abs(a[sel]))))
 
 
 def inertia_ratio_pct(fit: InertiaFit, rated_torque_nm: float, rotor_inertia_kgm2: float,
@@ -172,7 +217,7 @@ def inertia_ratio_pct(fit: InertiaFit, rated_torque_nm: float, rotor_inertia_kgm
     a * cpu * 2 pi / counts_per_rev rad/s^2, so the inertia seen at the shaft
     is J = (m / 100) * T_rated / (a_rad per a_unit)."""
     rad_per_unit = counts_per_unit * 2.0 * math.pi / counts_per_rev
-    j_total = abs(fit.torque_per_accel) / 100.0 * rated_torque_nm / rad_per_unit
+    j_total = fit.torque_per_accel / 100.0 * rated_torque_nm / rad_per_unit  # signed: see inertia_fit_problem
     return 100.0 * (j_total / rotor_inertia_kgm2 - 1.0)
 
 
@@ -287,14 +332,23 @@ class MeasuredInertiaTuner(_KeepsCapture):
         ratio = inertia_ratio_pct(fit, cfg.motor_rated_torque_nm, cfg.motor_rotor_inertia_kgm2,
                                   cpu, cfg.encoder_counts_per_rev)
         cur = self._current[key]
-        target = round(min(max(ratio, self._pmin(key)), self._pmax(key)))
         self._progress("inertia", f"measured load inertia {ratio:.0f} % (drive has {cur:g} %)")
         self.journal.event(
             "inertia", "fit", f"C00.06 measured {ratio:.0f} % (drive {cur:g} %), "
-            f"{fit.samples} samples, residual {fit.residual_pct:.2f} %",
+            f"{fit.samples} samples, residual {fit.residual_pct:.2f} %, "
+            f"acceleration torque {fit.accel_torque_pct:.1f} %",
             torque_per_accel=fit.torque_per_accel, viscous=fit.viscous, coulomb=fit.coulomb,
-            offset=fit.offset, condition=fit.condition,
+            offset=fit.offset, condition=fit.condition, accel_torque_pct=fit.accel_torque_pct,
         )
+        problem = inertia_fit_problem(fit, ratio, cur)
+        if problem or not self._pmin(key) <= ratio <= self._pmax(key):
+            # Never clamp a fit into range and write it: an out-of-range fit is a bad fit.
+            self.journal.event(
+                "inertia", "reject",
+                "C00.06 left at " + f"{cur:g} %: " + (problem or f"the fit ({ratio:.0f} %) is outside the drive's range"),
+            )
+            return ref
+        target = round(ratio)
         if abs(target - cur) <= cfg.inertia_change_min_pct / 100.0 * max(cur, 1.0):
             return ref
         self._write_values("inertia", {key: float(target)})

@@ -28,6 +28,7 @@ tuned: your current tune is candidate A, and anything else has to beat it.
 | Score | The same single number a tune run minimises: following error during the move, with penalties for ringing. Lower is better. `±` is how much it moved from one move to the next |
 | Following error, peak and RMS | The largest and the typical distance between where the axis was told to be and where it was |
 | Torque, peak | How hard the motor worked. Much higher for the same error means a harsher tune |
+| Noise at standstill | Torque noise while the axis holds still, % of rated torque (the tuner's rest noise). The ear's stand-in: on the mill, about 0.3 to 0.6 % was quiet and 2.6 to 3 % rang |
 | Sensitivity peak Ms | Stability margin estimate. Lower is calmer; above about 2 is living close to the edge |
 | Gains | Only the gains that differ between the candidates are listed |
 | Trace | Command, following error and torque for the last move. On B, C and D the faint line is A's error |
@@ -38,9 +39,22 @@ move-to-move scatter. Otherwise it says "Too close to call", which means
 keep what you have. A candidate that rang or tripped the following-error
 limit cannot win.
 
-The numbers cannot hear. A whine above a few hundred hertz does not show in
-following error, so listen to the winner before you trust it (the mill's Z
-axis taught this: a tune that scored better whined).
+**A set much noisier at rest than the start cannot win.** The limit is the
+tuner's rest-noise gate with the conservative numbers: max(3 × the start's
+noise, 0.9 %). The start is "On the drive now" when it is a candidate;
+otherwise the gains on the drive are measured first (two extra moves). A
+refused set is tagged *too loud* and the headline says why. Reason: on
+2026-12-09 Compare picked the balanced Y set (0.74 µm, 2.8 % noise) that
+rang audibly; with this rule the Yaskawa-limits set (1.85 µm, 0.5 %) wins.
+Engine head to head holds every engine against its start the same way.
+
+Still listen. A whine above a few hundred hertz shows in neither number (the
+mill's Z axis taught this: a tune that scored better whined).
+
+**Every scored move is saved**, with its trace and metrics, plus the result,
+in `~/.local/share/djr_a6_autotune/compare/<date>_<axis>/` (the folder is
+named under the result). The first mill Compare kept only the means, so its
+verdict could not be checked afterwards.
 
 **Keep this one** writes that set to the drive, after backing up what was
 there. Nothing else on the screen writes gains.

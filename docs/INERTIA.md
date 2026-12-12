@@ -36,6 +36,9 @@ engine wrote 0 %, and the axis rang until 100 % was put back. The tuning
 move is too gentle to show inertia: accelerating the load takes 6 to 7 % of
 rated torque, while the measured torque peaks at 16 to 33 % and is mostly
 friction. A move hard enough to measure it is a risk on an untuned machine.
+Since mill-test that engine is bench only, and the fit is no longer clamped
+and written when it is out of range: a negative or poorly supported fit is
+skipped with the reason in the journal.
 
 ## What you give up
 

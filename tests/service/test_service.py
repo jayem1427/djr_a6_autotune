@@ -524,6 +524,12 @@ def test_compare_on_the_real_service_scores_both_and_restores(harness, tmp_path)
     # the drive ends on the gains it started with, and only one backup was added
     assert h.svc.read_params("X")["params"] == start
     assert len(h.svc.list_backups("X")) == n_backups + 1
+    # rest noise is measured and judged against the start, captures are saved
+    assert out["reference"] == "start" and out["reference_noise_pct"] is not None
+    assert all("rest_noise_pct" in c["metrics"] for c in out["candidates"])
+    import os
+    files = sorted(os.listdir(out["files"]))
+    assert "result.json" in files and sum(f.endswith(".json") for f in files) == 2 + 2 * 4 + 1
 
     exported = h.svc.export_preset("X", mine["id"])
     assert exported["params"]["speed_gain_hz"] == start["speed_gain_hz"]
@@ -581,3 +587,17 @@ def test_head_to_head_tunes_each_engine_from_the_same_start(harness):
         h.svc.head_to_head("X", [{"algorithm": "ladder"}] * 4)
     with pytest.raises(BadRequest, match="same name"):
         h.svc.head_to_head("X", [{"algorithm": "ladder"}, {"algorithm": "ladder"}])
+
+
+def test_bench_only_engines_cannot_tune_a_machine(harness):
+    """Issue 3: serval's sweep and the inertia fit are baselines for the bench."""
+    h = harness().connect()
+    h.svc.arm("X")
+    ids = [a["id"] for a in h.svc.algorithms()]
+    assert "serval_sweep" not in ids and "ladder_measured_inertia" not in ids
+    for algo in ("serval_sweep", "ladder_measured_inertia"):
+        with pytest.raises(Exception, match="bench only"):
+            h.svc.start_tune(TuneRequest(axes=["X"], options={"algorithm": algo}))
+        with pytest.raises(Exception, match="unknown engine|bench only|not a known"):
+            h.svc.head_to_head("X", [{"algorithm": "ladder"}, {"algorithm": algo}], 1)
+    assert not h.svc.status()["tune"]["running"]

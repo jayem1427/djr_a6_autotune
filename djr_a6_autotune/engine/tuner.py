@@ -64,6 +64,7 @@ from .config import (
     sweep_feed_for,
 )
 from .frf import SensitivityReport, sensitivity
+from .io import ReenableError
 from .journal import EventHook, TuneJournal
 from .tracking import TrackingMetrics, rest_torque_noise, second_cycle_start, tracking_metrics
 from .resonance import ResonanceReport, analyze_ferr_resonance, suggest_manual_notch
@@ -433,8 +434,11 @@ class OneClickTuner:
             yield from self._phase_sweep()
 
             if not self.cfg.dry_run:
-                prior_ferr, window = self.io.relax_ferr_window(self.cfg.ferr_window_tuning)
+                # Set first: the widening write can land on the drive and still
+                # raise (a stop while the drive was off for it). The finally
+                # block must put the window back in that case too.
                 self._ferr_relaxed = True
+                prior_ferr, window = self.io.relax_ferr_window(self.cfg.ferr_window_tuning)
                 self._abort_ferr = min(
                     window * self.cfg.ferr_abort_ratio, self.cfg.ferr_abort_max
                 )
@@ -1253,7 +1257,11 @@ class OneClickTuner:
     def _speed_ff_verdict(
         self, m: Measurement, ref: Measurement, allowed_overshoot: float
     ) -> Tuple[str, str]:
-        """("accept" | "overshoot" | "stall" | "unstable", text)."""
+        """("accept" | "overshoot" | "loud" | "stall" | "unstable", text).
+
+        "loud": it tracks better but is much noisier at standstill (the
+        rest-noise gate of the ladders, applied to feedforward and its filter
+        too). Not an improvement."""
         cfg = self.cfg
         if m.unstable or m.tracking is None or ref.tracking is None:
             return "unstable", m.unstable_why or "no usable move in the capture"
@@ -1263,12 +1271,16 @@ class OneClickTuner:
             if rt.move_score > 0
             else 0.0
         )
+        word = "better" if gain >= 0 else "worse"
         text = (
-            f"error while moving {gain:+.1f}%, lag {mt.cruise_lag:+.5f}, "
+            f"error while moving {abs(gain):.1f}% {word}, lag {mt.cruise_lag:+.5f}, "
             f"past target {mt.overshoot:.5f} (allowed {allowed_overshoot:.5f})"
         )
         if mt.overshoot > allowed_overshoot:
             return "overshoot", text
+        loud = self._too_loud(m)
+        if loud:
+            return "loud", f"{text}; {loud}"
         if gain >= max(cfg.speed_ff_improve_min_pct, self._improve_pct):
             return "accept", text
         return "stall", text
@@ -1417,7 +1429,7 @@ class OneClickTuner:
                 continue
             self.journal.event(
                 phase,
-                "backoff" if verdict in ("unstable", "overshoot") else "stall",
+                "backoff" if verdict in ("unstable", "overshoot", "loud") else "stall",
                 f"{cand:g}%: {text}; back to {cur:g}%",
             )
             self._write_values(phase, {key: cur})
@@ -1462,7 +1474,7 @@ class OneClickTuner:
                     continue
                 self.journal.event(
                     phase,
-                    "backoff" if verdict in ("unstable", "overshoot") else "stall",
+                    "backoff" if verdict in ("unstable", "overshoot", "loud") else "stall",
                     f"filter {cand:g} Hz: {text}; back to {cur:g} Hz",
                 )
                 self._write_values(phase, {key: cur})
@@ -2106,17 +2118,31 @@ class OneClickTuner:
         try:
             self._write_values(phase, restore)
             self.journal.event(phase, "revert-ok", "baseline restored")
+        except ReenableError as exc:
+            failed = list((exc.result or {}).get("failed") or [])
+            if not failed:
+                # Written. The drive staying off after a stop is expected.
+                for key, value in restore.items():
+                    self._current[key] = float(value)
+                self.journal.event(
+                    phase, "revert-ok", f"baseline restored; the drive was left off ({exc})"
+                )
+                return
+            self._revert_failed(phase, restore, exc)
         except Exception as exc:
-            # This is the one place we must scream: drive may hold a mix.
-            self.journal.event(
-                phase,
-                "CRITICAL",
-                "REVERT FAILED; drive may hold a mixed tune. Restore these "
-                "values by hand (Parameters page, or restore the "
-                "pre_one_click backup): "
-                + ", ".join(f"{k}={v:g}" for k, v in restore.items())
-                + f" | error: {exc}",
-            )
+            self._revert_failed(phase, restore, exc)
+
+    def _revert_failed(self, phase: str, restore: Dict[str, float], exc: BaseException) -> None:
+        # This is the one place we must scream: drive may hold a mix.
+        self.journal.event(
+            phase,
+            "CRITICAL",
+            "REVERT FAILED; drive may hold a mixed tune. Restore these "
+            "values by hand (Parameters page, or restore the "
+            "pre_one_click backup): "
+            + ", ".join(f"{k}={v:g}" for k, v in restore.items())
+            + f" | error: {exc}",
+        )
 
     def _save_final_preset(self) -> Optional[str]:
         try:
@@ -2185,6 +2211,10 @@ class OneClickTuner:
             )
         if not keys:
             raise OneClickError(f"nothing writable in update {sorted(updates)}; aborting")
+        # Touched from the moment a write is attempted: a write can put the value
+        # on the drive and still raise (lost reply, stop latched while the drive
+        # was off for the write), and the revert must cover that key.
+        self._touched.update(keys)
         result = self.io.write_params({k: float(updates[k]) for k in keys})
         self.journal.event(
             phase,
@@ -2202,7 +2232,6 @@ class OneClickTuner:
         stored = result.get("values") or {}
         for key in keys:
             self._current[key] = float(stored.get(key, updates[key]))
-            self._touched.add(key)
 
     def _measure(self, label: str) -> MeasureGen:
         """One stimulus move -> a scored, journaled Measurement."""

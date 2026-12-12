@@ -10,6 +10,10 @@ which is where two algorithms' results are judged on the same moves.
 
 To add one: write the class, call ``register()`` here, and it appears under
 Tune > Advanced and can be asked for with ``options={"algorithm": "<id>"}``.
+
+An engine registered with ``bench_only=True`` is a baseline for the simulator
+bench (``python3 -m djr_a6_autotune.bench``) and nothing else: it is not
+listed in the app and ``factory_for`` refuses it unless the bench asks.
 """
 
 from __future__ import annotations
@@ -23,20 +27,29 @@ DEFAULT = "ladder"
 _REGISTRY: Dict[str, Dict[str, Any]] = {}
 
 
-def register(algo_id: str, name: str, summary: str, factory: Callable[..., Any]) -> None:
-    _REGISTRY[algo_id] = {"id": algo_id, "name": name, "summary": summary, "factory": factory}
+def register(algo_id: str, name: str, summary: str, factory: Callable[..., Any],
+             bench_only: bool = False) -> None:
+    _REGISTRY[algo_id] = {"id": algo_id, "name": name, "summary": summary, "factory": factory,
+                          "bench_only": bool(bench_only)}
 
 
-def available() -> List[Dict[str, str]]:
-    return [{k: v[k] for k in ("id", "name", "summary")} for v in _REGISTRY.values()]
+def available(bench: bool = False) -> List[Dict[str, str]]:
+    """Engines a run may use. ``bench=True`` adds the bench-only baselines."""
+    return [{k: v[k] for k in ("id", "name", "summary")} for v in _REGISTRY.values()
+            if bench or not v["bench_only"]]
 
 
-def factory_for(algo_id: str) -> Callable[..., Any]:
-    try:
-        return _REGISTRY[algo_id or DEFAULT]["factory"]
-    except KeyError:
-        known = ", ".join(sorted(_REGISTRY))
-        raise ValueError(f"unknown tuning algorithm {algo_id!r} (known: {known})") from None
+def factory_for(algo_id: str, bench: bool = False) -> Callable[..., Any]:
+    entry = _REGISTRY.get(algo_id or DEFAULT)
+    if entry is None:
+        known = ", ".join(sorted(k for k, v in _REGISTRY.items() if bench or not v["bench_only"]))
+        raise ValueError(f"unknown tuning algorithm {algo_id!r} (known: {known})")
+    if entry["bench_only"] and not bench:
+        raise ValueError(
+            f"tuning algorithm {algo_id!r} is a baseline for the simulator bench only: "
+            "it cannot tune a machine (docs/ENGINES.md)"
+        )
+    return entry["factory"]
 
 
 register(
@@ -118,6 +131,8 @@ register(
 # Ideas from dderg/serval (engine/serval.py, docs/ENGINES.md).
 from .serval import make_measured_inertia, make_serval_sweep  # noqa: E402
 
+# Bench only since 2026-12 (issue 3): on the mill serval_sweep left Y nine times
+# worse than its start, and the inertia fit wrote an impossible value.
 register(
     "serval_sweep",
     "serval's gain sweep",
@@ -125,13 +140,15 @@ register(
     "speed gain at 50, 65, 80 and 100 Hz; keeps the highest step whose following-error spectrum "
     "shows no peak 8 x above the 1-4 Hz level. No margin back-off.",
     make_serval_sweep,
+    bench_only=True,
 )
 
 register(
     "ladder_measured_inertia",
     "Gain ladder after measuring the inertia",
-    "From dderg/serval: fits the measured torque against the commanded acceleration and sets "
-    "C00.06 from it before the gain ladder. Needs the motor's rated torque and rotor inertia "
-    "(Advanced options); without them it is the plain ladder.",
+    "From dderg/serval: fits the measured torque against the acceleration and sets C00.06 "
+    "from it before the gain ladder, when the fit is trustworthy. Needs the motor's rated "
+    "torque and rotor inertia; without them it is the plain ladder.",
     make_measured_inertia,
+    bench_only=True,
 )

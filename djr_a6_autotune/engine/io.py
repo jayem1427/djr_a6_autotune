@@ -58,6 +58,17 @@ class TuneIOError(RuntimeError):
     """The IO could not do what the engine asked."""
 
 
+class ReenableError(TuneIOError):
+    """The parameters were written, but the drive did not come back on cleanly
+    (a stop was latched while it was off, it did not settle, or it moved).
+    ``result`` is what the profile's write returned: the values are on the
+    drive. A revert treats this as written."""
+
+    def __init__(self, message: str, result: Dict[str, Any]) -> None:
+        super().__init__(message)
+        self.result = result
+
+
 def axis_snapshot(bus: MotionBus, slave: int) -> Tuple[BusSnapshot, AxisSnapshot]:
     snap = bus.snapshot()
     for axis in snap.axes:
@@ -199,18 +210,23 @@ class StandaloneTuneIO:
             try:
                 self.bus.enable(self.slave)
             except Exception as exc:  # noqa: BLE001
-                raise TuneIOError(
+                raise ReenableError(
                     f"parameters were written ({', '.join(result['written']) or 'none'}) but "
-                    f"axis {self.axis.name} could not be re-enabled: {exc}"
+                    f"axis {self.axis.name} could not be re-enabled: {exc}",
+                    result,
                 ) from exc
-            self._wait_settled()
+            try:
+                self._wait_settled()
+            except TuneIOError as exc:
+                raise ReenableError(str(exc), result) from exc
             _, after = axis_snapshot(self.bus, self.slave)
             moved = abs(float(self.counts_to_units(after.pos_counts - before_counts)))
             if moved > self.max_disable_drift:
-                raise TuneIOError(
+                raise ReenableError(
                     f"axis {self.axis.name} moved {moved:.3f} {self.unit} while it was "
                     "disabled for a parameter write (no brake, or the brake slips). "
-                    "Parameters were written. Use live writes for this axis."
+                    "Parameters were written. Use live writes for this axis.",
+                    result,
                 )
         result["cycled_enable"] = cycle
         return result
@@ -283,7 +299,11 @@ class StandaloneTuneIO:
     def restore_ferr_window(self) -> None:
         if self._ferr_prior is None:
             return
-        result = self.write_params({"following_error": self._ferr_prior})
+        try:
+            result = self.write_params({"following_error": self._ferr_prior})
+        except ReenableError as exc:
+            # Written with the drive off; it stays off (a stop is latched).
+            result = {"failed": list(exc.result.get("failed") or [])}
         if result["failed"]:
             raise TuneIOError(f"could not restore 0x6065: {result['failed']}")
         self._ferr_prior = None
