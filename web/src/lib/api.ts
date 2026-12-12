@@ -1,4 +1,4 @@
-import type { Backup, BusHandover, CompareResult, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
+import type { Backup, BusHandover, CompareResult, FeedbackLimits, Mark, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -60,6 +60,12 @@ export const api = {
   cancelTune: () => call('POST', '/api/tune/cancel'),
   runs: () => call<RunSummary[]>('GET', '/api/runs'),
   run: (id: string) => call<RunDetail>('GET', `/api/runs/${encodeURIComponent(id)}`),
+  feedback: (id: string) => call<{ marks: Mark[] }>('GET', `/api/runs/${encodeURIComponent(id)}/feedback`),
+  addFeedback: (id: string, mark: Partial<Mark>) => call<{ marks: Mark[] }>('POST', `/api/runs/${encodeURIComponent(id)}/feedback`, mark),
+  removeFeedback: (id: string, axis: string, step: number) =>
+    call<{ marks: Mark[] }>('DELETE', `/api/runs/${encodeURIComponent(id)}/feedback/${encodeURIComponent(axis)}/${step}`),
+  feedbackLimits: (id: string, axis: string) =>
+    call<FeedbackLimits>('GET', `/api/runs/${encodeURIComponent(id)}/feedback/limits?axis=${encodeURIComponent(axis)}`),
   testMove: (axes: string[]) => call<any>('POST', '/api/test_move', { axes }),
   demoInput: (axis: string, bit: number, active: boolean) => call('POST', '/api/demo/input', { axis, bit, active }),
 };

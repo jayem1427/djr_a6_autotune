@@ -2402,6 +2402,7 @@ class OneClickTuner:
                         "pos_cmd": columns["cmd"],
                         "fs_hz": context["fs_hz"],
                         "meta": context["meta"],
+                        "csv": csv_path,  # its number is the step number people quote
                     },
                 )
             except Exception:  # noqa: BLE001 - UI problems never stop a campaign

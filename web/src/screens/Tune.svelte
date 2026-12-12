@@ -2,6 +2,7 @@
   import { api, msg } from '../lib/api';
   import { live } from '../lib/live.svelte';
   import { compareState, tuneCfg as cfg } from '../lib/draft.svelte';
+  import { retune } from '../lib/feedback.svelte';
   import { PHASES, PHASE_TEXT, STATUS_TEXT, clock, duration, errUnit, num, say, splitSide, trim, unitLabel } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
   import RunCharts from '../components/RunCharts.svelte';
@@ -73,8 +74,19 @@
   // choice changes and after every run.
   let agreedFor = '';
   $effect(() => {
-    const key = `${cfg.axes.join(',')}|${cfg.mode}|${cfg.profile}|${cfg.dryRun}|${live.tune?.runId ?? ''}|${live.stopLatched}`;
+    const key = `${cfg.axes.join(',')}|${cfg.mode}|${cfg.profile}|${cfg.dryRun}|${live.tune?.runId ?? ''}|${live.stopLatched}|${retune.pending?.runId ?? ''}`;
     if (key !== agreedFor) { agreedFor = key; atMachine = false; startError = ''; }
+  });
+  // A re-tune asked for on a finished run: its axis and profile are chosen
+  // here, its limits are listed, and Start works as it always does.
+  const rt = $derived(retune.pending);
+  const rtOn = $derived(!!rt && cfg.axes.length === 1 && cfg.axes[0] === rt.axis);
+  let rtSeen: unknown = null;
+  $effect(() => {
+    if (!rt || rt === rtSeen || !live.connected || !live.axis(rt.axis)) return;
+    rtSeen = rt;
+    cfg.axes = [rt.axis];
+    cfg.profile = rt.limits.profile;
   });
   let armBusy = $state<Record<string, boolean>>({});
   let armError = $state<Record<string, string>>({});
@@ -159,7 +171,10 @@
         await api.arm(name);
         armedHere.push(name);
       }
-      await api.tune(cfg.request());
+      const req = cfg.request();
+      if (rt && rtOn) { req.options = { ...req.options, ...rt.limits.options }; req.parent_run = rt.runId; }
+      await api.tune(req);
+      if (rtOn) retune.pending = null;
       atMachine = false;
     } catch (e) {
       startError = msg(e);
@@ -279,7 +294,7 @@
       </details>
     {/if}
 
-    <RunCharts measurements={run.measurements} axes={runAxes} unitOf={(a) => live.unitOf(a)} bind:picked asideTitle="Event log" liveAxis={running ? (active || runAxes[0] || '') : ''}>
+    <RunCharts measurements={run.measurements} axes={runAxes} unitOf={(a) => live.unitOf(a)} bind:picked asideTitle="Event log" runId={run.finished && run.history !== 'loading' ? run.runId : ''} liveAxis={running ? (active || runAxes[0] || '') : ''}>
       {#snippet aside()}
         <div class="log" bind:this={logEl} role="log" aria-label="Run events">
           {#each lines as l}
@@ -301,6 +316,26 @@
     {:else}
     <div class="cfg">
       <div class="stack">
+        {#if rt}
+          <section class="section retune">
+            <div class="section-head">
+              <h2>Re-tune {rt.axis} below step {rt.limits.step}</h2>
+              <span class="muted small">of run <a class="num" href="#/runs/{encodeURIComponent(rt.runId)}">{rt.runId}</a></span>
+            </div>
+            {#if rtOn}
+              <p>This run keeps to these limits. Everything else is an ordinary tune.</p>
+              <ul>
+                {#each rt.limits.reasons as r}<li>{r.text}</li>{/each}
+                {#each rt.limits.notes as n}<li>{n}</li>{/each}
+                {#each rt.limits.warnings ?? [] as w}<li><strong>{w}</strong></li>{/each}
+                {#if rt.limits.preview}<li>{rt.limits.preview.text}</li>{/if}
+              </ul>
+            {:else}
+              <p>The limits are for {rt.axis} tuned alone. With the axes chosen now they are not used.</p>
+            {/if}
+            <button class="btn sm quiet" onclick={() => (retune.pending = null)}>Drop the limits</button>
+          </section>
+        {/if}
         <section class="section">
           <h2>Which axes</h2>
           <div class="axl">
@@ -446,6 +481,9 @@
 <style>
   .cfg { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(340px, 1fr); gap: 28px; align-items: start; }
   :global(.dlg) .nm { font-size: 22px; font-weight: 600; line-height: 1; }
+  .retune { border-left: 4px solid var(--blue); padding-left: 12px; }
+  .retune ul { margin: 4px 0 10px; padding-left: 18px; display: grid; gap: 2px; }
+  .retune p { margin: 4px 0; }
   .axl { display: grid; gap: 6px; margin-bottom: 8px; }
   .axrow {
     display: grid; grid-template-columns: 22px 34px minmax(0, 1fr) auto auto; align-items: center; gap: 10px;

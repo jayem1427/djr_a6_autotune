@@ -53,6 +53,7 @@ from .drives import DriveProfile, match_slave
 from .drives.base import AXIS_UNIT
 from .engine.config import PROFILES, config_for_axis, estimate_campaign_seconds
 from .engine.io import StandaloneTuneIO, wait_play
+from . import feedback
 from .engine.journal import jsonable
 from .engine.simultaneous import Member, SimultaneousCoordinator
 from .engine.tracking import rest_torque_noise
@@ -1924,6 +1925,11 @@ class AutotuneService:
             if self._tune.running:
                 raise ServiceError("a tuning run is already in progress")
             self._check_tunable(req)
+            if req.parent_run:
+                if not isinstance(req.parent_run, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", req.parent_run):
+                    raise BadRequest("bad parent run id")
+                if not os.path.isfile(os.path.join(self.paths.runs_dir, req.parent_run, "run.json")):
+                    raise NotFound(f"no run {req.parent_run!r}")
             if any(a.busy for a in self._bus.snapshot().axes):
                 raise ServiceError("an axis is still moving")
             run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + "".join(req.axes)
@@ -2033,7 +2039,18 @@ class AutotuneService:
             "machine": self._setup.name,
             "interface": self._ifname,
             "backend": self.backend,
+            "parent_run": req.parent_run or "",
         }
+        if req.parent_run:
+            # What the user marked on the parent, and the limits that gave, as they stood at Start.
+            limits: Dict[str, Any] = {}
+            for name in req.axes:
+                try:
+                    found = self.feedback_limits(req.parent_run, name)
+                    limits[name] = {k: found[k] for k in ("options", "reasons", "notes", "step")}
+                except Exception:  # noqa: BLE001 - a record, never a reason to stop a run
+                    pass
+            meta["feedback_limits"] = limits
         _write_json(os.path.join(run_dir, "run.json"), {**meta, "status": "running"})
         with self._motion:
             try:
@@ -2247,6 +2264,14 @@ class AutotuneService:
                 pass
         data["events"] = events
         data["measurements"] = [e for e in events if e.get("type") == "tune.measurement"]
+        csv_names: Dict[str, List[str]] = {}
+        for name in data.get("axes") or []:
+            folder = os.path.join(run_dir, re.sub(r"[^A-Za-z0-9._-]+", "_", str(name)))
+            if os.path.isdir(folder):
+                csv_names[str(name)] = [f for f in os.listdir(folder) if f.endswith(".csv")]
+        feedback.assign_steps(data["measurements"], csv_names)
+        data["feedback"] = feedback.load_marks(run_dir)
+        data.setdefault("parent_run", "")
         data["files"] = {
             "dir": run_dir,
             "script": os.path.join(run_dir, "apply_gains.sh"),
@@ -2259,6 +2284,77 @@ class AutotuneService:
             except OSError:
                 data[key + "_text"] = ""
         return data
+
+    # -------------------------------------------- feedback on a run (feedback.py)
+
+    def list_feedback(self, run_id: str) -> List[Dict[str, Any]]:
+        """The marks on a run ("step 12 rang")."""
+        return self.get_run(run_id)["feedback"]
+
+    def add_feedback(self, run_id: str, mark: Dict[str, Any], source: str = "ui") -> List[Dict[str, Any]]:
+        """Mark a step. Changes only feedback.json in the run folder. Returns every mark."""
+        run = self.get_run(run_id)
+        try:
+            clean = feedback.clean_mark(run, mark, source)
+        except feedback.FeedbackError as exc:
+            raise BadRequest(str(exc)) from None
+        with self._lock:
+            marks = feedback.put_mark(feedback.load_marks(run["files"]["dir"]), clean)
+            feedback.save_marks(run["files"]["dir"], marks)
+        self._log(
+            "info",
+            f"run {run_id}: axis {clean['axis']} step {clean['step']} marked "
+            + ("fine" if clean["kind"] == "fine" else f"{clean['kind']} ({clean['severity']})")
+            + (" via MCP" if source == "mcp" else ""),
+        )
+        return marks
+
+    def remove_feedback(self, run_id: str, axis: str, step: int) -> List[Dict[str, Any]]:
+        run = self.get_run(run_id)
+        with self._lock:
+            before = feedback.load_marks(run["files"]["dir"])
+            marks = feedback.drop_mark(before, axis, int(step))
+            if len(marks) == len(before):
+                raise NotFound(f"run {run_id} has no mark on axis {axis} step {step}")
+            feedback.save_marks(run["files"]["dir"], marks)
+        return marks
+
+    def feedback_limits(self, run_id: str, axis: Optional[str] = None) -> Dict[str, Any]:
+        """Limits for the next run from the marks on this one. Reads only."""
+        run = self.get_run(run_id)
+        if axis is not None and axis not in (run.get("axes") or []):
+            raise NotFound(f"run {run_id} has no axis {axis!r}")
+        unit = "mm"
+        result = feedback.limits_from_feedback(run, run["feedback"], axis)
+        name = result["axis"]
+        try:
+            unit = self._axis(name).unit
+        except ServiceError:
+            pass
+        if unit != "mm":
+            result = feedback.limits_from_feedback(run, run["feedback"], axis, unit)
+        result["warnings"] = self._feedback_warnings(name, result)
+        return jsonable(result)
+
+    def _feedback_warnings(self, axis: str, result: Dict[str, Any]) -> List[str]:
+        """A ceiling under what the drive holds now does nothing: the tuner never lowers a gain to a cap."""
+        out: List[str] = []
+        if not result["options"] or not self._connected or self._bus is None or self._tune.running:
+            return out
+        try:
+            setup, rt, _ = self._require(axis)
+            now, _ = self._io(setup, rt).read_params()
+        except Exception:  # noqa: BLE001 - a warning only
+            return out
+        for key, (option, name, unit) in feedback.LADDERS.items():
+            cap = result["options"].get(option)
+            have = now.get(key)
+            if cap is not None and have is not None and float(have) > float(cap) * (1 + 1e-6):
+                out.append(
+                    f"{name} on the drive is {float(have):g} {unit}, above the new ceiling. "
+                    "Undo the run that rang first: the tuner does not lower a gain to a ceiling."
+                )
+        return out
 
     def test_move(self, axes: List[str]) -> Dict[str, Any]:
         """One stimulus on the given axes (together), scored, nothing written."""
@@ -2368,10 +2464,12 @@ def measurement_event(
                 "amp": [float(f"{v:.6g}") for v in m2[rows, pick]],
             }
     dominant = report.dominant if report is not None else None
+    found = re.match(r"(\d+)_", os.path.basename(str(detail.get("csv") or "")))
     return {
         "type": "tune.measurement",
         "run_id": run_id,
         "axis": axis,
+        "step": int(found.group(1)) if found else None,  # the number of its capture file
         "label": m.label,
         "verdict": m.verdict(),
         "why": m.unstable_why,

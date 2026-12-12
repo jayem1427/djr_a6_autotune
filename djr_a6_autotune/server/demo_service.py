@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 
+from .. import feedback
 from ..contracts import AxisSetup, Event, LimitInput, MachineSetup, TuneRequest
 
 # ---------------------------------------------------------------------------
@@ -994,6 +995,8 @@ class DemoService:
                 raise RuntimeError("A tune run is already in progress")
             if self._stop_latched:
                 raise RuntimeError(f"Stop is latched ({self._stop_reason}). Clear it first.")
+            if req.parent_run and not any(r["run_id"] == req.parent_run for r in self._runs):
+                raise KeyError(f"No run {req.parent_run}")
             for name in req.axes:
                 ax = self._axis(name)
                 if not ax.armed:
@@ -1001,6 +1004,11 @@ class DemoService:
                 if ax.busy:
                     raise RuntimeError(f"{name} is still moving")
             run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + "".join(req.axes)
+            taken = {r["run_id"] for r in self._runs}
+            n = 2
+            while run_id in taken:  # two demo runs can start in the same second
+                run_id = run_id.rsplit("_", 1)[0] + f"_{n}"
+                n += 1
             self._tune = {"running": True, "run_id": run_id, "phase": "preflight", "axis": req.axes[0]}
             self._cancel.clear()
             self._tune_thread = threading.Thread(target=self._run_tune, args=(run_id, req), name="demo-tune", daemon=True)
@@ -1030,7 +1038,43 @@ class DemoService:
                 raise KeyError(f"No run {run_id}")
             if run.get("_seed") is not None and not run.get("measurements"):
                 self._materialise_seed(run)
+            feedback.assign_steps(run.get("measurements") or [])
+            run.setdefault("feedback", [])
+            run.setdefault("parent_run", "")
             return {k: copy.copy(v) for k, v in run.items() if k != "_seed"}
+
+    # -- feedback on a run: the same records and rules as the real service ----
+
+    def list_feedback(self, run_id: str) -> List[Dict[str, Any]]:
+        return self.get_run(run_id)["feedback"]
+
+    def _stored_run(self, run_id: str) -> Dict[str, Any]:
+        return next(r for r in self._runs if r["run_id"] == run_id)
+
+    def add_feedback(self, run_id: str, mark: Dict[str, Any], source: str = "ui") -> List[Dict[str, Any]]:
+        clean = feedback.clean_mark(self.get_run(run_id), mark, source)
+        with self._lock:
+            run = self._stored_run(run_id)
+            run["feedback"] = feedback.put_mark(run.get("feedback") or [], clean)
+            return list(run["feedback"])
+
+    def remove_feedback(self, run_id: str, axis: str, step: int) -> List[Dict[str, Any]]:
+        self.get_run(run_id)
+        with self._lock:
+            run = self._stored_run(run_id)
+            marks = feedback.drop_mark(run.get("feedback") or [], axis, int(step))
+            if len(marks) == len(run.get("feedback") or []):
+                raise KeyError(f"Run {run_id} has no mark on axis {axis} step {step}")
+            run["feedback"] = marks
+            return list(marks)
+
+    def feedback_limits(self, run_id: str, axis: Optional[str] = None) -> Dict[str, Any]:
+        run = self.get_run(run_id)
+        if axis is not None and axis not in (run.get("axes") or []):
+            raise KeyError(f"Run {run_id} has no axis {axis}")
+        result = feedback.limits_from_feedback(run, run["feedback"], axis)
+        result["warnings"] = []
+        return result
 
     def test_move(self, axes: List[str]) -> Dict[str, Any]:
         if not axes:
@@ -1361,17 +1405,20 @@ class DemoService:
                 "finished": datetime.now().replace(microsecond=0).isoformat(),
                 "status": status, "axes": list(req.axes), "mode": req.mode, "profile": req.profile,
                 "dry_run": req.dry_run, "request": request, "summary": summary,
+                "parent_run": req.parent_run or "",
                 "machine": self._setup.name, "interface": self._interface,
             }
             with self._lock:
                 for ax in self._axes.values():
                     ax.stroke_until = 0.0
                 self._tune = {"running": False, "run_id": "", "phase": "", "axis": ""}
-            emit(finished)
-            run["events"] = journal
+            # the record is there before the page hears the run is over, so
+            # a step can be marked straight away
             run["measurements"] = [e for e in journal if e["type"] == "tune.measurement"]
+            run["events"] = journal
             with self._lock:
                 self._runs.append(run)
+            emit(finished)
 
     # -- seeded history ----------------------------------------------------
 

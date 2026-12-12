@@ -180,6 +180,8 @@ def tune_request_from_dict(data: Any) -> TuneRequest:
     req.dry_run = bool(req.dry_run)
     if not isinstance(req.options, dict):
         raise BadRequest("tune request: options must be an object")
+    if not isinstance(req.parent_run, str):
+        raise BadRequest("tune request: parent_run must be a run id")
     return req
 
 
@@ -619,6 +621,39 @@ async def run_detail(request):
     return _json(await _call(request, _svc(request).get_run, request.match_info["id"]))
 
 
+# Feedback on a run: these change only the app's own record of the run
+# (feedback.json). None of them moves an axis or writes to a drive.
+
+
+async def feedback_list(request):
+    marks = await _call(request, _svc(request).list_feedback, request.match_info["id"])
+    return _json({"marks": marks})
+
+
+async def feedback_add(request):
+    body = await _body(request)
+    if not isinstance(body, dict):
+        raise BadRequest("Body must be an object")
+    marks = await _call(request, _svc(request).add_feedback, request.match_info["id"], body, "ui")
+    return _json({"marks": marks})
+
+
+async def feedback_remove(request):
+    try:
+        step = int(request.match_info["step"])
+    except ValueError:
+        raise BadRequest("step must be a whole number") from None
+    marks = await _call(
+        request, _svc(request).remove_feedback, request.match_info["id"], request.match_info["axis"], step
+    )
+    return _json({"marks": marks})
+
+
+async def feedback_limits(request):
+    axis = request.query.get("axis") or None
+    return _json(await _call(request, _svc(request).feedback_limits, request.match_info["id"], axis))
+
+
 async def test_move(request):
     body = await _body(request)
     axes = body.get("axes") if isinstance(body, dict) else None
@@ -778,6 +813,10 @@ def create_app(service: Any, host: str = "127.0.0.1", static_dir: Optional[Path]
     r.add_post("/api/tune/cancel", tune_cancel)
     r.add_get("/api/runs", runs)
     r.add_get("/api/runs/{id}", run_detail)
+    r.add_get("/api/runs/{id}/feedback", feedback_list)
+    r.add_post("/api/runs/{id}/feedback", feedback_add)
+    r.add_get("/api/runs/{id}/feedback/limits", feedback_limits)
+    r.add_delete("/api/runs/{id}/feedback/{axis}/{step}", feedback_remove)
     r.add_post("/api/test_move", test_move)
     if callable(getattr(service, "demo_set_input", None)):
         r.add_post("/api/demo/input", demo_input)
