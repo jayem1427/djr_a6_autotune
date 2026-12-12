@@ -120,7 +120,7 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | POST | /api/axes/{axis}/rigidity | Step the drive's rigidity level with the drive disabled, read back what it sets, restore. See docs/RIGIDITY.md |
 | POST | /api/compare | A/B: same test move on 2 to 4 backups, see docs/COMPARE.md (also the backup save / import / preset routes and /api/algorithms) |
 | GET | /api/import/linuxcnc/configs | machine INI files found under `~/linuxcnc/configs`: `[{path, name, machine}]`, EtherCAT configs first |
-| POST | /api/axes/{axis}/arm, /disarm | Arm listens to the standstill torque for 0.5 s and switches a screaming drive off again (not a vertical axis) |
+| POST | /api/axes/{axis}/arm, /disarm | Arm listens to the standstill torque for 0.5 s and switches a screaming drive off again. A noisy vertical axis stays on and the answer carries `"warning"`. Refused while another axis moves |
 | POST | /api/axes/{axis}/jog | `{distance, speed?}`; speed in units/s, 2 when left out, capped at a quarter of the axis maximum |
 | POST | /api/stop, /api/clear_stop | |
 | GET | /api/axes/{axis}/params | `{params: {key: value}, schema: [{key, label, unit, min, max, group, writable, help}]}` |
@@ -180,6 +180,18 @@ checks the limits the marks set (`speed_gain_max_hz`, `pos_gain_max_rad_s`,
 `speed_ff_filter_max_hz`, `rest_noise_max_ratio`, `rest_noise_floor_pct`). Each must
 be a positive number no higher than the chosen profile's own value, so a re-tune
 can never loosen a cap or switch the rest-noise gate off. A looser one gets 400.
+The service checks again for every caller (`_check_retune_tightens`): the
+profile may not be looser than the parent run's, and each limit may not be
+above the parent's profile or the value the parent itself ran with.
+
+**Options.** Every key in `options` must be a `OneClickConfig` field (plus
+`no_ff` and `algorithm`), of the field's type, finite and inside
+`engine/config.OPTION_BOUNDS`. Anything else is a 400 before anything moves.
+
+**Host and frames.** Bound to loopback, the server answers only loopback
+`Host` names. Bound to one address, that address and this PC's names. Bound to
+`0.0.0.0` it does not start without `--allowed-host`. The page and its assets
+carry `X-Frame-Options: DENY` and `frame-ancestors 'none'`.
 
 ## Events (WebSocket, also Service.subscribe)
 
@@ -251,7 +263,9 @@ How each part treats the pair:
 * `arm` enables both with one call, sets soft limits on both (the second
   drive's window mirrored when it runs the other way), stop deceleration,
   stall and limit inputs on both, checks the noise of both, and records both
-  origins. Disarm, Stop, jog and the test move go through the axis' own
+  origins. It refuses a pair whose two drives hold different writable tuning
+  gains ("restore a backup or Undo"). A parameter write that fails on one
+  drive switches the pair off (`service._gang_write_failed`). Disarm, Stop, jog and the test move go through the axis' own
   drive; the core moves the second drive with it.
 * Backups hold both drives. Restore and Undo put both back.
 * Tuning uses `engine/gang.GangTuneIO`: every write goes to both drives and
@@ -259,7 +273,10 @@ How each part treats the pair:
   scored on the worse side and carries its racking peak and RMS; the slow
   travel check runs with the racking limit halved. Two drives that start with
   different gains are both given the softer set first, after a backup (the
-  run's Undo goes back to it).
+  run's Undo goes back to it). If that write fails, both are put back from
+  the backup and the run error names it. A run that keeps nothing new
+  (failed, cancelled, reverted, no change) puts each drive back on its own
+  starting gains.
 * Compare, the engine head to head, the rigidity readout and simultaneous mode
   refuse a ganged axis for now.
 * LinuxCNC import: two joints on one letter become one ganged axis, with a
@@ -271,7 +288,10 @@ How each part treats the pair:
 drives, neither ganged. It runs `engine/interp_run.py` instead of a tuning
 engine and writes nothing: `dry_run` is forced on and any option other than
 `stroke`, `feed`, `feed_factors` and `scored_turns` is refused, as is
-`parent_run`. The plan is `engine/contour.build_plan` (docs/ALGORITHM.md,
+`parent_run`. Stroke and feed must be finite and positive, `feed_factors` 1 to
+6 values from 0.05 to 4, `scored_turns` a whole number from 1 to 10. The feed
+cap from the gains uses the run's own fastest factor. The plan route is
+refused while a run is in progress. The plan is `engine/contour.build_plan` (docs/ALGORITHM.md,
 "Interpolation"), with two additions in `interp_run`:
 
 - **Feed cap.** Without speed feedforward an axis trails its command by

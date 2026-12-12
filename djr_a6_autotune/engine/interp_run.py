@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import csv
 import dataclasses
+import math
 import os
 import threading
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -116,6 +117,48 @@ def check_pair(axes: Sequence[AxisSetup], options: Optional[Dict[str, Any]] = No
         )
     if (options or {}).get("algorithm"):
         raise InterpolationError("two axes together has no tuning algorithm to choose")
+    check_options(options)
+
+
+MAX_FEED_FACTORS = 6
+FEED_FACTOR_RANGE = (0.05, 4.0)
+SCORED_TURNS_RANGE = (1, 10)
+
+
+def _positive(name: str, value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise InterpolationError(f"{name} must be a number")
+    v = float(value)
+    if not math.isfinite(v) or v <= 0:
+        raise InterpolationError(f"{name} must be a positive number")
+    return v
+
+
+def check_options(options: Optional[Dict[str, Any]]) -> None:
+    """Bounds on the options this mode takes. Raises InterpolationError."""
+    opts = options or {}
+    for name in ("stroke", "feed"):
+        if opts.get(name) is not None:
+            _positive(name, opts[name])
+    if opts.get("feed_factors") is not None:
+        factors = opts["feed_factors"]
+        if isinstance(factors, (str, bytes, dict)) or not hasattr(factors, "__iter__"):
+            raise InterpolationError("feed_factors must be a list of numbers")
+        factors = [_positive("each feed factor", f) for f in factors]
+        if not 1 <= len(factors) <= MAX_FEED_FACTORS:
+            raise InterpolationError(f"feed_factors takes 1 to {MAX_FEED_FACTORS} values")
+        lo, hi = FEED_FACTOR_RANGE
+        bad = [f for f in factors if not lo <= f <= hi]
+        if bad:
+            raise InterpolationError(f"feed factor {bad[0]:g} is outside {lo:g}..{hi:g}")
+    if opts.get("scored_turns") is not None:
+        turns = opts["scored_turns"]
+        if isinstance(turns, bool) or not isinstance(turns, (int, float)) or not math.isfinite(float(turns)) \
+                or float(turns) != int(turns):
+            raise InterpolationError("scored_turns must be a whole number")
+        lo, hi = SCORED_TURNS_RANGE
+        if not lo <= int(turns) <= hi:
+            raise InterpolationError(f"scored_turns must be {lo} to {hi}")
 
 
 def shifted_setup(p: PairAxis) -> AxisSetup:

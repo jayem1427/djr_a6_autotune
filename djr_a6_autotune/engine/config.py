@@ -356,6 +356,120 @@ PROFILES: Dict[str, Dict[str, Any]] = {
 _RESERVED = {"axis", "profile", "stimulus", "dry_run"}
 
 
+class OptionError(ValueError):
+    """A tuning option (TuneRequest.options) that is unknown or out of range."""
+
+
+# Allowed range of each numeric option (inclusive). An option that is not
+# listed must be a finite number from 0 to OPTION_MAX. The ranges are wide:
+# they keep out nonsense (a negative step, a 1e9 Hz cap, NaN), not choices.
+OPTION_MAX = 1e6
+OPTION_BOUNDS: Dict[str, Tuple[float, float]] = {
+    "speed_step_ratio": (1.01, 3.0),
+    "speed_gain_max_hz": (1.0, 2000.0),
+    "speed_vs_filter_cap": (0.01, 1.0),
+    "torque_filter_max_hz": (10.0, 10000.0),
+    "torque_filter_ratio": (1.0, 50.0),
+    "pos_step_ratio": (1.01, 3.0),
+    "pos_to_speed_ratio": (0.1, 20.0),
+    "pos_gain_max_rad_s": (1.0, 5000.0),
+    "integral_step_ratio": (0.1, 0.99),
+    "integral_min_ms": (0.1, 1000.0),
+    "max_steps_per_phase": (0, 100),
+    "max_stall_steps": (0, 20),
+    "backoff_ratio": (0.1, 0.99),
+    "rescue_max_steps": (0, 20),
+    "margin_ratio": (0.05, 1.0),
+    "baseline_repeats": (1, 20),
+    "baseline_warmup": (0, 10),
+    "rest_noise_max_ratio": (0.1, 100.0),
+    "rest_noise_floor_pct": (0.01, 100.0),
+    "racking_gate_ratio": (0.01, 1.0),
+    "ladder_steps_limit": (1, 100),
+    "noise_k": (0.1, 20.0),
+    "max_noise_threshold_pct": (0.1, 100.0),
+    "torque_guard_pct": (10.0, 400.0),
+    "torque_guard_drive_ratio": (0.1, 1.0),
+    "frf_nperseg": (16, 65536),
+    "ff_step_ratio": (1.01, 3.0),
+    "ff_max_pct": (0.0, 300.0),
+    "ff_min_pct": (0.0, 300.0),
+    "speed_ff_max_pct": (0.0, 100.0),
+    "speed_ff_step_pct": (0.1, 100.0),
+    "speed_ff_filter_step_ratio": (1.01, 10.0),
+    "speed_ff_filter_min_hz": (1.0, 10000.0),
+    "speed_ff_filter_max_hz": (1.0, 10000.0),
+    "lag_feed_ratio": (0.05, 1.0),
+    "sweep_feed": (0.0, 60000.0),
+    "sweep_ferr": (0.0, 10.0),
+    "rest_capture_s": (0.1, 30.0),
+    "settle_ferr": (1e-4, 5.0),
+    "settle_hold_s": (0.0, 10.0),
+    "settle_timeout_s": (0.1, 60.0),
+    "ferr_window_tuning": (0.01, 10.0),
+    "ferr_abort_ratio": (0.1, 1.0),
+    "ferr_abort_fallback": (0.001, 10.0),
+    "ferr_abort_max": (0.001, 20.0),
+    "notch_width_pct": (0.5, 100.0),
+    "notch_depth_pct": (0.0, 100.0),
+    "notch_min_hz": (10.0, 5000.0),
+    "notch_max_hz": (10.0, 5000.0),
+    "notch_speed_ratio": (0.0, 100.0),
+    "motor_rated_torque_nm": (0.0, 1000.0),
+    "motor_rotor_inertia_kgm2": (0.0, 10.0),
+    "encoder_counts_per_rev": (1.0, 1e9),
+}
+# Tuple options: (per-item range, most items).
+OPTION_LISTS: Dict[str, Tuple[Tuple[float, float], int]] = {
+    "verify_offsets": ((-10.0, 10.0), 16),
+    "sweep_speed_gains_hz": ((1.0, 2000.0), 32),
+}
+
+
+def _finite(key: str, value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise OptionError(f"option {key} must be a number, not {value!r}")
+    number = float(value)
+    if not math.isfinite(number):
+        raise OptionError(f"option {key} must be a finite number")
+    return number
+
+
+def validate_option(key: str, value: Any) -> Any:
+    """Check one OneClickConfig override; return it in the field's type.
+    Raises OptionError for an unknown key, a wrong type or a value out of range."""
+    known = {f.name: f for f in fields(OneClickConfig)}
+    if key in _RESERVED or key not in known:
+        raise OptionError(f"unknown tuning option {key!r}")
+    default = known[key].default
+    if key in OPTION_LISTS:
+        (lo, hi), most = OPTION_LISTS[key]
+        if isinstance(value, (str, bytes, dict)) or not hasattr(value, "__iter__"):
+            raise OptionError(f"option {key} must be a list of numbers")
+        items = [_finite(key, v) for v in value]
+        if len(items) > most:
+            raise OptionError(f"option {key} takes at most {most} values")
+        bad = [v for v in items if not lo <= v <= hi]
+        if bad:
+            raise OptionError(f"option {key}: {bad[0]:g} is outside {lo:g}..{hi:g}")
+        return tuple(items)
+    if isinstance(default, bool):
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, int) and value in (0, 1):
+            return bool(value)
+        raise OptionError(f"option {key} must be true or false")
+    number = _finite(key, value)
+    lo, hi = OPTION_BOUNDS.get(key, (0.0, OPTION_MAX))
+    if not lo <= number <= hi:
+        raise OptionError(f"option {key} = {number:g} is outside {lo:g}..{hi:g}")
+    if isinstance(default, int):
+        if number != int(number):
+            raise OptionError(f"option {key} must be a whole number")
+        return int(number)
+    return number
+
+
 def config_for_axis(
     axis: AxisSetup,
     profile: str = "balanced",
@@ -364,10 +478,11 @@ def config_for_axis(
 ) -> Tuple[OneClickConfig, List[str]]:
     """Config for an AxisSetup. Returns (config, ignored option names).
 
-    ``options`` are OneClickConfig field overrides (TuneRequest.options);
-    unknown names are ignored and reported, never guessed at.
+    ``options`` are OneClickConfig field overrides (TuneRequest.options).
+    Every one goes through validate_option: an unknown name, a wrong type or
+    a value out of range raises OptionError (a ValueError). The ignored list
+    is kept for callers and is always empty.
     """
-    known = {f.name for f in fields(OneClickConfig)} - _RESERVED
     overrides: Dict[str, Any] = {}
     for key in ("motor_rated_torque_nm", "motor_rotor_inertia_kgm2"):
         value = float(getattr(axis, key, 0.0) or 0.0)
@@ -376,15 +491,13 @@ def config_for_axis(
     ignored: List[str] = []
     for key, value in (options or {}).items():
         if key == "no_ff":  # the UI's "Leave feedforward alone"
+            if not isinstance(value, bool):
+                raise OptionError("option no_ff must be true or false")
             if value:
                 overrides["ff_enabled"] = False
                 overrides["speed_ff_enabled"] = False
-        elif key not in known:
-            ignored.append(key)
-        elif key in ("verify_offsets", "sweep_speed_gains_hz"):
-            overrides[key] = tuple(float(v) for v in value)
         else:
-            overrides[key] = value
+            overrides[key] = validate_option(key, value)
     cfg = OneClickConfig.for_axis(
         axis.name,
         profile=profile,

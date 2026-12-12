@@ -52,7 +52,7 @@ from .contracts import (
 )
 from .drives import DriveProfile, match_slave
 from .drives.base import AXIS_UNIT
-from .engine.config import PROFILES, config_for_axis, estimate_campaign_seconds
+from .engine.config import PROFILES, OneClickConfig, OptionError, config_for_axis, estimate_campaign_seconds
 from .engine.io import StandaloneTuneIO, wait_play
 from . import feedback
 from .engine.journal import jsonable
@@ -472,6 +472,7 @@ class AutotuneService:
         self._rt: Dict[str, _AxisRuntime] = {}
         self._tune = _TuneState()
         self._readout_axis = ""  # axis of a rigidity readout in progress
+        self._arming = ""  # axis being armed (its noise check is listening)
         self._h2h_owner = 0  # thread id running an engine head to head, 0 when none
         self._h2h_cancel = threading.Event()
         self._readout_cancel = threading.Event()
@@ -681,7 +682,8 @@ class AutotuneService:
                     raise BadRequest("interface must be the name of a network interface")
                 setup = dataclasses.replace(self._setup, interface=name)
             else:
-                setup = setup_from_dict(data)
+                setup = setup_from_dict(self._merge_saved(data))
+        new_setup: Optional[MachineSetup] = None
         with self._lock:
             if self._connected:
                 raise ServiceError("already connected: disconnect first")
@@ -692,8 +694,11 @@ class AutotuneService:
                         "no axes configured: connect needs a setup with at least one axis, "
                         'or only {"interface": "<name>"} to use the saved setup. Nothing was saved.'
                     )
-                self.put_setup(setup)
-            setup = self._setup
+                validate_setup(setup)
+                # Saved only once the bus is open: a connect that fails leaves
+                # the saved setup as it was.
+                new_setup = setup
+            setup = new_setup or self._setup
             if not setup.interface:
                 raise ServiceError("no network interface selected")
             if not setup.axes:
@@ -773,6 +778,12 @@ class AutotuneService:
                 except Exception:  # noqa: BLE001
                     pass
                 raise ServiceError(f"could not tie the drives of a ganged axis together: {exc}") from exc
+            if new_setup is not None:
+                self._setup = new_setup
+                try:
+                    _write_json(self.paths.setup_file, setup_to_dict(new_setup))
+                except Exception as exc:  # noqa: BLE001 - connected; the setup is in use either way
+                    self._log("error", f"could not save the setup: {exc}")
             self._ifname = interface
             self._rt = runtime
             self._connected = True
@@ -793,6 +804,38 @@ class AutotuneService:
         )
         if self.fallback_reason:
             self._log("warn", self.fallback_reason)
+
+    # Fields that keep an axis safe. A connect body that names an axis the
+    # saved setup does not have must give them: defaults are no basis for
+    # travel or speed limits.
+    AXIS_SAFETY_FIELDS = ("counts_per_unit", "travel_neg", "travel_pos", "max_vel", "max_accel", "ferr_trip")
+
+    def _merge_saved(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """A connect body with axes: each axis is laid over the saved axis of
+        the same name, so a field it leaves out keeps the saved value instead
+        of a default. An axis the saved setup lacks must give the safety
+        fields."""
+        top = {k: v for k, v in setup_to_dict(self._setup).items() if k != "axes"}
+        out = {**top, **data}
+        saved = {a.name: asdict(a) for a in self._setup.axes}
+        axes = []
+        for raw in data.get("axes") or []:
+            if not isinstance(raw, dict):
+                raise BadRequest("each axis must be an object")
+            base = saved.get(raw.get("name"))
+            if base is None:
+                missing = [k for k in self.AXIS_SAFETY_FIELDS if k not in raw]
+                if missing:
+                    raise BadRequest(
+                        f"axis {raw.get('name')!r} is new, so it needs {', '.join(missing)}. "
+                        "Nothing was saved."
+                    )
+                axes.append(dict(raw))
+            else:
+                axes.append({**base, **raw})
+        if "axes" in data:
+            out["axes"] = axes
+        return out
 
     def disconnect(self) -> None:
         self.cancel_tune()
@@ -1285,9 +1328,59 @@ class AutotuneService:
         rt.origin_counts = None
         rt.follower_origin_counts = None
 
+    def _gang_gains_differ(self, setup: AxisSetup, rt: _AxisRuntime) -> List[str]:
+        """Writable tuning roles that differ between the two drives of a ganged
+        axis (by raw drive value). Read-only roles may differ and are left out."""
+        if not setup.followers or not rt.profile.has_gain_map():
+            return []
+        io = self._io(setup, rt)
+        lead, lf = io.read_params()
+        foll, ff = io.read_follower_params()
+        if lf or ff:
+            raise ServiceError(
+                f"axis {setup.name}: cannot read the gains of both drives ({lf or ff})"
+            )
+        by_key = rt.profile.param_by_key
+        cpu = setup.counts_per_unit
+        out = []
+        for role in lead:
+            if role not in foll or not io.is_writable(role):
+                continue
+            defn = by_key[io._roles[role]]
+            if defn.to_raw(float(lead[role]), cpu) != defn.to_raw(float(foll[role]), cpu):
+                out.append(role)
+        return sorted(out)
+
+    def _switch_off(self, setup: AxisSetup, rt: _AxisRuntime, why: str) -> bool:
+        """Disable an axis (a ganged axis through its first drive: the core
+        takes both off), clear its soft limits and forget its origin. When the
+        disable fails, stop the whole bus and say the drive may still be on.
+        True when the disable went through."""
+        ok = True
+        try:
+            self._bus.disable(setup.slave)
+        except Exception as exc:  # noqa: BLE001
+            ok = False
+            try:
+                self._bus.stop_all(f"{why}: disable failed")
+            except Exception:  # noqa: BLE001 - nothing more to try from here
+                pass
+            rt.error = (
+                f"{why}. The drive could not be switched off ({exc}), so it may still be "
+                "powered: use the machine E-stop."
+            )
+            self._log("error", f"axis {setup.name}: {rt.error}")
+        for slave in self._drives(setup):
+            try:
+                self._bus.set_soft_limits(slave, None, None)
+            except Exception:  # noqa: BLE001
+                pass
+        self._forget_origin(rt)
+        return ok
+
     def _arm_noise_check(
         self, setup: AxisSetup, rt: _AxisRuntime, limit_pct: Optional[float]
-    ) -> None:
+    ) -> str:
         """Listen to a drive that was just switched on, and switch it off again
         if it screams.
 
@@ -1295,13 +1388,18 @@ class AutotuneService:
         enabled, before any move could be measured. This watches the standstill
         torque for ARM_NOISE_WATCH_S with the tuner's rest-noise measure
         (engine/tracking.py) and refuses the arm above the limit. A vertical
-        axis is left powered (it could fall) and only warned about.
+        axis is left powered (it could fall): it is armed with ``rt.error``
+        set, and the returned warning text is shown by the page.
+
+        A capture that fails is only waved through when nothing else is
+        moving: arm refuses while another axis plays, so a failure here is a
+        real capture fault.
         """
         limit = ARM_NOISE_LIMIT_PCT if limit_pct is None else float(limit_pct)
-        if not limit > 0:
-            return
+        if not (math.isfinite(limit) and limit > 0):
+            return ""
         bus, name = self._bus, setup.name
-        drives = [setup.slave] + [f.slave for f in setup.followers]
+        drives = self._drives(setup)
         try:
             capture = bus.capture(ARM_NOISE_WATCH_S, drives)
             t = np.asarray(capture.t, dtype=float)
@@ -1313,11 +1411,25 @@ class AutotuneService:
                 n = rest_torque_noise(np.zeros(tq.size), tq, fs)
                 if n is not None and (noise is None or n > noise):
                     noise = n
-        except Exception as exc:  # noqa: BLE001 - the check must never block arming by failing
+        except Exception as exc:  # noqa: BLE001
+            busy = False
+            try:
+                busy = any(a.busy for a in bus.snapshot().axes) or any(
+                    r.job is not None for r in self._rt.values()
+                )
+            except Exception:  # noqa: BLE001
+                busy = True
+            if busy:
+                self._switch_off(setup, rt, f"arm of axis {name} refused")
+                raise ServiceError(
+                    f"axis {name}: could not check the torque noise after enable ({exc}) "
+                    "while another axis moves. It was switched off again: arm it when "
+                    "nothing moves."
+                ) from exc
             self._log("warn", f"axis {name}: could not check the torque noise after enable ({exc})")
-            return
+            return ""
         if noise is None or noise <= limit:
-            return
+            return ""
         what = (
             f"axis {name} is noisy at standstill: torque noise {noise:.1f} % of rated, "
             f"limit {limit:g} %. Its gains are probably far too high."
@@ -1327,32 +1439,66 @@ class AutotuneService:
             "then arm again."
         )
         if setup.vertical:
-            self._log(
-                "error",
+            warning = (
                 f"{what} It is vertical, so it was left powered and armed. Disarm it by hand "
-                f"if it is supported. {fix}",
+                f"if it is supported. {fix}"
             )
-            return
-        try:
-            bus.disable(setup.slave)  # a ganged axis: the core switches both off
-            for slave in drives:
-                bus.set_soft_limits(slave, None, None)
-        except Exception as exc:  # noqa: BLE001
-            self._log("error", f"axis {name}: could not switch the noisy drive off: {exc}")
-        self._forget_origin(rt)
-        rt.error = f"switched off after enable: torque noise {noise:.1f} % (limit {limit:g} %)"
-        self._log("error", f"{what} The drive was switched off again.")
-        raise ServiceError(f"{what} The drive was switched off again. {fix}")
+            rt.error = (
+                f"noisy at standstill: torque noise {noise:.1f} % (limit {limit:g} %), "
+                "left powered because the axis is vertical"
+            )
+            self._log("error", warning)
+            return warning
+        off = self._switch_off(
+            setup, rt, f"switched off after enable: torque noise {noise:.1f} % (limit {limit:g} %)"
+        )
+        if off:
+            rt.error = f"switched off after enable: torque noise {noise:.1f} % (limit {limit:g} %)"
+            self._log("error", f"{what} The drive was switched off again.")
+            raise ServiceError(f"{what} The drive was switched off again. {fix}")
+        raise ServiceError(f"{what} {rt.error}")
 
-    def arm(self, axis: str, noise_limit_pct: Optional[float] = None) -> None:
+    def arm(self, axis: str, noise_limit_pct: Optional[float] = None) -> Dict[str, Any]:
         """Enable the drive and make this spot the origin. ``noise_limit_pct``
-        overrides ARM_NOISE_LIMIT_PCT for this call (0 = no check)."""
+        overrides ARM_NOISE_LIMIT_PCT for this call (0 = no check).
+
+        Returns ``{"warning": text}`` when the axis was armed with a problem
+        the page should show (a noisy vertical axis), else ``{}``. The axis
+        only counts as armed once the noise check has passed, and the motion
+        lock is held for the whole arm so nothing starts in between.
+        """
         setup, rt, bus = self._require(axis)
         self._no_tune()
         self._no_readout()
+        if not self._motion.acquire(blocking=False):
+            raise ServiceError("another move is running: wait for it to finish, then arm")
+        self._arming = axis
+        try:
+            return self._arm_locked(axis, setup, rt, bus, noise_limit_pct)
+        finally:
+            self._arming = ""
+            self._motion.release()
+
+    def _arm_locked(
+        self, axis: str, setup: AxisSetup, rt: _AxisRuntime, bus: "_LockedBus",
+        noise_limit_pct: Optional[float],
+    ) -> Dict[str, Any]:
         snap, a = self._snap(setup.slave)
         if snap.stop_latched:
             raise ServiceError(f"stop is latched ({snap.stop_reason}): clear it first")
+        moving = [x.position for x in snap.axes if x.busy]
+        jobs = [n for n, r in self._rt.items() if r.job is not None]
+        if moving or jobs:
+            raise ServiceError(
+                "another axis is moving: wait for it to stop, then arm"
+                + (f" ({', '.join(jobs)})" if jobs else "")
+            )
+        differ = self._gang_gains_differ(setup, rt)
+        if differ:
+            raise ServiceError(
+                f"axis {axis}: its two drives hold different gains ({', '.join(differ)}). "
+                "Restore a backup or Undo the last run so both match, then arm."
+            )
         if a.fault:
             bus.fault_reset(setup.slave)
         try:
@@ -1360,6 +1506,30 @@ class AutotuneService:
         except Exception as exc:  # noqa: BLE001
             rt.error = str(exc)
             raise ServiceError(f"could not enable axis {axis}: {exc}") from exc
+        try:
+            a = self._arm_setup_limits(setup, rt, bus)
+        except Exception as exc:  # noqa: BLE001
+            self._switch_off(setup, rt, f"arm of axis {axis} failed")
+            if not rt.error:
+                rt.error = f"arm failed: {exc}"
+            if isinstance(exc, ServiceError):
+                raise
+            raise ServiceError(f"could not arm axis {axis}: {exc}. It was switched off again.") from exc
+        warning = self._arm_noise_check(setup, rt, noise_limit_pct)
+        rt.armed = True
+        limits = self._limit_state(setup, a, {x.position: x for x in self._bus.snapshot().axes})
+        if limits["neg"] or limits["pos"]:
+            self._log(
+                "warn",
+                f"axis {axis} armed while a limit input is active: only a slow jog "
+                "away from the switch is possible",
+            )
+        self._log("info", f"axis {axis} armed: origin set at the current position")
+        return {"warning": warning} if warning else {}
+
+    def _arm_setup_limits(self, setup: AxisSetup, rt: _AxisRuntime, bus: "_LockedBus") -> AxisSnapshot:
+        """Soft limits, limit inputs, trips and the origin of a just-enabled
+        axis (and of its second drive). Leaves ``rt.armed`` False."""
         _, a = self._snap(setup.slave)
         origin = float(a.cmd_counts)
         ends = sorted(
@@ -1411,17 +1581,9 @@ class AutotuneService:
                 )
             rt.follower_origin_counts = f_origin
         rt.origin_counts = origin
-        rt.armed = True
+        rt.armed = False
         rt.error = ""
-        self._arm_noise_check(setup, rt, noise_limit_pct)
-        limits = self._limit_state(setup, a, {x.position: x for x in self._bus.snapshot().axes})
-        if limits["neg"] or limits["pos"]:
-            self._log(
-                "warn",
-                f"axis {axis} armed while a limit input is active: only a slow jog "
-                "away from the switch is possible",
-            )
-        self._log("info", f"axis {axis} armed: origin set at the current position")
+        return a
 
     def disarm(self, axis: str) -> None:
         setup, rt, bus = self._require(axis)
@@ -1440,6 +1602,8 @@ class AutotuneService:
         self._no_tune()
         if not rt.armed or rt.origin_counts is None:
             raise ServiceError(f"axis {axis} is not armed")
+        if self._arming:
+            raise ServiceError(f"axis {self._arming} is being armed: wait a moment")
         distance = float(distance)
         if distance == 0.0 or not math.isfinite(distance):
             raise BadRequest("jog distance must be a non-zero number")
@@ -1522,7 +1686,8 @@ class AutotuneService:
            this in the cyclic thread, within one cycle of this call) and the
            stop latches, so nothing can start again until it is cleared.
         2. As soon as every axis stands still (at most STOP_SETTLE_S), every
-           armed drive is switched off and disarmed. A drive is never switched
+           drive the snapshot shows on (armed or not) is switched off and
+           disarmed; a ganged axis through its first drive. A drive is never switched
            off while it still moves: that would let the axis coast.
         3. Only then are a running tune, compare or readout told to stop, so
            their restore writes find the drives already off and never try to
@@ -1543,12 +1708,19 @@ class AutotuneService:
                     break
                 time.sleep(0.005)
             held = []
+            try:
+                on = {x.position: x.enabled for x in self._bus.snapshot().axes}
+            except Exception:  # noqa: BLE001 - unknown: switch off every axis
+                on = None
             for name, rt in list(self._rt.items()):
                 try:
                     axis = self._axis(name)
                 except Exception:  # noqa: BLE001
                     continue
-                if not rt.armed:
+                # Any drive that is on, armed or not (an arm that failed half
+                # way, a tune that left it on): the snapshot decides.
+                powered = rt.armed or on is None or any(on.get(s, False) for s in self._drives(axis))
+                if not powered:
                     continue
                 if axis.vertical:
                     held.append(name)
@@ -1559,6 +1731,7 @@ class AutotuneService:
                         self._bus.set_soft_limits(slave, None, None)
                 except Exception as exc:  # noqa: BLE001 - try every axis
                     self._log("error", f"stop: could not switch off axis {name}: {exc}")
+                    rt.error = f"stop could not switch the drive off ({exc}): it may still be powered"
                     continue
                 self._forget_origin(rt)
             self._log(
@@ -1687,11 +1860,17 @@ class AutotuneService:
             else:
                 result = io.write_profile_params(clean)
         except Exception as exc:  # noqa: BLE001
+            if setup.followers:
+                self._gang_write_failed(setup, rt, str(exc))
             raise ServiceError(
                 f"parameter write failed: {exc} (backup {backup_id} holds the previous values)"
             ) from exc
         finally:
             rt.writing = False
+        if setup.followers and result["failed"]:
+            self._gang_write_failed(
+                setup, rt, "; ".join(f"{k}: {e}" for k, e in result["failed"])
+            )
         fresh, _ = rt.profile.read_params(bus, setup.slave, setup.counts_per_unit)
         out = {
             "params": fresh,
@@ -1706,6 +1885,32 @@ class AutotuneService:
                 + "; ".join(f"{k}: {e}" for k, e in result["failed"]),
             )
         return out
+
+    def _gang_write_failed(self, setup: AxisSetup, rt: _AxisRuntime, why: str) -> None:
+        """A write that failed on one drive of a ganged axis may leave the two
+        sides with different gains. Never leave such a pair powered: switch
+        both off (through the first drive) and disarm. A vertical axis is left
+        holding, with the error on it."""
+        try:
+            on = {x.position: x.enabled for x in self._bus.snapshot().axes}
+        except Exception:  # noqa: BLE001
+            on = {}
+        if not any(on.get(s, True) for s in self._drives(setup)):
+            return
+        if setup.vertical:
+            rt.error = (
+                f"a parameter write failed on one drive ({why}): the two sides may differ. "
+                "Left powered because the axis is vertical: support it and disarm."
+            )
+            self._log("error", f"axis {setup.name}: {rt.error}")
+            return
+        self._switch_off(setup, rt, f"a parameter write failed on one drive ({why})")
+        if not rt.error:
+            rt.error = (
+                f"switched off: a parameter write failed on one drive ({why}), so the two "
+                "sides may hold different gains. Restore a backup before arming."
+            )
+        self._log("error", f"axis {setup.name}: {rt.error}")
 
     def write_params(self, axis: str, values: Dict[str, float]) -> Dict[str, Any]:
         if not values:
@@ -2183,6 +2388,8 @@ class AutotuneService:
                 )
             try:
                 self._engine_config(axis, req)
+            except OptionError as exc:
+                raise BadRequest(f"axis {name}: {exc}") from None
             except (TypeError, ValueError) as exc:
                 raise ServiceError(f"axis {name}: {exc}") from exc
 
@@ -2223,8 +2430,10 @@ class AutotuneService:
                 out.append(PairAxis(axis, float(a.pos_counts), float(a.pos_counts)))
         return out
 
-    def _lag_feed_cap(self, names: Sequence[str]) -> Optional[float]:
-        """Feed cap from each axis' position gain and speed feedforward."""
+    def _lag_feed_cap(self, names: Sequence[str], options: Optional[Dict[str, Any]] = None) -> Optional[float]:
+        """Feed cap from each axis' position gain and speed feedforward, for
+        the fastest of the run's feed factors (``options["feed_factors"]``)."""
+        from .engine import contour  # noqa: PLC0415
         from .engine.interp_run import lag_feed_cap  # noqa: PLC0415
 
         rows = []
@@ -2244,17 +2453,24 @@ class AutotuneService:
             except Exception:  # noqa: BLE001
                 pass
             rows.append({"kp": gains.get("pos_gain_rad_s") or 0.0, "ff": ff, "limit": limit})
-        return lag_feed_cap(rows)
+        factors = (options or {}).get("feed_factors") or contour.FEED_FACTORS
+        return lag_feed_cap(rows, factors)
 
     def contour_plan(self, axes: Sequence[str], options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        """The moves of a two-axes-together run and the box they sweep. Moves nothing."""
+        """The moves of a two-axes-together run and the box they sweep. Moves
+        nothing. Refused while a run is in progress: it reads the drives."""
+        if self._tune.running:
+            raise ServiceError("a run is in progress: the plan is shown before Start")
+        return self._contour_plan(axes, options)
+
+    def _contour_plan(self, axes: Sequence[str], options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         from .engine.interp_run import InterpolationError, make_plan, plan_to_json  # noqa: PLC0415
 
         req = TuneRequest(axes=list(axes), mode="interpolation", dry_run=True, options=dict(options or {}))
         self._check_tunable(req)
         try:
             plan = make_plan(self._pair(req.axes), self._setup.cycle_us, req.options,
-                             self._lag_feed_cap(req.axes))
+                             self._lag_feed_cap(req.axes, req.options))
         except InterpolationError as exc:
             raise BadRequest(str(exc)) from None
         return jsonable(plan_to_json(plan))
@@ -2294,7 +2510,7 @@ class AutotuneService:
                 runner = InterpolationRun(
                     self._bus, self._pair(req.axes), self._setup.cycle_us, req.options,
                     cancel=state.cancel, run_dir=run_dir, progress=progress, on_move=on_move,
-                    feed_cap=self._lag_feed_cap(req.axes),
+                    feed_cap=self._lag_feed_cap(req.axes, req.options),
                 )
                 out = runner.run()
             except Exception as exc:  # noqa: BLE001 - never lose a run to a bug
@@ -2337,6 +2553,7 @@ class AutotuneService:
                     raise BadRequest("bad parent run id")
                 if not os.path.isfile(os.path.join(self.paths.runs_dir, req.parent_run, "run.json")):
                     raise NotFound(f"no run {req.parent_run!r}")
+                self._check_retune_tightens(req)
             if any(a.busy for a in self._bus.snapshot().axes):
                 raise ServiceError("an axis is still moving")
             run_id = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + "".join(req.axes)
@@ -2354,7 +2571,8 @@ class AutotuneService:
         estimate = 0.0
         if req.mode == "interpolation":
             try:
-                estimate = self.contour_plan(req.axes, req.options)["duration_s"] * 1.3 + 2.0
+                # Before the worker starts, so this read cannot meet the run's own.
+                estimate = self._contour_plan(req.axes, req.options)["duration_s"] * 1.3 + 2.0
             except Exception:  # noqa: BLE001 - the worker reports the real refusal
                 estimate = 0.0
         for name in req.axes if req.mode != "interpolation" else []:
@@ -2375,6 +2593,57 @@ class AutotuneService:
         )
         state.thread.start()
         return run_id
+
+    PROFILE_ORDER = ("conservative", "balanced", "aggressive")  # tightest first
+    RETUNE_KEYS = tuple(opt for opt, _l, _u in feedback.LADDERS.values()) + (
+        "rest_noise_max_ratio", "rest_noise_floor_pct",
+    )
+
+    def _check_retune_tightens(self, req: TuneRequest) -> None:
+        """A re-tune (``parent_run``) may only tighten what its parent ran with.
+
+        The profile may not be looser than the parent run's. Each feedback
+        limit (feedback.LADDERS caps, the rest-noise ratio and floor) must be a
+        finite positive number no higher than the tighter of: the chosen
+        profile, the parent's profile, and the value the parent itself ran
+        with. Lower is tighter for every one of them. The server checks the
+        profile part too; this is the check that holds for every caller.
+        """
+        try:
+            with open(os.path.join(self.paths.runs_dir, req.parent_run, "run.json"), "r", encoding="utf-8") as fh:
+                parent = json.load(fh)
+        except (OSError, ValueError) as exc:
+            raise BadRequest(f"re-tune: cannot read run {req.parent_run} ({exc})") from None
+        parent_req = parent.get("request") if isinstance(parent.get("request"), dict) else {}
+        parent_profile = str(parent.get("profile") or parent_req.get("profile") or "")
+        if parent_profile not in PROFILES:
+            parent_profile = "conservative"  # unknown: assume the tightest
+        order = self.PROFILE_ORDER
+        if req.profile in order and order.index(req.profile) > order.index(parent_profile):
+            raise BadRequest(
+                f"re-tune: profile {req.profile} is looser than the parent run's ({parent_profile}). "
+                "A re-tune from feedback can only tighten."
+            )
+        defaults = {f.name: f.default for f in dataclasses.fields(OneClickConfig)}
+        mine = {**defaults, **PROFILES.get(req.profile, {})}
+        theirs = {**defaults, **PROFILES.get(parent_profile, {})}
+        ran = parent_req.get("options") if isinstance(parent_req.get("options"), dict) else {}
+        options = req.options or {}
+        for key in self.RETUNE_KEYS:
+            caps = [float(c) for c in (mine.get(key), theirs.get(key), ran.get(key))
+                    if isinstance(c, (int, float)) and not isinstance(c, bool)
+                    and math.isfinite(float(c)) and c > 0]
+            if key not in options:
+                continue
+            value = options[key]
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(float(value)) or value <= 0):
+                raise BadRequest(f"re-tune: {key} must be a positive number")
+            if caps and float(value) > min(caps) + 1e-9:
+                raise BadRequest(
+                    f"re-tune: {key} = {float(value):g} is looser than the parent run allows "
+                    f"({min(caps):g}). A re-tune from feedback can only tighten."
+                )
 
     def cancel_tune(self) -> None:
         self._h2h_cancel.set()
@@ -2411,7 +2680,10 @@ class AutotuneService:
         def raw(role: str, value: float) -> int:
             return by_key[io._roles[role]].to_raw(float(value), cpu)
 
-        differ = [r for r in lead if r in foll and raw(r, lead[r]) != raw(r, foll[r])]
+        differ = [
+            r for r in lead
+            if r in foll and io.is_writable(r) and raw(r, lead[r]) != raw(r, foll[r])
+        ]
         if not differ:
             return ""
         backup = self._save_backup(name, "pre_equalise", "both drives before their gains were made equal")
@@ -2423,6 +2695,18 @@ class AutotuneService:
         rt.writing = True
         try:
             io.equalise(values)
+        except Exception as exc:  # noqa: BLE001
+            rt.writing = False
+            try:
+                self.restore_backup(name, backup, _backup=False, _in_run=True)
+                back = "both drives are back on their own gains"
+            except Exception as rexc:  # noqa: BLE001
+                back = f"putting them back failed too ({rexc}): restore backup {backup} by hand"
+            self._log("error", f"axis {name}: making the two drives' gains equal failed: {exc}; {back}")
+            raise ServiceError(
+                f"axis {name}: making the two drives' gains equal failed ({exc}); {back}. "
+                f"Backup {backup} holds the starting values."
+            ) from exc
         finally:
             rt.writing = False
         side = axis.slave if softer is lead else axis.followers[0].slave
@@ -2562,8 +2846,8 @@ class AutotuneService:
                                 f"the two drives started with different gains; both were set to "
                                 f"the softer set before tuning. Undo goes back to {pre_equalise}."
                             )
-                            if res.status in ("failed", "cancelled"):
-                                # Nothing was kept: give each drive its own gains back.
+                            if res.status in ("failed", "cancelled", "reverted", "no_change"):
+                                # Nothing new was kept: give each drive its own gains back.
                                 try:
                                     self.restore_backup(name, pre_equalise, _backup=False, _in_run=True)
                                     res.notes.append("both drives are back on their own starting gains")

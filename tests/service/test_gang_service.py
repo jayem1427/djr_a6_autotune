@@ -249,10 +249,18 @@ def test_full_tune_ends_with_the_same_gains_on_both_sides(svc):
     assert enabled(svc)[0] and enabled(svc)[1]
 
 
+def test_arm_refuses_a_gang_whose_drives_hold_different_gains(svc):
+    wr16(svc._bus, 1, *SPEED_GAIN, rd16(svc._bus, 1, *SPEED_GAIN) + 50)
+    with pytest.raises(ServiceError, match="different gains.*Restore a backup or Undo"):
+        svc.arm("X")
+    assert not enabled(svc)[0] and not enabled(svc)[1]
+
+
 def test_different_starting_gains_are_made_equal_first_and_undo_restores_both(svc):
+    # Arm refuses a mismatched pair, so the gains part after arming.
+    svc.arm("X")
     wr16(svc._bus, 0, *SPEED_GAIN, 400)
     wr16(svc._bus, 1, *SPEED_GAIN, 250)  # the softer side
-    svc.arm("X")
     run = _tune(svc, options={"max_steps_per_phase": 2})
     res = run["summary"]["X"]
     assert gains(svc, 0) == gains(svc, 1)
@@ -356,9 +364,9 @@ def test_racking_gate_refuses_a_step_that_pulls_the_sides_apart(svc):
 
 
 def test_a_stopped_run_puts_each_drive_back_on_its_own_starting_gains(svc):
+    svc.arm("X")
     wr16(svc._bus, 0, *SPEED_GAIN, 400)
     wr16(svc._bus, 1, *SPEED_GAIN, 250)
-    svc.arm("X")
     hit = threading.Event()
     svc.subscribe(lambda e: hit.set() if e.get("type") == "tune.progress" and e.get("phase") == "speed" else None)
     run_id = svc.start_tune(TuneRequest(axes=["X"], profile="conservative"))
@@ -371,3 +379,54 @@ def test_a_stopped_run_puts_each_drive_back_on_its_own_starting_gains(svc):
     assert rd16(svc._bus, 0, *SPEED_GAIN) == 400
     assert rd16(svc._bus, 1, *SPEED_GAIN) == 250
     assert not enabled(svc)[0] and not enabled(svc)[1]
+
+
+def test_a_write_that_fails_on_one_drive_switches_the_pair_off(svc, monkeypatch):
+    svc.arm("X")
+    prof = svc._rt["X"].profile
+    real = prof.write_params
+    monkeypatch.setattr(prof, "needs_disable", lambda values: False)  # a live write
+
+    def one_side(bus, slave, values, cpu):
+        if slave == 1:
+            raise RuntimeError("SDO abort on drive 1")
+        return real(bus, slave, values, cpu)
+
+    monkeypatch.setattr(prof, "write_params", one_side)
+    key = prof.tuning.as_dict()["speed_gain_hz"]
+    with pytest.raises(ServiceError, match="drive 1"):
+        svc.write_params("X", {key: 90.0})
+    assert not enabled(svc)[0] and not enabled(svc)[1]
+    x = axis(svc)
+    assert not x["armed"] and "one drive" in x["error"]
+
+
+def test_a_failed_equalise_puts_both_drives_back_and_names_the_backup(svc, monkeypatch):
+    svc.arm("X")
+    wr16(svc._bus, 0, *SPEED_GAIN, 400)
+    wr16(svc._bus, 1, *SPEED_GAIN, 250)
+
+    def broken(self, values):
+        wr16(self.bus, 0, *SPEED_GAIN, 250)  # half done
+        raise TuneIOError("drive 1 did not answer")
+
+    monkeypatch.setattr(GangTuneIO, "equalise", broken)
+    run = _tune(svc, options={"max_steps_per_phase": 2})
+    assert run["status"] == "failed"
+    assert "pre_equalise" in run["error"] and "back on their own gains" in run["error"]
+    assert rd16(svc._bus, 0, *SPEED_GAIN) == 400
+    assert rd16(svc._bus, 1, *SPEED_GAIN) == 250
+
+
+def test_a_run_that_keeps_nothing_after_equalising_restores_each_drive(svc, monkeypatch):
+    from djr_a6_autotune.engine.tuner import OneClickResult, OneClickTuner
+
+    svc.arm("X")
+    wr16(svc._bus, 0, *SPEED_GAIN, 400)
+    wr16(svc._bus, 1, *SPEED_GAIN, 250)
+    monkeypatch.setattr(OneClickTuner, "run", lambda self: OneClickResult("X", "no_change", "nothing better", None))
+    run = _tune(svc)
+    notes = run["summary"]["X"]["notes"]
+    assert any("own starting gains" in n for n in notes), notes
+    assert rd16(svc._bus, 0, *SPEED_GAIN) == 400
+    assert rd16(svc._bus, 1, *SPEED_GAIN) == 250
