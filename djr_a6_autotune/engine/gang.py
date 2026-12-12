@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from ..contracts import Capture, Follower
+from .tracking import rest_torque_noise
 from .io import (
     PRE_S,
     POST_S,
@@ -38,6 +39,18 @@ from .io import (
 
 def _rms(x: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.square(x)))) if x.size else 0.0
+
+
+def _rest_hiss(capture: Capture, slave: int, torque_pct: np.ndarray, fs_hz: float) -> float:
+    """The tuner's rest measure (high-frequency torque noise at standstill).
+    A slow drift, such as holding against gravity, is not counted."""
+    cmd = capture.cmd.get(slave) if capture.cmd else None
+    cmd = np.zeros(torque_pct.size) if cmd is None or len(cmd) != torque_pct.size else np.asarray(cmd, dtype=float)
+    noise = rest_torque_noise(cmd, torque_pct, fs_hz)
+    if noise is None:  # too short to judge: sample-to-sample spread
+        d = np.diff(torque_pct)
+        return float(np.std(d) / np.sqrt(2.0)) if d.size else 0.0
+    return noise
 
 
 class GangTuneIO(StandaloneTuneIO):
@@ -116,8 +129,13 @@ class GangTuneIO(StandaloneTuneIO):
             self.bus.disable(self.slave)  # switches both off
             time.sleep(self.disable_settle_s)
         # A write that raises leaves the pair off: the sides may now differ.
-        result = self.profile.write_params(self.bus, self.slave, by_key, self.cpu)
-        fresult = self.profile.write_params(self.bus, self.fslave, fvalues, self.cpu)
+        # That holds for a live write too: switch the pair off before raising.
+        try:
+            result = self.profile.write_params(self.bus, self.slave, by_key, self.cpu)
+            fresult = self.profile.write_params(self.bus, self.fslave, fvalues, self.cpu)
+        except Exception:
+            self._switch_off_after_half_write(enabled and not cycle)
+            raise
         merged = {
             "written": [k for k in result["written"] if k in fresult["written"]],
             "failed": list(result["failed"])
@@ -125,7 +143,11 @@ class GangTuneIO(StandaloneTuneIO):
             "skipped": list(result.get("skipped") or []),
         }
         # Both sides must hold the same values before the pair moves again.
-        self.check_sides_match(by_key if follower_by_key is not None else None, follower_by_key)
+        try:
+            self.check_sides_match(by_key if follower_by_key is not None else None, follower_by_key)
+        except Exception:
+            self._switch_off_after_half_write(enabled and not cycle)
+            raise
         if cycle:
             try:
                 self.bus.enable(self.slave)  # switches both on
@@ -153,6 +175,15 @@ class GangTuneIO(StandaloneTuneIO):
                 )
         merged["cycled_enable"] = cycle
         return merged
+
+    def _switch_off_after_half_write(self, still_on: bool) -> None:
+        """The two sides may now hold different gains: never leave them enabled."""
+        if not still_on:
+            return
+        try:
+            self.bus.disable(self.slave)  # switches both off
+        except Exception:  # noqa: BLE001  the original error is the one to report
+            pass
 
     def equalise(self, values: Dict[str, float]) -> Dict[str, Any]:
         """Write ``values`` (role -> value) to both drives."""
@@ -243,14 +274,30 @@ class GangTuneIO(StandaloneTuneIO):
             return samples, meta
         sl = slice(None, n_window)
         fs_ = np.asarray(capture.ferr[self.fslave], dtype=float)[sl] * (self.sign * self.fsign / self.cpu)
-        if fs_.size == samples.size and _rms(fs_) > _rms(samples):
-            samples = fs_
-            meta["torque_pct"] = self.sign * self.fsign * np.asarray(
+        lead_tq = np.asarray(meta.get("torque_pct"), dtype=float)
+        foll_tq = None
+        if self.fslave in capture.torque:
+            foll_tq = self.sign * self.fsign * np.asarray(
                 self.profile.torque_pct(np.asarray(capture.torque[self.fslave], dtype=float)[sl])
             )
+        if fs_.size == samples.size and _rms(fs_) > _rms(samples):
+            samples = fs_
+            if foll_tq is not None:
+                meta["torque_pct"] = foll_tq
             meta["worse_side"] = self.fslave
         else:
             meta["worse_side"] = self.slave
+        # Rest noise: judge the louder side, whichever side gives the score.
+        pos_cmd, fs = meta.get("pos_cmd"), float(meta.get("fs_hz") or 0.0)
+        if pos_cmd is not None:
+            noise = {self.slave: rest_torque_noise(pos_cmd, lead_tq, fs)}
+            if foll_tq is not None:
+                noise[self.fslave] = rest_torque_noise(pos_cmd, foll_tq, fs)
+            known = {k: v for k, v in noise.items() if v is not None}
+            if known:
+                side = max(known, key=lambda k: known[k])
+                meta["rest_noise_pct"] = known[side]
+                meta["rest_noise_side"] = side
         rack = self.racking(capture, n_window)
         if rack is not None and rack.size:
             meta["racking_peak"] = float(np.max(np.abs(rack)))
@@ -300,7 +347,9 @@ class GangTuneIO(StandaloneTuneIO):
             self.profile.torque_pct(np.asarray(capture.torque[self.fslave], dtype=float))
         )
         t0 = np.asarray(lead["torque_pct"], dtype=float)
-        if tq.size and np.std(tq) > (np.std(t0) if t0.size else 0.0):
+        if tq.size and _rest_hiss(capture, self.slave, tq, lead["fs_hz"]) > (
+            _rest_hiss(capture, self.slave, t0, lead["fs_hz"]) if t0.size else 0.0
+        ):
             return {
                 "ferr": np.asarray(capture.ferr[self.fslave], dtype=float) * (self.sign * self.fsign / self.cpu),
                 "torque_pct": tq,

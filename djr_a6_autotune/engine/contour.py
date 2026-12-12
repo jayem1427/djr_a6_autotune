@@ -231,19 +231,18 @@ def circle_path(
     else:
         x, y, centre = sx * b, sy * a, [0.0, sy * radius]
     cx, cy = centre
-    k = max(1, s.size // 8)
-
-    def sense() -> float:  # > 0 counter-clockwise in the x, y plane
-        return (x[k] - cx) * (y[2 * k] - y[k]) - (y[k] - cy) * (x[2 * k] - x[k])
-
-    if (sense() < 0) != bool(clockwise):
-        # A mirrored axis or the swap turned it the other way: mirror the
-        # across axis (symmetric about the start), which flips the sense only.
+    # The sense is decided from the geometry, not sampled from the path
+    # (a sample can sweep more than half a turn on a long circle). Built
+    # with the centre on the first axis and both signs +1, the circle turns
+    # as asked. One mirrored sign reverses it, and so does putting the
+    # centre on the second axis (the swap of x and y).
+    if (sx * sy < 0) != (centre_axis == 1):
+        # Mirror the across axis (symmetric about the start): it flips the sense back.
         if centre_axis == 0:
             y = -y
         else:
             x = -x
-    turned = sense()
+    turned = -1.0 if clockwise else 1.0
     windows: List[List[int]] = []
     if scored_turns > 0:
         i0 = int(np.searchsorted(s, quarter, side="left"))
@@ -384,6 +383,13 @@ def fit_stop_room(
 # ---------------------------------------------------------------------------
 
 
+# Two feeds within this fraction of each other count as the same feed.
+SAME_FEED_REL = 0.05
+# The diagonal error is checked for growing in step with the feed only when
+# the fastest scored feed is at least this many times the slowest.
+LINEARITY_MIN_SPAN = 1.5
+
+
 def build_plan(
     axis_a: AxisSetup,
     axis_b: AxisSetup,
@@ -479,9 +485,24 @@ def build_plan(
     # trace the same points, so one creep turn covers both.
     for name, maker, _ in shapes[:3]:
         add(name, maker(0), top / CREEP_DIVISOR, True)
+    kept: List[Tuple[float, float]] = []
     for factor in factors:
+        start = len(moves)
         for name, maker, _ in shapes:
             add(name, maker(scored_turns), feed * factor, False)
+        # The feed the report goes by: the diagonals' (contour_report, nominal).
+        diag_feeds = [float(m.meta["feed"]) for m in moves[start:] if m.meta.get("kind") == "diagonal"]
+        ran = float(np.mean(diag_feeds)) if diag_feeds else max(float(m.meta["feed"]) for m in moves[start:])
+        same = next((f for f, r in kept if abs(ran - r) <= SAME_FEED_REL * max(ran, r)), None)
+        if same is not None:
+            # The axis limits lowered it to a feed already measured: it adds nothing.
+            del moves[start:]
+            notes.append(
+                f"Feed x{factor:g} dropped: the axis limits bring it to the same feed as x{same:g}."
+            )
+            continue
+        kept.append((factor, ran))
+    factors = [f for f, _ in kept]
     box = {}
     for i, axis in enumerate((axis_a, axis_b)):
         lo = min(m.meta["room"]["axes"][i]["need"][0] for m in moves)
@@ -604,7 +625,10 @@ def measure_move(
         ccx, ccy = (float(v) for v in meta["centre"])
         radius = float(meta["radius"])
         r_err = np.hypot(px - ccx, py - ccy) - radius
-        phi = np.arctan2(cy_ - ccy, cx_ - ccx)  # commanded angle: no bias from the error itself
+        # Measured angle: radius and angle of the same point. Against the
+        # commanded angle a lag along the path would turn the ellipse, one
+        # way for each direction, and read as a lag mismatch.
+        phi = np.arctan2(py - ccy, px - ccx)
         e, p = r_err[idx], phi[idx]
         basis = np.column_stack([np.ones_like(p), np.cos(p), np.sin(p), np.cos(2 * p), np.sin(2 * p)])
         coef, *_ = np.linalg.lstsq(basis, e, rcond=None)
@@ -707,7 +731,16 @@ def contour_report(results: Sequence[Dict[str, Any]], axes: Sequence[str] = ("X"
                 row["geometry_ellipse"] = 0.5 * math.hypot(sc, ss)
         report["feeds"].append(row)
     pts = [(row["feed"], row["diagonal_shift"]) for row in report["feeds"] if "diagonal_shift" in row]
-    if len(pts) >= 2:
+    feeds_seen = sorted(p[0] for p in pts)
+    distinct = [f for i, f in enumerate(feeds_seen) if i == 0 or f > feeds_seen[i - 1] * (1 + SAME_FEED_REL)]
+    spread_ok = len(distinct) >= 2 and distinct[-1] >= LINEARITY_MIN_SPAN * distinct[0] > 0
+    lin_note = ""
+    if len(pts) >= 2 and not spread_ok:
+        lin_note = (
+            "The feeds were too close together to tell whether the diagonal error grows with the feed"
+            f" (it needs the fastest at least {LINEARITY_MIN_SPAN:g} x the slowest)."
+        )
+    if len(pts) >= 2 and spread_ok:
         f = np.array([p[0] for p in pts])
         s = np.array([p[1] for p in pts])
         slope = float(np.sum(f * s) / np.sum(f * f))  # line through zero
@@ -740,6 +773,8 @@ def contour_report(results: Sequence[Dict[str, Any]], axes: Sequence[str] = ("X"
                 f"the lag difference predicts {_um(top['predicted_shift'])}."
             )
     lin = report["linearity"]
+    if lin_note:
+        summary.append(lin_note)
     if lin is not None:
         summary.append(
             "The diagonal error grows in step with the feed, as a lag difference does."

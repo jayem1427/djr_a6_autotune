@@ -14,6 +14,11 @@ and a set much noisier than the start cannot win: the same rule as the
 tuner's rest-noise gate, ``max(ratio x the start's noise, floor)``, with the
 conservative profile's numbers unless the caller gives others.
 
+The bar is set by the quietest set measured, the start included, not by the
+set on the drive alone: right after a tune the set on the drive is often the
+one that rang, and it must not judge itself. On top of that no set louder
+than ``NOISE_CEILING_PCT`` can win, even when every set is that loud.
+
 The services supply three callables, so the real service and the simulator
 share this file:
 
@@ -31,6 +36,10 @@ METRIC_KEYS = ("score", "ferr_rms", "ferr_peak", "torque_peak_pct", "ms", "rest_
 REFERENCE_MOVES = 2  # moves on the starting gains when they are not a candidate themselves
 VERDICT_RANK = {"stable": 0, "hf": 1, "ringing": 2, "fault": 3}
 MAX_CANDIDATES = 4
+# Standstill torque noise (% rated) above which no set can win. Field data
+# (issue 2): quiet axes 0.25 to 0.6 %, "a little ringing" about 0.8 to 1 %,
+# audible ringing 1.4 to 3 %. A first guess from one mill.
+NOISE_CEILING_PCT = 1.5
 
 
 def _mean(values: Sequence[float]) -> Optional[float]:
@@ -50,12 +59,21 @@ def summarise(moves: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {"metrics": metrics, "spread": spread, "n": len(scores), "verdict": worst, "why": why or ""}
 
 
-def noise_limit(reference_pct: Optional[float], ratio: float, floor_pct: float) -> Optional[float]:
+def noise_limit(reference_pct: Optional[float], ratio: float, floor_pct: float,
+                ceiling_pct: float = NOISE_CEILING_PCT) -> Optional[float]:
     """Loudest standstill torque noise a candidate may have, in % of rated torque.
-    None when the gate is off (ratio <= 0) or the start's noise is unknown."""
+    None when the gate is off (ratio <= 0) or no noise reading is known."""
     if ratio <= 0 or reference_pct is None:
         return None
-    return max(ratio * reference_pct, floor_pct)
+    limit = max(ratio * reference_pct, floor_pct)
+    if ceiling_pct and ceiling_pct > 0:
+        limit = min(limit, max(ceiling_pct, floor_pct))
+    return limit
+
+
+def quietest(*values: Optional[float]) -> Optional[float]:
+    vals = [float(v) for v in values if v is not None and math.isfinite(float(v)) and float(v) >= 0]
+    return min(vals) if vals else None
 
 
 def decide(
@@ -63,11 +81,15 @@ def decide(
     reference_noise_pct: Optional[float] = None,
     noise_ratio: float = 3.0,
     noise_floor_pct: float = 0.9,
+    noise_ceiling_pct: float = NOISE_CEILING_PCT,
 ) -> Dict[str, Any]:
     """Pick the winner by score among the candidates that stayed stable and
-    are not much noisier at standstill than the start. Marks the refused rows
-    (``too_loud``: the reason, or "")."""
-    limit = noise_limit(reference_noise_pct, noise_ratio, noise_floor_pct)
+    are not much noisier at standstill than the quietest set measured (the
+    start included), and not above the absolute ceiling. Marks the refused
+    rows (``too_loud``: the reason, or "")."""
+    if noise_ratio > 0:
+        reference_noise_pct = quietest(reference_noise_pct, *[r["metrics"].get("rest_noise_pct") for r in rows])
+    limit = noise_limit(reference_noise_pct, noise_ratio, noise_floor_pct, noise_ceiling_pct)
     loud: List[Dict[str, Any]] = []
     for r in rows:
         noise = r["metrics"].get("rest_noise_pct")
@@ -75,7 +97,7 @@ def decide(
         if limit is not None and noise is not None and noise > limit + 1e-9:
             r["too_loud"] = (
                 f"torque noise at standstill {noise:.2f} % against {reference_noise_pct:.2f} % "
-                f"at the start (limit {limit:.2f} %)"
+                f"for the quietest set (limit {limit:.2f} %)"
             )
             loud.append(r)
     out = _pick([r for r in rows if not r["too_loud"]], len(rows))
@@ -91,7 +113,7 @@ def decide(
     elif loud:
         out["reason"] += " Refused as too noisy at standstill: " + ", ".join(r["label"] for r in loud) + "."
     if limit is None:
-        out["reason"] += " Noise at standstill was not judged (no reading for the start)."
+        out["reason"] += " Noise at standstill was not judged (no reading)."
     return out
 
 
@@ -213,6 +235,9 @@ def run_compare(
     verdict = decide(measured, ref_noise, noise_ratio, noise_floor_pct) if len(measured) == len(rows) else {
         "winner": None, "clear": False, "reason": "Not every candidate was measured.",
         "noise_limit_pct": noise_limit(ref_noise, noise_ratio, noise_floor_pct), "reference_noise_pct": ref_noise}
+    verdict["start_noise_pct"] = (_mean([m.get("metrics", {}).get("rest_noise_pct") for m in start_moves])
+                                  if reference is None else
+                                  next(r["metrics"].get("rest_noise_pct") for r in rows if r["id"] == reference))
     return {"axis": axis, "repeats": repeats, "start_id": start_id, "reference": reference or "start",
             "candidates": rows, "error": error, **verdict}
 

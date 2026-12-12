@@ -341,7 +341,7 @@
             </article>
           {/each}
         </div>
-        <p class="small muted">Lower is better for score and following error. Means of {res.candidates[0].n} scored moves each; ± is the move-to-move scatter of the score. Percentages are against A.{#if res.noise_limit_pct != null} A set noisier at standstill than {trim(res.noise_limit_pct, 2)} % cannot win (the start had {trim(res.reference_noise_pct ?? 0, 2)} %).{/if} Nothing above a few hundred hertz is heard, so listen to the winner before you trust it.{#if res.files} Moves saved in <code>{res.files}</code>.{/if}</p>
+        <p class="small muted">Lower is better for score and following error. Means of {res.candidates[0].n} scored moves each; ± is the move-to-move scatter of the score. Percentages are against A.{#if res.noise_limit_pct != null} A set noisier at standstill than {trim(res.noise_limit_pct, 2)} % cannot win (the quietest set had {trim(res.reference_noise_pct ?? 0, 2)} %).{/if} Nothing above a few hundred hertz is heard, so listen to the winner before you trust it.{#if res.files} Moves saved in <code>{res.files}</code>.{/if}</p>
       </section>
     {/if}
   {/if}

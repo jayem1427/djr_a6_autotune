@@ -80,15 +80,15 @@
       const settle = /settle|backoff/.test(m.label);
       text(ctx, trim(scores[i], 1), x, y - 12, VERDICT_COLOR[m.verdict] ?? C.ink, FONT(11), 'center');
       // The step number, on every step: it is what people quote.
-      const no = m.step ?? i + 1;
-      const mk = marks?.[no];
+      const no = m.step === null ? null : (m.step ?? i + 1);
+      const mk = no === null ? undefined : marks?.[no];
       if (mk) {
         const col = mk.kind === 'fine' ? C.stable : C.ringing;
         ctx.fillStyle = col;
         ctx.fillRect(x - 11, b.y + b.h + 4, 22, 14);
-        text(ctx, String(no), x, b.y + b.h + 15, C.screen, FONT(11, true), 'center');
+        text(ctx, String(no ?? '-'), x, b.y + b.h + 15, C.screen, FONT(11, true), 'center');
         if (mk.kind !== 'fine' && mk.severity === 'bad') { ctx.strokeStyle = C.ink; ctx.lineWidth = 1.5; ctx.strokeRect(x - 12.5, b.y + b.h + 2.5, 25, 17); }
-      } else text(ctx, String(no), x, b.y + b.h + 15, C.ink, FONT(11), 'center');
+      } else text(ctx, String(no ?? '-'), x, b.y + b.h + 15, C.ink, FONT(11), 'center');
       const g = key_ ? gainValue(key_, m.gains?.[key_]) : '';
       if (g && (!dense || i % 2 === 0 || i === steps.length - 1)) text(ctx, g, x, b.y + b.h + 30, settle ? C.ink : C.dim, FONT(11, settle), 'center');
       if (settle) text(ctx, 'settled', x, b.y + b.h + 43, C.ink, FONT(10), 'center');
@@ -130,9 +130,10 @@
 
   function describe(m: Measurement, i: number) {
     const g = key_ ? `${gainLabel(key_)[0]} ${gainValue(key_, m.gains?.[key_])} ${gainLabel(key_)[1]}`.trim() : stepName(m.label);
-    const mk = marks?.[m.step ?? i + 1];
+    const no = m.step === null ? null : (m.step ?? i + 1);
+    const mk = no === null ? undefined : marks?.[no];
     const said = !mk ? '' : mk.kind === 'fine' ? ', marked: sounded fine' : `, marked: rang${mk.severity === 'bad' ? ', bad' : ''}`;
-    return `Step ${m.step ?? i + 1}${said}, ${g}, score ${trim((m.metrics?.score ?? 0) * 1000, 1)} ${errUnit(unit)}, ${VERDICT_TEXT[m.verdict] ?? m.verdict}`;
+    return `${no === null ? 'Unnumbered step' : `Step ${no}`}${said}, ${g}, score ${trim((m.metrics?.score ?? 0) * 1000, 1)} ${errUnit(unit)}, ${VERDICT_TEXT[m.verdict] ?? m.verdict}`;
   }
 </script>
 

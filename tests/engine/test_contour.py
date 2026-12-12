@@ -211,7 +211,9 @@ def test_plan_order_feeds_and_box():
     names = [m.meta["name"] for m in plan["moves"]]
     assert names[:3] == ["diagonal +45 creep", "diagonal -45 creep", "circle ccw creep"]
     assert names[3:7] == ["diagonal +45", "diagonal -45", "circle ccw", "circle cw"]
-    assert len(names) == 3 + 4 * 3
+    # x2 is dropped: on an 8 mm stroke the diagonal cannot go faster than at x1
+    assert len(names) == 3 + 4 * 2
+    assert any("Feed x2 dropped" in n for n in plan["notes"])
     assert plan["stroke"] == 8.0 and plan["radius"] == 4.0
     creep = plan["moves"][:3]
     assert all(m.meta["creep"] and m.meta["windows"] == [] for m in creep)
@@ -219,7 +221,7 @@ def test_plan_order_feeds_and_box():
     for m in creep:
         assert m.meta["feed"] <= top / 10.0 * 1.001
     factors = [m.meta["feed_factor"] for m in plan["moves"][3:]]
-    assert factors == [1.0] * 4 + [0.5] * 4 + [2.0] * 4
+    assert factors == [1.0] * 4 + [0.5] * 4
     for m in plan["moves"]:
         at_rest_on_start(m)
         assert m.meta["room"]["fits"]
@@ -372,3 +374,56 @@ def test_report_flags_an_error_that_is_not_proportional_to_feed():
     report = contour_report(rows)
     assert report["linearity"]["proportional"] is False
     assert contour_report([])["summary"][0] == "Nothing was scored."
+
+
+def test_ellipse_is_fitted_against_the_measured_angle_so_lag_does_not_turn_it():
+    # Both axes lag the same angle along the path, and X has a scale error.
+    # The ellipse stays on the X axis in both directions: no lag mismatch.
+    eps, R, delta = 0.001, 10.0, 0.1
+    res = []
+    for cw in (False, True):
+        p = circle_path(R, 30.0, A, J, DT, clockwise=cw)
+        cx, cy = p.meta["centre"]
+        ang = np.arctan2(p.y - cy, p.x - cx) + (delta if cw else -delta)  # behind the command
+        rad = np.hypot(p.x - cx, p.y - cy)
+        lx, ly = cx + rad * np.cos(ang), cy + rad * np.sin(ang)
+        res.append(measure_move(p.meta, p.x, p.y, cx + (lx - cx) * (1 + eps), ly, DT))
+    for r in res:
+        assert min(r["ellipse"]["angle_deg"], 180.0 - r["ellipse"]["angle_deg"]) < 1.0
+    row = contour_report(res)["feeds"][0]
+    assert row["lag_ellipse"] < 0.05 * row["geometry_ellipse"]
+
+
+def test_linearity_needs_distinct_feeds_that_span_enough():
+    def rows(feeds):
+        return [{"scored": True, "kind": "diagonal", "feed": f, "feed_factor": i, "contour_peak": 0.01,
+                 "contour_rms": 0.01, "shift": 0.01, "predicted_shift": 0.0, "tau": [0.0, 0.0]}
+                for i, f in enumerate(feeds)]
+    for feeds in ((40.0, 40.0, 40.0), (40.0, 50.0)):  # lowered to one feed; or too close together
+        report = contour_report(rows(feeds))
+        assert report["linearity"] is None, feeds
+        assert any("feeds were too close" in s for s in report["summary"])
+    assert contour_report(rows((20.0, 40.0)))["linearity"] is not None
+
+
+def test_plan_drops_a_feed_factor_that_ends_up_at_the_same_feed():
+    slow = dict(max_vel=50.0)
+    plan = build_plan(axis("X", 0, travel_pos=30.0, **slow), axis("Y", 1, travel_neg=30.0, travel_pos=30.0, **slow),
+                      {"stroke": 24.0, "feed": 40.0, "feed_factors": [1.0, 2.0, 4.0]})
+    scored = [m for m in plan["moves"] if not m.meta["creep"]]
+    factors = sorted({m.meta["feed_factor"] for m in scored})
+    assert factors == [1.0, 2.0]  # 4 x ran at the same feed as 2 x
+    assert plan["feed_factors"] == [1.0, 2.0]
+    assert any("same feed" in n for n in plan["notes"])
+
+
+@pytest.mark.parametrize("scored_turns", [2, 3, 4, 5])
+def test_circle_direction_holds_for_three_to_six_turns_and_every_mirror(scored_turns):
+    for cw in (False, True):
+        for centre_axis in (0, 1):
+            for signs in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+                p = circle_path(2.0, 40.0, A, J, DT, cw, scored_turns, centre_axis, signs)
+                cx, cy = p.meta["centre"]
+                area = np.sum((p.x[:-1] - cx) * np.diff(p.y) - (p.y[:-1] - cy) * np.diff(p.x))
+                assert bool(area < 0) is cw, (cw, centre_axis, signs)
+                assert p.meta["clockwise"] is cw

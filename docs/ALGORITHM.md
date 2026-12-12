@@ -411,7 +411,9 @@ in frequency still raises the number.
 position gain or integral step whose rest noise is above
 max(ratio × baseline, floor) is refused, and that ladder stops one step
 lower. Conservative: 3 × and 0.9 %. Balanced: 5 × and 1.5 %. Aggressive: 8 ×
-and 2.5 %. `rest_noise_max_ratio = 0` switches it off.
+and 2.5 %. `rest_noise_max_ratio = 0` switches it off. A re-tune from
+feedback adds `rest_noise_max_pct`, a fixed cap in %: the limit is then the
+lower of the two, so it does not grow when the next baseline is louder.
 
 These numbers come from one mill and one evening. They are a first guess
 and need more machines. The noise of every step is in the journal
@@ -438,15 +440,20 @@ softer set: the one from the drive with the lower speed gain, and the
 tighter of the two 0x6065 windows. It takes a backup of both drives before,
 the summary says so, and Undo goes back to that backup.
 
-Each move is scored on the worse side (higher following error RMS), and the
-torque that is judged for rest noise is from the side that is louder at
-rest. Each move also records its **racking**: how far the two sides moved
+Each move is scored on the worse side (higher following error RMS). Rest
+noise is measured on both sides' torque and the louder one is judged,
+whichever side gave the score. The standstill check before a run does the
+same, with the same measure. If a parameter write lands on one drive and
+fails on the other while the pair is enabled, both drives are switched off
+before the error is reported. Each move also records its **racking**: how far the two sides moved
 apart during the move, peak and RMS, in axis units.
 
 **The gate.** The baseline's racking peak is measured with the baseline
 repeats. A step whose racking peak is above
-baseline + max(2 × spread, ratio × baseline, floor) is refused like an
-unstable one, and that ladder stops one step lower. Ratio 0.5, floor
+baseline + max(2 × spread, ratio × baseline, floor) is refused like a step
+that is too loud at rest: it is put back and that ladder stops one step
+lower. It is not ringing, so no notch is tried and no margin back-off is
+taken. Ratio 0.5, floor
 0.002 mm, in every profile. `racking_gate_ratio = 0` switches it off. The
 real-time core still stops the bus at the axis' `racking_limit`, and halves
 that limit during the slow travel check.
@@ -544,7 +551,9 @@ instead.
 final per-cycle targets and must stay under 80 % of that axis' limits. A
 circle adds v²/R of acceleration and v³/R² of jerk, so a feed that does not
 fit is lowered, and the run says so. On a short stroke the double feed is
-often not reachable; the move then runs at what it can reach.
+often not reachable; the move then runs at what it can reach. A feed factor
+that ends up within 5 % of a feed already in the plan is dropped, with a
+note.
 
 **Room to stop.** A stop mid-path ramps each axis down on its own, so the
 tool leaves the path. From every sample each axis needs v²/(2a) more in the
@@ -561,9 +570,9 @@ same capture rows):
 | Contour error, peak and RMS | Distance from the measured point to the commanded path. Needs no time alignment between axes | The headline |
 | Lag time per axis, τ | Mean following error at steady speed / axis speed, on the diagonals | Which axis is ahead |
 | Diagonal shift vs prediction | Mean sideways offset per leg, next to v × \|τx − τy\| / 2 | Whether lag explains the error |
-| Linearity | Shift against feed, line through zero | A lag difference grows in step with the feed. Anything else does not |
+| Linearity | Shift against feed, line through zero. Only when the fastest feed is at least 1.5 × the slowest; otherwise none, with a note | A lag difference grows in step with the feed. Anything else does not |
 | Mean radius error | Constant term of the fit below | Both axes too slow for this feed: the circle shrinks |
-| Ellipse | Least-squares fit of the 2nd harmonic of radial error against angle | Size and direction of the out-of-round |
+| Ellipse | Least-squares fit of the 2nd harmonic of radial error against the measured angle (against the commanded angle, a lag along the path would turn it) | Size and direction of the out-of-round |
 | Clockwise minus counter-clockwise | Half the difference of the two ellipses, and half their sum | Lag mismatch flips with direction (ellipse at 45°). Scale or geometry does not (ellipse on the axes) |
 | Reversal spikes | Largest radial error, harmonics removed, within ±5° of each quadrant point | Friction at reversal. Reported only |
 
@@ -591,7 +600,8 @@ until this measurement has been checked on the machine.
 The tuner hears only what a 1 kHz capture holds. A person at the machine hears
 more. After a run you can mark any step: **This rang** (slight, or bad) or
 **Sounded fine**. Each step has a number on the ladder: the number of its
-capture file (`12_speed_178.8hz.csv` is step 12). Marks are saved in the run
+capture file (`12_speed_178.8hz.csv` is step 12). A step with no capture file has
+no number and cannot be marked; the steps after it keep theirs. Marks are saved in the run
 folder as `feedback.json`. They never change what the engine recorded.
 
 A mark becomes limits for the next run through fixed rules
@@ -599,10 +609,10 @@ A mark becomes limits for the next run through fixed rules
 
 | Rule | What it does |
 |---|---|
-| A, ceiling | The gain the marked step raised (speed gain, position gain or speed feedforward filter) gets a ceiling. Slight: the value at the last earlier step that is not marked. Bad: the profile's margin times the marked step's value, if that is lower |
-| B, noise | The marked step's torque noise at rest, times 0.8, becomes the rest-noise limit (written as a ratio to the run's baseline, and the floor comes down with it so the limit binds). Never looser than the profile. Never tighter than a step you marked fine |
+| A, ceiling | The gain the marked step raised (speed gain, position gain or speed feedforward filter) gets a ceiling. Slight: the value at the last earlier step that is not marked. Bad: the profile's margin times the marked step's value, if that is lower. A step that raised no gain (verify, notch, feedforward): each gain is held below the last step that raised it to the value still in effect, and a note names those steps. A ceiling is sent even when the profile already stops there, in case the profile changes |
+| B, noise | The marked step's torque noise at rest, times 0.8, becomes a fixed limit in % (`rest_noise_max_pct`). The tuner uses the lower of it and the profile's own limit, so it only tightens and does not move with the next baseline. If a step you marked fine measured more than that, rest noise cannot tell the two apart: no noise limit, with a note |
 | Blind | If the marked step's rest noise is under 1.5 x the baseline, the tuner did not measure what you heard. Only rule A applies, and the app says "the tuner cannot see this sound" |
-| D, tighten only | A limit looser than the profile is dropped with a note |
+| D, tighten only | A ceiling is never above the profile's cap. The Tune screen keeps the parent run's profile for a re-tune; with another profile the limits are not used |
 
 **Re-tune below step N** opens Tune with these limits listed in plain words.
 The at-the-machine tick and Start are the same as for any run; nothing is
