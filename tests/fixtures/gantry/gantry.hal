@@ -1,0 +1,15 @@
+# Synthetic gantry HAL for the import tests (see gantry.ini).
+loadrt trivkins coordinates=XYYZ kinstype=BOTH
+
+net x-pos-cmd  joint.0.motor-pos-cmd => lcec.0.0.pos-cmd
+net x-pos-fb   lcec.0.0.pos-fb => joint.0.motor-pos-fb
+net y1-pos-cmd joint.1.motor-pos-cmd => lcec.0.1.pos-cmd
+net y1-pos-fb  lcec.0.1.pos-fb => joint.1.motor-pos-fb
+net y2-pos-cmd joint.2.motor-pos-cmd => lcec.0.2.pos-cmd
+net y2-pos-fb  lcec.0.2.pos-fb => joint.2.motor-pos-fb
+net z-pos-cmd  joint.3.motor-pos-cmd => lcec.0.3.pos-cmd
+net z-pos-fb   lcec.0.3.pos-fb => joint.3.motor-pos-fb
+
+# One limit switch at each end of the beam, each on its own drive's DI5.
+net y1-lim lcec.0.1.di-5 => joint.1.neg-lim-sw-in joint.1.pos-lim-sw-in
+net y2-lim lcec.0.2.di-5 => joint.2.neg-lim-sw-in joint.2.pos-lim-sw-in

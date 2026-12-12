@@ -182,6 +182,9 @@
       <span class="m">torque <b class="num">{num(current.metrics.torque_peak_pct, 0)}</b><span class="unit">%</span></span>
       <span class="m">Ms <b class="num">{num(current.metrics.ms, 2)}</b></span>
     {/if}
+    {#if current.metrics.racking_peak != null}
+      <span class="m" title="Largest gap between the two drives during this move">racking <b class="num">{num(current.metrics.racking_peak * 1000, 1)}</b><span class="unit">{errUnit(u)}</span></span>
+    {/if}
   {/if}
 {/snippet}
 

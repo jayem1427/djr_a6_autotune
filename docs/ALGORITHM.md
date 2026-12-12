@@ -423,6 +423,37 @@ back, and the journal says "back to ..." with the noise. Compare and engine
 head to head use it too, with the conservative numbers
 ([COMPARE.md](COMPARE.md)).
 
+## Ganged axes: one set of gains, and the racking gate
+
+On a gantry (one axis, two drives) both drives always get the same gains.
+Two motors on one beam with different loops fight each other through the
+beam. Every write goes to both drives and both are read back. If the two
+hold different values afterwards, for any tuning value and not only the one
+just written, the step stops with an error and the run puts back its
+baseline. That also catches a value changed on one drive while the tune
+runs.
+
+If the two drives start with different gains, the tuner first gives both the
+softer set: the one from the drive with the lower speed gain, and the
+tighter of the two 0x6065 windows. It takes a backup of both drives before,
+the summary says so, and Undo goes back to that backup.
+
+Each move is scored on the worse side (higher following error RMS), and the
+torque that is judged for rest noise is from the side that is louder at
+rest. Each move also records its **racking**: how far the two sides moved
+apart during the move, peak and RMS, in axis units.
+
+**The gate.** The baseline's racking peak is measured with the baseline
+repeats. A step whose racking peak is above
+baseline + max(2 × spread, ratio × baseline, floor) is refused like an
+unstable one, and that ladder stops one step lower. Ratio 0.5, floor
+0.002 mm, in every profile. `racking_gate_ratio = 0` switches it off. The
+real-time core still stops the bus at the axis' `racking_limit`, and halves
+that limit during the slow travel check.
+
+These numbers are a first guess from the simulator's gantry (`sim://gantry`,
+a 90 Hz twist mode). No real gantry has been tuned with it yet.
+
 ## Torque filter
 
 The torque filter (C01.03) smooths the torque command. A filter close to the
@@ -605,6 +636,8 @@ It trades efficiency for being easy to follow in a log and easy to stop.
 - Overshoot limits: 3 µm, and 25 % of the lag during the first pass.
 - Feedforward filter search range, 100 to 1250 Hz.
 - Verify back-off of 25 %.
+- The racking gate's ratio 0.5 and floor 0.002 mm, and the softer-set rule
+  for gantry drives that start apart.
 
 ## Changes this page argues for
 

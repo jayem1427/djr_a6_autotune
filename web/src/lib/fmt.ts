@@ -62,9 +62,11 @@ export const METRIC_ROWS: { key: keyof Metrics & string; label: string; err?: bo
   { key: 'ferr_rms', label: 'Following error, RMS', err: true, digits: 2 },
   { key: 'torque_peak_pct', label: 'Torque, peak', unit: '%', digits: 1 },
   { key: 'ms', label: 'Sensitivity peak Ms', unit: '', digits: 2 },
+  // Ganged axes only: the largest gap between the two drives during the move.
+  { key: 'racking_peak', label: 'Racking, peak', err: true, digits: 1 },
 ];
 
-const METRIC_KEYS = new Set(['ferr_rms', 'ferr_peak', 'torque_peak_pct', 'ms', 'score']);
+const METRIC_KEYS = new Set(['ferr_rms', 'ferr_peak', 'torque_peak_pct', 'ms', 'score', 'racking_peak', 'racking_rms']);
 
 /** before/after may be {gains, metrics} or one flat object: accept both. */
 export function splitSide(side: any): { gains: Record<string, number>; metrics: Metrics } {

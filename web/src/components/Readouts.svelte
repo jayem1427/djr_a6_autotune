@@ -6,6 +6,7 @@
 
   function word(a: AxisState): [string, string] {
     if (a.fault) return ['fault', 'bad'];
+    if (a.gang?.fault) return ['2nd drive fault', 'bad'];
     if (live.status?.tune.running && live.tune?.progress[a.name] && !live.tune.finished) return ['tuning', 'busy'];
     if (a.busy) return ['moving', 'busy'];
     if (a.armed) return ['armed', 'ok'];
@@ -40,6 +41,11 @@
         <dl class="num">
           <div><dt>err</dt><dd>{a.armed ? num(a.ferr * 1000, 1, true) : '--'}<span class="unit">{errUnit(u)}</span></dd></div>
           <div><dt>trq</dt><dd>{a.armed ? num(a.torque_pct, 1, true) : '--'}<span class="unit">%</span></dd></div>
+          {#if a.gang}
+            <div title="Racking: how far the second drive (drive {a.gang.slave}) is from the first. The bus stops at {num(a.gang.racking_limit * 1000, 0)} {errUnit(u)}.">
+              <dt>rck</dt><dd>{a.gang.racking != null ? num(a.gang.racking * 1000, 1, true) : '--'}<span class="unit">{errUnit(u)}</span></dd>
+            </div>
+          {/if}
         </dl>
         <div class="lims" title="Limit inputs">
           <span class="lamp red" class:on={a.limits.neg}></span><span class="sg">&minus;</span>

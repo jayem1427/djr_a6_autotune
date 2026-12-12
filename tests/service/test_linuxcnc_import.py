@@ -114,7 +114,7 @@ def test_missing_scale_is_called_out(tmp_path):
     assert any("counts per unit NOT found" in w for w in result.warnings)
 
 
-def test_gantry_joints_get_unique_names(tmp_path):
+def test_gantry_joints_become_one_axis_with_two_drives(tmp_path):
     path = _write(
         tmp_path,
         """
@@ -130,7 +130,9 @@ def test_gantry_joints_get_unique_names(tmp_path):
         SCALE = 1000
         """,
     )
-    assert [a.name for a in import_ini(path).setup.axes] == ["X", "Y", "Y2"]
+    setup = import_ini(path).setup
+    assert [a.name for a in setup.axes] == ["X", "Y"]
+    assert [(f.slave, f.direction) for f in setup.axes[1].followers] == [(2, 1)]
 
 
 def test_bad_files_are_clean_errors(tmp_path):
@@ -150,8 +152,8 @@ def test_find_configs_offers_machine_inis_only(tmp_path):
     from djr_a6_autotune.linuxcnc_import import find_configs
 
     found = find_configs(os.path.dirname(os.path.dirname(MILL_INI)))
-    assert [f["name"] for f in found] == ["ethercat_mill"]
-    assert found[0]["path"] == MILL_INI
+    assert sorted(f["name"] for f in found) == ["ethercat_mill", "gantry"]  # gantry: synthetic fixture
+    assert next(f for f in found if f["name"] == "ethercat_mill")["path"] == MILL_INI
 
     # a tool table or stray INI is not a machine config
     (tmp_path / "junk").mkdir()

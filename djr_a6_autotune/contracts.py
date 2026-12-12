@@ -216,6 +216,21 @@ class MotionBus(Protocol):
 
 
 @dataclass
+class Follower:
+    """The second drive of a ganged axis (a gantry with a motor on each side).
+
+    It gets the same target as the axis' own drive, times ``direction``
+    relative to it (mirrored motors: -1). Its limit inputs are on its own
+    drive unless ``source_slave`` says otherwise, with sides in that drive's
+    counts, the same convention as the axis' own inputs.
+    """
+
+    slave: int
+    direction: int = 1  # +1 or -1, relative to the axis' own drive
+    limit_inputs: List[LimitInput] = field(default_factory=list)
+
+
+@dataclass
 class AxisSetup:
     name: str  # "X", "Y", "Z", "A", ... unique
     slave: int
@@ -236,6 +251,11 @@ class AxisSetup:
     # Motor datasheet, for measuring the load inertia (engine/serval.py); 0 = unknown
     motor_rated_torque_nm: float = 0.0
     motor_rotor_inertia_kgm2: float = 0.0
+    # Ganged axis: a second drive on the same axis (at most one). Empty for a
+    # normal axis. The two sides may drift apart by at most racking_limit
+    # (axis units) before the core stops both.
+    followers: List[Follower] = field(default_factory=list)
+    racking_limit: float = 0.2
 
 
 @dataclass

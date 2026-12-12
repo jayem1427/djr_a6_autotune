@@ -43,6 +43,7 @@ from .contracts import (
     AxisSnapshot,
     BusSnapshot,
     Event,
+    Follower,
     LimitInput,
     MachineSetup,
     MotionBus,
@@ -193,6 +194,13 @@ def setup_from_dict(data: Dict[str, Any]) -> MachineSetup:
             LimitInput(**_pick(LimitInput, li)) for li in raw.get("limit_inputs") or []
         ]
         fields_["stimulus"] = dict(raw.get("stimulus") or {})
+        fields_["followers"] = [
+            Follower(**{
+                **_pick(Follower, f),
+                "limit_inputs": [LimitInput(**_pick(LimitInput, li)) for li in f.get("limit_inputs") or []],
+            })
+            for f in raw.get("followers") or []
+        ]
         axes.append(AxisSetup(**fields_))
     top = _pick(MachineSetup, data)
     top["axes"] = axes
@@ -248,6 +256,15 @@ def validate_setup(setup: MachineSetup) -> List[str]:
     slaves = [a.slave for a in setup.axes]
     if len(set(slaves)) != len(slaves):
         raise BadRequest("two axes use the same drive (slave position)")
+    followers = [f.slave for a in setup.axes for f in a.followers]
+    for f in followers:
+        if f in slaves:
+            raise BadRequest(
+                f"drive {f} is the second drive of a ganged axis and cannot also be an axis of its own"
+            )
+    if len(set(followers)) != len(followers):
+        raise BadRequest("two ganged axes use the same second drive")
+    slaves = slaves + followers
     if not 250 <= int(setup.cycle_us) <= 20000:
         raise BadRequest("cycle time must be between 250 and 20000 us")
     for a in setup.axes:
@@ -266,6 +283,33 @@ def validate_setup(setup: MachineSetup) -> List[str]:
             raise BadRequest(where + "max velocity, acceleration and jerk must be positive")
         if a.ferr_trip <= 0:
             raise BadRequest(where + "following error trip must be positive")
+        if len(a.followers) > 1:
+            raise BadRequest(where + "a ganged axis has two drives at most")
+        for f in a.followers:
+            if f.slave < 0 or f.slave == a.slave:
+                raise BadRequest(where + "the second drive must be another drive")
+            if f.direction not in (1, -1):
+                raise BadRequest(where + "second drive direction must be +1 or -1")
+            for inp in f.limit_inputs:
+                if not 0 <= inp.bit < 32 or inp.side not in ("neg", "pos", "both"):
+                    raise BadRequest(where + "second drive: bad limit input")
+        if a.followers:
+            if not (a.racking_limit > 0 and math.isfinite(a.racking_limit)):
+                raise BadRequest(where + "racking limit must be positive")
+            if a.unit != "mm":
+                raise BadRequest(where + "only a linear (mm) axis can be ganged")
+            span = a.travel_neg + a.travel_pos
+            if span > 0 and a.racking_limit > 0.25 * span:
+                raise BadRequest(
+                    where + f"racking limit {a.racking_limit:g} mm is too large for a "
+                    f"{span:g} mm travel window"
+                )
+            if a.racking_limit > 2.0:
+                warnings.append(where + f"racking limit {a.racking_limit:g} mm is large for a gantry frame")
+            warnings.append(
+                where + "ganged with drive " + ", ".join(str(f.slave) for f in a.followers)
+                + ": check each side's direction with a tiny jog before anything fast"
+            )
         for inp in a.limit_inputs:
             if not 0 <= inp.bit < 32:
                 raise BadRequest(where + f"limit input bit {inp.bit} out of range")
@@ -379,6 +423,9 @@ class _AxisRuntime:
     limits: Dict[str, bool] = field(default_factory=lambda: {"neg": False, "pos": False})
     job: Any = None  # PlayHandle of a jog in flight
     writing: bool = False  # a parameter write is cycling the enable
+    # ganged axis: the second drive's origin and display zero (counts)
+    follower_origin_counts: Optional[float] = None
+    follower_zero_counts: float = 0.0
 
 
 @dataclass
@@ -659,7 +706,15 @@ class AutotuneService:
                     self.fallback_reason
                     or "the Python stand-in bus can only open sim:// interfaces"
                 )
-            scanned = {info.position: profile for info, profile in self._scan(interface)}
+            ganged = [a for a in setup.axes if a.followers]
+            if ganged and not callable(getattr(bus, "set_gang", None)):
+                raise ServiceError(
+                    f"axis {ganged[0].name} is ganged (two drives), and this bus cannot tie two "
+                    "drives together. Ganged axes need the real-time core (core/build.sh)."
+                )
+            infos = self._scan(interface)
+            scanned = {info.position: profile for info, profile in infos}
+            revisions = {info.position: getattr(info, "revision", None) for info, _ in infos}
             dt = setup.cycle_us * 1e-6
             configs: List[SlaveConfig] = []
             runtime: Dict[str, _AxisRuntime] = {}
@@ -683,7 +738,41 @@ class AutotuneService:
                     )
                 )
                 runtime[axis.name] = _AxisRuntime(profile=profile)
+                for f in axis.followers:
+                    if f.slave not in scanned:
+                        raise ServiceError(
+                            f"axis {axis.name}: no second drive at bus position {f.slave} "
+                            f"({len(scanned)} found). Scan again and fix the setup."
+                        )
+                    if scanned[f.slave].id != profile.id or revisions.get(f.slave) != revisions.get(axis.slave):
+                        raise ServiceError(
+                            f"axis {axis.name}: the two drives of a ganged axis must be the same model "
+                            f"and firmware (slave {axis.slave}: {profile.name}, slave {f.slave}: "
+                            f"{scanned[f.slave].name})"
+                        )
+                    configs.append(
+                        SlaveConfig(
+                            position=f.slave,
+                            rx_pdos=list(profile.rx_pdos),
+                            tx_pdos=list(profile.tx_pdos),
+                            startup_sdos=list(profile.startup_sdos),
+                            limit_inputs=core_limit_inputs(f.slave, f.limit_inputs, self._core_reads_other_drives()),
+                            max_step_counts=axis.max_vel * axis.counts_per_unit * dt * 1.25 + 2.0,
+                            ferr_trip_counts=axis.ferr_trip * axis.counts_per_unit,
+                        )
+                    )
             bus.open(interface, configs, setup.cycle_us)
+            try:
+                for axis in ganged:
+                    f = axis.followers[0]
+                    bus.set_gang(axis.slave, f.slave, int(f.direction),
+                                 axis.racking_limit * axis.counts_per_unit)
+            except Exception as exc:  # noqa: BLE001
+                try:
+                    bus.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                raise ServiceError(f"could not tie the drives of a ganged axis together: {exc}") from exc
             self._ifname = interface
             self._rt = runtime
             self._connected = True
@@ -693,6 +782,8 @@ class AutotuneService:
                 for a in snap.axes:
                     if a.position == axis.slave:
                         runtime[axis.name].zero_counts = float(a.pos_counts)
+                    if axis.followers and a.position == axis.followers[0].slave:
+                        runtime[axis.name].follower_zero_counts = float(a.pos_counts)
         self._start_threads()
         self._recover_ferr_windows()
         self._log(
@@ -810,10 +901,46 @@ class AutotuneService:
                     round(float(rt.profile.torque_pct(a.torque_raw)) * (1 if k > 0 else -1), 2)
                 )
                 row["vel"].append(round(a.vel_counts_s * k, 4))
+                if axis.followers and rt.armed and rt.follower_origin_counts is not None:
+                    fa = by_slave.get(axis.followers[0].slave)
+                    if fa is not None:
+                        rk = (a.pos_counts - rt.origin_counts) - axis.followers[0].direction * (
+                            fa.pos_counts - rt.follower_origin_counts)
+                        row.setdefault("racking", []).append(round(rk * k, 6))
             count += 1
             if count >= 10:
                 self._emit({"type": "scope", "t0": t_batch, "dt": period, "axes": batch})
                 batch, count = {}, 0
+
+    def _gang_info(self, axis: AxisSetup, by_slave: Dict[int, AxisSnapshot]) -> Optional[Dict[str, Any]]:
+        """The second drive of a ganged axis as the status shows it: enabled,
+        fault, its limit inputs (in the axis' own drive's sides) and racking
+        now and at its peak, in axis units. None for a normal axis."""
+        if not axis.followers:
+            return None
+        f = axis.followers[0]
+        fa = by_slave.get(f.slave)
+        out: Dict[str, Any] = {
+            "slave": f.slave, "direction": f.direction, "enabled": False, "fault": False, "error": "",
+            "racking": None, "racking_peak": None, "racking_limit": axis.racking_limit,
+            "limits": {"neg": False, "pos": False},
+        }
+        if fa is not None:
+            own = {"neg": bool(fa.limit_active.get("neg")), "pos": bool(fa.limit_active.get("pos"))}
+            if f.direction < 0:  # mirrored: its negative is the axis' positive
+                own = {"neg": own["pos"], "pos": own["neg"]}
+            out.update(enabled=fa.enabled, fault=fa.fault, error=fa.last_error, limits=own)
+        fn = getattr(self._bus, "gang_status", None)
+        if callable(fn):
+            try:
+                st = fn(axis.slave)
+                k = (1.0 if axis.direction >= 0 else -1.0) / axis.counts_per_unit
+                if st.get("offsets_latched"):
+                    out["racking"] = round(float(st["racking_counts"]) * k, 6)
+                out["racking_peak"] = round(abs(float(st["racking_peak_counts"]) * k), 6)
+            except Exception:  # noqa: BLE001 - status must not fail on this
+                pass
+        return out
 
     def _core_reads_other_drives(self) -> bool:
         return self.backend == "rt"
@@ -845,6 +972,17 @@ class AutotuneService:
                     limits["neg"] = True
                 if inp.side in ("pos", "both"):
                     limits["pos"] = True
+        for f in axis.followers:
+            # The second drive's inputs block the axis too, in its own
+            # drive's sides: mirrored when it runs the other way.
+            fa = by_slave.get(f.slave)
+            if fa is None:
+                continue
+            neg, pos = bool(fa.limit_active.get("neg")), bool(fa.limit_active.get("pos"))
+            if f.direction < 0:
+                neg, pos = pos, neg
+            limits["neg"] = limits["neg"] or neg
+            limits["pos"] = limits["pos"] or pos
         return limits
 
     def _watch_foreign_limits(
@@ -947,6 +1085,7 @@ class AutotuneService:
             k = sign / axis.counts_per_unit
             zero = rt.origin_counts if rt.armed and rt.origin_counts is not None else rt.zero_counts
             limits = self._limit_state(axis, a, by_slave)
+            gang = self._gang_info(axis, by_slave)
             for side in ("neg", "pos"):
                 if limits[side] != rt.limits[side]:
                     self._emit(
@@ -965,6 +1104,12 @@ class AutotuneService:
             if rt.armed and (a.fault or (not a.enabled and not cycling)):
                 rt.armed = False  # the drive dropped out: the origin is no longer trusted
                 rt.error = a.last_error or ("drive fault" if a.fault else "drive disabled")
+                self._log("error", f"axis {axis.name} dropped out of enable: {rt.error}")
+            elif rt.armed and gang is not None and (gang["fault"] or (not gang["enabled"] and not cycling)):
+                rt.armed = False
+                rt.error = gang["error"] or (
+                    f"second drive (slave {gang['slave']}) " + ("in fault" if gang["fault"] else "disabled")
+                )
                 self._log("error", f"axis {axis.name} dropped out of enable: {rt.error}")
             event["axes"].append(
                 {
@@ -989,6 +1134,7 @@ class AutotuneService:
                     "travel": [-axis.travel_neg, axis.travel_pos],
                     "busy": a.busy,
                     "error": rt.error or a.last_error,
+                    "gang": None if gang is None else {k: v for k, v in gang.items() if k != "limits"},
                 }
             )
         if snap.stop_latched and not self._last_stop:
@@ -1078,7 +1224,13 @@ class AutotuneService:
         raise ServiceError(f"slave {slave} is not on the bus")
 
     def _io(self, axis: AxisSetup, rt: _AxisRuntime, cfg: Any = None) -> StandaloneTuneIO:
-        return StandaloneTuneIO(
+        kind: Any = StandaloneTuneIO
+        extra: Dict[str, Any] = {}
+        if axis.followers:
+            from .engine.gang import GangTuneIO  # noqa: PLC0415
+
+            kind, extra = GangTuneIO, {"follower": axis.followers[0]}
+        return kind(
             self._bus,
             axis,
             rt.profile,
@@ -1087,7 +1239,14 @@ class AutotuneService:
             backup_fn=lambda label, notes, _a=axis.name: self._save_backup(_a, label, notes),
             state_dir=self.paths.state_dir,
             disable_settle_s=self._disable_settle_s,
+            **extra,
         )
+
+    def _no_gang(self, axis: str, what: str) -> None:
+        if self._axis(axis).followers:
+            raise ServiceError(
+                f"{what} does not work on a ganged axis yet (axis {axis} has two drives)"
+            )
 
     @staticmethod
     def _creep_speed(axis: AxisSetup) -> float:
@@ -1112,6 +1271,20 @@ class AutotuneService:
 
     # -------------------------------------------------------- manual control
 
+    @staticmethod
+    def _drives(setup: AxisSetup) -> List[int]:
+        """Every drive of an axis: its own, then a ganged axis' second drive."""
+        return [setup.slave] + [f.slave for f in setup.followers]
+
+    @staticmethod
+    def _forget_origin(rt: _AxisRuntime) -> None:
+        rt.zero_counts = rt.origin_counts if rt.origin_counts is not None else rt.zero_counts
+        if rt.follower_origin_counts is not None:
+            rt.follower_zero_counts = rt.follower_origin_counts
+        rt.armed = False
+        rt.origin_counts = None
+        rt.follower_origin_counts = None
+
     def _arm_noise_check(
         self, setup: AxisSetup, rt: _AxisRuntime, limit_pct: Optional[float]
     ) -> None:
@@ -1128,13 +1301,18 @@ class AutotuneService:
         if not limit > 0:
             return
         bus, name = self._bus, setup.name
+        drives = [setup.slave] + [f.slave for f in setup.followers]
         try:
-            capture = bus.capture(ARM_NOISE_WATCH_S, [setup.slave])
-            tq = np.asarray(rt.profile.torque_pct(np.asarray(capture.torque[setup.slave], dtype=float)))
+            capture = bus.capture(ARM_NOISE_WATCH_S, drives)
             t = np.asarray(capture.t, dtype=float)
             fs = 1.0 / float(np.median(np.diff(t))) if t.size > 2 else 1e6 / self._setup.cycle_us
-            # The command stands still for the whole capture.
-            noise = rest_torque_noise(np.zeros(tq.size), tq, fs)
+            noise = None
+            for slave in drives:  # a ganged axis: the louder side counts
+                tq = np.asarray(rt.profile.torque_pct(np.asarray(capture.torque[slave], dtype=float)))
+                # The command stands still for the whole capture.
+                n = rest_torque_noise(np.zeros(tq.size), tq, fs)
+                if n is not None and (noise is None or n > noise):
+                    noise = n
         except Exception as exc:  # noqa: BLE001 - the check must never block arming by failing
             self._log("warn", f"axis {name}: could not check the torque noise after enable ({exc})")
             return
@@ -1156,13 +1334,12 @@ class AutotuneService:
             )
             return
         try:
-            bus.disable(setup.slave)
-            bus.set_soft_limits(setup.slave, None, None)
+            bus.disable(setup.slave)  # a ganged axis: the core switches both off
+            for slave in drives:
+                bus.set_soft_limits(slave, None, None)
         except Exception as exc:  # noqa: BLE001
             self._log("error", f"axis {name}: could not switch the noisy drive off: {exc}")
-        rt.zero_counts = rt.origin_counts if rt.origin_counts is not None else rt.zero_counts
-        rt.armed = False
-        rt.origin_counts = None
+        self._forget_origin(rt)
         rt.error = f"switched off after enable: torque noise {noise:.1f} % (limit {limit:g} %)"
         self._log("error", f"{what} The drive was switched off again.")
         raise ServiceError(f"{what} The drive was switched off again. {fix}")
@@ -1211,6 +1388,28 @@ class AutotuneService:
                 1.5 * self._creep_speed(setup) * setup.counts_per_unit * dt,
                 LIMIT_ESCAPE_DISTANCE * setup.counts_per_unit,
             )
+        for f in setup.followers:
+            # The core moves this drive with the axis' own, times its sign:
+            # its window is the same one, seen from its own counts.
+            _, fa = self._snap(f.slave)
+            f_origin = float(fa.cmd_counts)
+            f_ends = sorted(f_origin + f.direction * (e - origin) for e in ends)
+            bus.set_soft_limits(f.slave, f_ends[0], f_ends[1])
+            bus.set_limit_inputs(
+                f.slave, core_limit_inputs(f.slave, f.limit_inputs, self._core_reads_other_drives())
+            )
+            bus.set_ferr_trip(f.slave, setup.ferr_trip * setup.counts_per_unit)
+            if hasattr(bus, "set_stop_decel"):
+                bus.set_stop_decel(f.slave, setup.max_accel * setup.counts_per_unit)
+            if hasattr(bus, "set_stall"):
+                bus.set_stall(f.slave, max(16.0, STALL_MIN_MOVE * setup.counts_per_unit))
+            if hasattr(bus, "set_limit_creep"):
+                bus.set_limit_creep(
+                    f.slave,
+                    1.5 * self._creep_speed(setup) * setup.counts_per_unit * dt,
+                    LIMIT_ESCAPE_DISTANCE * setup.counts_per_unit,
+                )
+            rt.follower_origin_counts = f_origin
         rt.origin_counts = origin
         rt.armed = True
         rt.error = ""
@@ -1230,11 +1429,10 @@ class AutotuneService:
         _, a = self._snap(setup.slave)
         if a.busy:
             raise ServiceError(f"axis {axis} is moving: stop it first")
-        bus.disable(setup.slave)
-        bus.set_soft_limits(setup.slave, None, None)
-        rt.zero_counts = rt.origin_counts if rt.origin_counts is not None else rt.zero_counts
-        rt.armed = False
-        rt.origin_counts = None
+        bus.disable(setup.slave)  # a ganged axis: the core switches both off
+        for slave in self._drives(setup):
+            bus.set_soft_limits(slave, None, None)
+        self._forget_origin(rt)
         self._log("info", f"axis {axis} disarmed")
 
     def jog(self, axis: str, distance: float, speed: Optional[float] = None) -> None:
@@ -1356,14 +1554,13 @@ class AutotuneService:
                     held.append(name)
                     continue
                 try:
-                    self._bus.disable(axis.slave)
-                    self._bus.set_soft_limits(axis.slave, None, None)
+                    self._bus.disable(axis.slave)  # a ganged axis: both drives
+                    for slave in self._drives(axis):
+                        self._bus.set_soft_limits(slave, None, None)
                 except Exception as exc:  # noqa: BLE001 - try every axis
                     self._log("error", f"stop: could not switch off axis {name}: {exc}")
                     continue
-                rt.zero_counts = rt.origin_counts if rt.origin_counts is not None else rt.zero_counts
-                rt.armed = False
-                rt.origin_counts = None
+                self._forget_origin(rt)
             self._log(
                 "warn",
                 "stop: motion halted, drives switched off and disarmed"
@@ -1401,6 +1598,12 @@ class AutotuneService:
         values, failed = rt.profile.read_params(bus, setup.slave, setup.counts_per_unit)
         if not values:
             raise ServiceError(f"backup failed: no parameter of axis {axis} could be read")
+        followers = []
+        for f in setup.followers:
+            fvalues, ffailed = rt.profile.read_params(bus, f.slave, setup.counts_per_unit)
+            if not fvalues:
+                raise ServiceError(f"backup failed: no parameter of drive {f.slave} (axis {axis}) could be read")
+            followers.append({"slave": f.slave, "params": fvalues, "unread": ffailed})
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", label).strip("_") or "backup"
         base = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{safe}"
         folder = self._backup_dir(axis)
@@ -1421,16 +1624,23 @@ class AutotuneService:
                 "counts_per_unit": setup.counts_per_unit,
                 "params": values,
                 "unread": failed,
+                **({"followers": followers} if followers else {}),
             },
         )
         return backup_id
 
     def _write_checked(
-        self, axis: str, values: Dict[str, float], label: str, backup: bool = True
+        self, axis: str, values: Dict[str, float], label: str, backup: bool = True,
+        follower_values: Optional[Dict[str, float]] = None, _in_run: bool = False,
     ) -> Dict[str, Any]:
+        """Write to the axis' drive, and on a ganged axis to its second drive
+        too: ``values`` there unless ``follower_values`` names its own."""
         setup, rt, bus = self._require(axis)
-        self._no_tune()
+        if not _in_run:
+            self._no_tune()
         by_key = rt.profile.param_by_key
+        if follower_values and not setup.followers:
+            raise BadRequest(f"axis {axis} has no second drive")
         unknown = [k for k in values if k not in by_key]
         if unknown:
             raise BadRequest(f"unknown parameter(s): {', '.join(sorted(unknown))}")
@@ -1449,13 +1659,33 @@ class AutotuneService:
                     f"{key} = {value} is outside the allowed range {defn.min:g}..{defn.max:g}"
                 )
             clean[key] = number
+        fclean: Optional[Dict[str, float]] = None
+        if setup.followers:
+            fclean = dict(clean)
+            for key, value in (follower_values or {}).items():
+                if key not in by_key or not by_key[key].writable:
+                    raise BadRequest(f"{key}: unknown or read-only parameter (second drive)")
+                try:
+                    number = float(value)
+                except (TypeError, ValueError):
+                    raise BadRequest(f"{key}: not a number (second drive)") from None
+                defn = by_key[key]
+                if not math.isfinite(number) or not defn.min <= number <= defn.max:
+                    raise BadRequest(
+                        f"{key} = {value} (second drive) is outside the allowed range {defn.min:g}..{defn.max:g}"
+                    )
+                fclean[key] = number
         _, a = self._snap(setup.slave)
         if a.busy:
             raise ServiceError(f"axis {axis} is moving: wait for it to stop")
         backup_id = self._save_backup(axis, label, "automatic backup before a parameter write") if backup else ""
         rt.writing = True
         try:
-            result = self._io(setup, rt).write_profile_params(clean)
+            io = self._io(setup, rt)
+            if fclean is not None:
+                result = io.write_profile_params(clean, follower_by_key=fclean)
+            else:
+                result = io.write_profile_params(clean)
         except Exception as exc:  # noqa: BLE001
             raise ServiceError(
                 f"parameter write failed: {exc} (backup {backup_id} holds the previous values)"
@@ -1591,6 +1821,7 @@ class AutotuneService:
         from .compare import run_compare  # noqa: PLC0415
         from .engine.config import PROFILES  # noqa: PLC0415
 
+        self._no_gang(axis, "Compare")
         with self._lock:
             self._no_tune()
             self._no_readout()
@@ -1661,6 +1892,7 @@ class AutotuneService:
         from .engine.algorithms import available  # noqa: PLC0415
         from .headtohead import check_contenders, run_head_to_head  # noqa: PLC0415
 
+        self._no_gang(axis, "The engine head to head")
         try:
             cands = check_contenders(contenders, [a["id"] for a in available()])
         except ValueError as exc:
@@ -1725,6 +1957,7 @@ class AutotuneService:
         """
         from .rigidity import run_readout, to_csv  # noqa: PLC0415
 
+        self._no_gang(axis, "The rigidity readout")
         with self._lock:
             setup, rt, bus = self._require(axis)
             self._no_tune()
@@ -1800,7 +2033,8 @@ class AutotuneService:
             )
         return jsonable(result)
 
-    def restore_backup(self, axis: str, backup_id: str, _backup: bool = True) -> Dict[str, Any]:
+    def restore_backup(self, axis: str, backup_id: str, _backup: bool = True,
+                       _in_run: bool = False) -> Dict[str, Any]:
         setup, rt, bus = self._require(axis)
         if _backup:
             self._no_readout()
@@ -1820,19 +2054,43 @@ class AutotuneService:
         current, _ = rt.profile.read_params(bus, setup.slave, setup.counts_per_unit)
         by_key = rt.profile.param_by_key
         cpu = setup.counts_per_unit
-        todo = {
-            key: float(value)
-            for key, value in (data.get("params") or {}).items()
-            if key in by_key
-            and by_key[key].writable
-            and (
-                key not in current
-                or by_key[key].to_raw(float(value), cpu) != by_key[key].to_raw(current[key], cpu)
+
+        def differs(saved: Dict[str, Any], now: Dict[str, float]) -> Dict[str, float]:
+            return {
+                key: float(value)
+                for key, value in saved.items()
+                if key in by_key
+                and by_key[key].writable
+                and (
+                    key not in now
+                    or by_key[key].to_raw(float(value), cpu) != by_key[key].to_raw(now[key], cpu)
+                )
+            }
+
+        saved = dict(data.get("params") or {})
+        todo = differs(saved, current)
+        ftodo: Optional[Dict[str, float]] = None
+        if setup.followers:
+            # A gang backup holds both drives; an older one-drive backup puts
+            # the same values on both.
+            fsaved = saved
+            for row in data.get("followers") or []:
+                if int(row.get("slave", -1)) == setup.followers[0].slave:
+                    fsaved = dict(row.get("params") or {})
+            fcurrent, _ = rt.profile.read_params(bus, setup.followers[0].slave, cpu)
+            fdiff = differs(fsaved, fcurrent)
+            keys = set(todo) | set(fdiff)
+            todo = {k: float(saved[k]) for k in keys if k in saved and k in by_key and by_key[k].writable}
+            ftodo = {k: float(fsaved[k]) for k in keys if k in fsaved and k in by_key and by_key[k].writable}
+        elif data.get("followers"):
+            raise ServiceError(
+                f"backup {backup_id} was taken with a second drive on axis {axis}; "
+                "set up the gang again before restoring it"
             )
-        }
-        if not todo:
+        if not todo and not ftodo:
             return {"params": current, "backup_id": "", "restored": [], "failed": []}
-        result = self._write_checked(axis, todo, "pre_restore", backup=_backup)
+        result = self._write_checked(axis, todo, "pre_restore", backup=_backup, follower_values=ftodo,
+                                     _in_run=_in_run)
         result["restored"] = result.pop("written")
         self._log("info", f"axis {axis}: restored {len(result['restored'])} parameter(s) from {backup_id}")
         return result
@@ -1851,11 +2109,12 @@ class AutotuneService:
                     prior = float(json.load(fh)["prior"])
                 rt = self._rt[axis.name]
                 key = rt.profile.ferr_window_key
-                result = rt.profile.write_params(
-                    self._bus, axis.slave, {key: prior}, axis.counts_per_unit
-                )
-                if result["failed"]:
-                    raise RuntimeError(str(result["failed"]))
+                for slave in self._drives(axis):
+                    result = rt.profile.write_params(
+                        self._bus, slave, {key: prior}, axis.counts_per_unit
+                    )
+                    if result["failed"]:
+                        raise RuntimeError(str(result["failed"]))
                 os.remove(marker)
                 self._log(
                     "warn",
@@ -1893,6 +2152,13 @@ class AutotuneService:
             raise ServiceError(f"unknown profile {req.profile!r}")
         if req.mode not in ("sequential", "simultaneous"):
             raise ServiceError(f"unknown mode {req.mode!r}")
+        if req.mode == "simultaneous" and len(req.axes) > 1:
+            ganged = [n for n in req.axes if self._axis(n).followers]
+            if ganged:
+                raise ServiceError(
+                    f"axis {', '.join(ganged)} has two drives: tune it on its own "
+                    "(sequential), not together with other axes"
+                )
         from .engine.algorithms import factory_for  # noqa: PLC0415
 
         try:
@@ -1975,6 +2241,51 @@ class AutotuneService:
             return True
         thread.join(timeout)
         return not thread.is_alive()
+
+    def _equalise_gang(self, name: str, req: TuneRequest) -> str:
+        """Give both drives of a ganged axis the same gains before a tune.
+
+        When they differ, both get the softer set (the side with the lower
+        speed gain; the tighter 0x6065 window), after a backup of both.
+        Returns that backup's id, or "" when nothing was changed.
+        """
+        axis, rt, _ = self._require(name)
+        if not axis.followers or req.dry_run or not rt.profile.has_gain_map():
+            return ""
+        io = self._io(axis, rt)
+        lead, lf = io.read_params()
+        foll, ff = io.read_follower_params()
+        if lf or ff:
+            raise ServiceError(
+                f"axis {name}: cannot read the gains of both drives ({lf or ff})"
+            )
+        by_key = rt.profile.param_by_key
+        cpu = axis.counts_per_unit
+
+        def raw(role: str, value: float) -> int:
+            return by_key[io._roles[role]].to_raw(float(value), cpu)
+
+        differ = [r for r in lead if r in foll and raw(r, lead[r]) != raw(r, foll[r])]
+        if not differ:
+            return ""
+        backup = self._save_backup(name, "pre_equalise", "both drives before their gains were made equal")
+        inf = float("inf")
+        softer = lead if lead.get("speed_gain_hz", inf) <= foll.get("speed_gain_hz", inf) else foll
+        values = {r: v for r, v in softer.items() if io.is_writable(r)}
+        if "following_error" in values and "following_error" in lead and "following_error" in foll:
+            values["following_error"] = min(lead["following_error"], foll["following_error"])
+        rt.writing = True
+        try:
+            io.equalise(values)
+        finally:
+            rt.writing = False
+        side = axis.slave if softer is lead else axis.followers[0].slave
+        self._log(
+            "warn",
+            f"axis {name}: the two drives had different {', '.join(sorted(differ))}; both now "
+            f"hold drive {side}'s (softer) set. Backup {backup} has the old values.",
+        )
+        return backup
 
     def _make_engine(
         self, state: _TuneState, req: TuneRequest, name: str, run_dir: str
@@ -2092,8 +2403,31 @@ class AutotuneService:
                                 name, "cancelled", "cancelled before this axis started", None
                             )
                             continue
+                        pre_equalise = self._equalise_gang(name, req)
                         engine, _io = self._make_engine(state, req, name, run_dir)
                         results[name] = engine.run()
+                        if pre_equalise:
+                            res = results[name]
+                            res.backup_name = pre_equalise
+                            res.notes.append(
+                                f"the two drives started with different gains; both were set to "
+                                f"the softer set before tuning. Undo goes back to {pre_equalise}."
+                            )
+                            if res.status in ("failed", "cancelled"):
+                                # Nothing was kept: give each drive its own gains back.
+                                try:
+                                    self.restore_backup(name, pre_equalise, _backup=False, _in_run=True)
+                                    res.notes.append("both drives are back on their own starting gains")
+                                except Exception as exc:  # noqa: BLE001
+                                    res.notes.append(
+                                        f"could not put the starting gains back ({exc}): "
+                                        f"restore backup {pre_equalise} on the Parameters page"
+                                    )
+                                    self._log("error", f"axis {name}: {res.notes[-1]}")
+                        elif self._axis(name).followers and req.dry_run:
+                            results[name].notes.append(
+                                "dry run: the two drives were not checked for equal gains"
+                            )
             except Exception as exc:  # noqa: BLE001 - never lose a run to a bug
                 error = f"{type(exc).__name__}: {exc}"
                 self._log("error", f"tuning run failed: {error}")

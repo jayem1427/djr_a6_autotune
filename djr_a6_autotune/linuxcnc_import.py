@@ -39,7 +39,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .contracts import AxisSetup, LimitInput, MachineSetup
+from .contracts import AxisSetup, Follower, LimitInput, MachineSetup
 
 DEFAULT_TRAVEL = {"mm": 10.0, "deg": 30.0}
 SCALE_KEYS = ("SCALE", "INPUT_SCALE", "ENCODER_SCALE", "POS_SCALE", "OUTPUT_SCALE")
@@ -337,6 +337,58 @@ def find_configs(root: Optional[str] = None, limit: int = 40) -> List[Dict[str, 
     return [f[2] for f in found[:limit]]
 
 
+def _gang_same_letters(
+    axes: List[AxisSetup], letter_of: Dict[str, str], hints: Dict[str, Any], warnings: List[str]
+) -> List[AxisSetup]:
+    """Two joints on one letter (a gantry) become one axis with two drives.
+
+    The first joint's drive leads; the second follows it, with its direction
+    relative to the first. Squaring the two sides stays with LinuxCNC's
+    homing: this app does not home.
+    """
+    out: List[AxisSetup] = []
+    leader_of: Dict[str, AxisSetup] = {}
+    for axis in axes:
+        letter = letter_of.get(axis.name, axis.name)
+        lead = leader_of.get(letter)
+        if lead is None:
+            leader_of[letter] = axis
+            out.append(axis)
+            continue
+        if lead.followers:
+            warnings.append(
+                f"{axis.name}: a third joint on {letter}. Only two drives per axis are "
+                f"supported, so it is left as its own axis"
+            )
+            out.append(axis)
+            continue
+        same_way = axis.direction == lead.direction
+        lead.followers.append(
+            Follower(slave=axis.slave, direction=1 if same_way else -1, limit_inputs=list(axis.limit_inputs))
+        )
+        if abs(axis.counts_per_unit - lead.counts_per_unit) > 1e-6 * lead.counts_per_unit:
+            warnings.append(
+                f"{lead.name}: its two joints have different scales ({lead.counts_per_unit:g} and "
+                f"{axis.counts_per_unit:g}). Both drives must use the same one: fix it before arming"
+            )
+        lead.max_vel = min(lead.max_vel, axis.max_vel)
+        lead.max_accel = min(lead.max_accel, axis.max_accel)
+        lead.max_jerk = min(lead.max_jerk, axis.max_jerk)
+        lead.ferr_trip = min(lead.ferr_trip, axis.ferr_trip)
+        joint_hint = hints["axes"].pop(axis.name, {})
+        hints["axes"].setdefault(lead.name, {})["gang"] = {
+            "joint": joint_hint.get("joint"), "slave": axis.slave,
+            "direction": 1 if same_way else -1,
+        }
+        warnings.append(
+            f"{lead.name}: two joints drive this axis (drives {lead.slave} and {axis.slave}): "
+            f"imported as one axis with two drives, the second running "
+            f"{'the same way' if same_way else 'the other way'}. Squaring stays with "
+            "LinuxCNC's homing. Check each side's direction with a tiny jog before anything fast"
+        )
+    return out
+
+
 def import_ini(ini_path: str) -> ImportResult:
     ini_path = os.path.abspath(os.path.expanduser(ini_path))
     with open(ini_path, "r", encoding="utf-8", errors="replace") as fh:
@@ -409,6 +461,7 @@ def import_ini(ini_path: str) -> ImportResult:
     votes = joint_slave_votes(hal)
     used_names: Set[str] = set()
     axes: List[AxisSetup] = []
+    letter_of: Dict[str, str] = {}
 
     for joint in range(n_joints):
         letter = letters[joint] if joint < len(letters) else f"J{joint}"
@@ -417,6 +470,7 @@ def import_ini(ini_path: str) -> ImportResult:
             name = f"{letter}{n}"
             n += 1
         used_names.add(name)
+        letter_of[name] = letter
         jsec, asec = f"JOINT_{joint}", f"AXIS_{letter}"
         if jsec not in ini:
             warnings.append(f"{name}: section [{jsec}] missing, defaults used")
@@ -566,7 +620,8 @@ def import_ini(ini_path: str) -> ImportResult:
             "drive": conf["slaves"].get(slave),
         }
 
-    slaves = [a.slave for a in axes]
+    axes = _gang_same_letters(axes, letter_of, hints, warnings)
+    slaves = [s for a in axes for s in [a.slave] + [f.slave for f in a.followers]]
     if len(set(slaves)) != len(slaves):
         warnings.append("two joints map to the same drive: fix the slave numbers by hand")
     setup = MachineSetup(
