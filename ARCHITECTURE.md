@@ -121,9 +121,12 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | PUT | /api/axes/{axis}/params | `{values}` -> `{params, backup_id}` |
 | GET | /api/axes/{axis}/backups | `[{id, created, label}]` |
 | POST | /api/axes/{axis}/backups/{id}/restore | |
-| POST | /api/tune | `TuneRequest` -> `{run_id}` |
+| POST | /api/tune | `TuneRequest` (with optional `parent_run`) -> `{run_id}` |
 | POST | /api/tune/cancel | |
 | GET | /api/runs, /api/runs/{id} | run summaries / full journal |
+| GET, POST | /api/runs/{id}/feedback | marks on a run's steps; POST `{axis, step, kind, severity?, note?}` -> `{marks}`. Changes only the run's `feedback.json` |
+| DELETE | /api/runs/{id}/feedback/{axis}/{step} | remove a mark -> `{marks}` |
+| GET | /api/runs/{id}/feedback/limits?axis= | engine options the marks give, with reasons and a preview (docs/ALGORITHM.md "Feedback from the user"). Reads only |
 | POST | /api/test_move | `{axes}` -> measurement (as in tune.measurement) |
 | WS | /ws | server -> client events below; client -> server `{"type": "ping"}` |
 

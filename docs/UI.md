@@ -193,6 +193,14 @@ pictures come from" says exactly what is real in each.
   test move are one click, and say on the key what they will do.
 - **Writes** to a drive are never one click: edits are collected, shown as
   old and new, and confirmed.
+- **Marking a step.** A finished run (on Tune and in History) shows the step
+  number under every ladder point. Pick a step, then **This rang** (tick "It
+  was bad" for a bad one) or **Sounded fine**. A marked number is drawn on a
+  coloured box: green for fine, amber for rang, with a frame for bad. Once a
+  step is marked as rang, one main key appears: **Re-tune below step N**. It
+  opens Tune with the axis and profile chosen and the limits listed in words.
+  The tick is never set for you. "Drop the limits" goes back to a plain run.
+  History says which run a re-tune came from, and which re-tunes a run has.
 - **Lost server.** If the WebSocket drops, an amber band says the values are
   stale; the page reconnects by itself.
 - **Reloading mid-run** shows the whole run again. The page asks

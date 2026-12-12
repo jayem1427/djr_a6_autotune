@@ -469,6 +469,45 @@ peak is never below 1) while the margins stay what they were. That is why
 a drive that uses feedforward. A true Ms needs a disturbance injected inside
 the loop (torque offset 0x60B2 again).
 
+## Feedback from the user
+
+The tuner hears only what a 1 kHz capture holds. A person at the machine hears
+more. After a run you can mark any step: **This rang** (slight, or bad) or
+**Sounded fine**. Each step has a number on the ladder: the number of its
+capture file (`12_speed_178.8hz.csv` is step 12). Marks are saved in the run
+folder as `feedback.json`. They never change what the engine recorded.
+
+A mark becomes limits for the next run through fixed rules
+(`djr_a6_autotune/feedback.py`, `limits_from_feedback`). Nothing guesses gains.
+
+| Rule | What it does |
+|---|---|
+| A, ceiling | The gain the marked step raised (speed gain, position gain or speed feedforward filter) gets a ceiling. Slight: the value at the last earlier step that is not marked. Bad: the profile's margin times the marked step's value, if that is lower |
+| B, noise | The marked step's torque noise at rest, times 0.8, becomes the rest-noise limit (written as a ratio to the run's baseline, and the floor comes down with it so the limit binds). Never looser than the profile. Never tighter than a step you marked fine |
+| Blind | If the marked step's rest noise is under 1.5 x the baseline, the tuner did not measure what you heard. Only rule A applies, and the app says "the tuner cannot see this sound" |
+| D, tighten only | A limit looser than the profile is dropped with a note |
+
+**Re-tune below step N** opens Tune with these limits listed in plain words.
+The at-the-machine tick and Start are the same as for any run; nothing is
+ticked for you. The new run records `parent_run` and the limits it ran under.
+
+If the rung gains are still on the drive, the app warns: the tuner never lowers
+a gain to a ceiling, so undo the rung run first. (The plan in issue #11 had the
+re-tune lower the gain itself; this version leaves that write to Undo.)
+
+Worked example, the Y balanced run of 2026-12-09 that rang by ear while every
+step read stable. Mark slight ringing on step 12 (178.8 Hz):
+
+- Speed gain no higher than 143 Hz (step 11).
+- Rest noise no higher than 1.11 %: 0.8 x 1.388 %, which is 4.4 x the 0.255 % baseline.
+- Preview: step 11 measured 3.9 µm RMS under both limits, against 0.75 µm for the run's result. An estimate from one run.
+
+(Issue #11 quoted 1.42 % and 3.3 x from a hand calculation on a different
+noise measure; the numbers above are what the run's own records give.)
+
+Unknown: whether rest noise follows what people hear on other machines, and
+whether 0.8 and 1.5 are the right numbers. Only the mill can tell.
+
 ## Is the whole approach in the literature?
 
 Tuning from repeated closed-loop experiments, with no model of the machine,

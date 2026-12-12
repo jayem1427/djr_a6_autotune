@@ -66,6 +66,22 @@ export interface Measurement {
   resonance: { freq_hz: number; prominence: number } | null;
   trace: Trace; spectrum: Spectrum; t?: number;
   phase?: string; // added by the UI from the progress events
+  step?: number; // the number people quote: the capture file's number
+}
+
+/** What the user said about one step of a finished run (djr_a6_autotune/feedback.py). */
+export interface Mark {
+  axis: string; step: number; label: string; kind: 'ringing' | 'hiss' | 'whine' | 'rough' | 'fine';
+  severity: 'slight' | 'bad'; note: string; source: string; t: number;
+}
+/** The limits the marks on one axis lead to. options goes into a tune request as it is. */
+export interface FeedbackLimits {
+  run_id: string; axis: string; profile: TuneRequest['profile']; options: Record<string, number>;
+  reasons: { option: string; value: number; step: number; text: string }[];
+  notes: string[]; warnings?: string[]; blind: boolean;
+  noise_limit_pct: number | null; baseline_noise_pct: number | null;
+  preview: { step: number; label: string; ferr_rms: number; rest_noise_pct: number | null; was_ferr_rms: number | null; text: string } | null;
+  step: number | null; usable: boolean;
 }
 
 export interface Progress { axis: string; phase: string; message: string; step: number; of: number; t?: number }
@@ -76,14 +92,15 @@ export interface AxisSummary { before: any; after: any; notes?: string[]; status
 export interface TuneRequest {
   axes: string[]; mode: 'sequential' | 'simultaneous';
   profile: 'conservative' | 'balanced' | 'aggressive'; dry_run: boolean; options: Record<string, any>;
+  parent_run?: string; // the run whose marks set this run's limits
 }
 
 export interface RunSummary {
   run_id: string; started?: string; finished?: string; status?: string; axes?: string[];
   mode?: string; profile?: string; dry_run?: boolean; summary?: Record<string, AxisSummary>;
-  request?: TuneRequest; machine?: string;
+  request?: TuneRequest; machine?: string; parent_run?: string;
 }
-export interface RunDetail extends RunSummary { events?: any[]; measurements?: Measurement[] }
+export interface RunDetail extends RunSummary { events?: any[]; measurements?: Measurement[]; feedback?: Mark[] }
 
 export interface ParamSchema { key: string; label: string; unit: string; min: number; max: number; group: string; writable: boolean; help: string }
 export interface Backup { id: string; created: string; label: string }

@@ -4,11 +4,13 @@
   import Canvas from './Canvas.svelte';
   import { C, FONT, VERDICT_COLOR, marker, text } from '../lib/plot';
   import { VERDICT_TEXT, errUnit, gainLabel, gainValue, nice, stepName, trim } from '../lib/fmt';
-  import type { Measurement, Unit } from '../lib/types';
+  import type { Mark, Measurement, Unit } from '../lib/types';
 
-  let { steps, baseline = undefined, start = undefined, unit = 'mm', selected = '', onpick = undefined }: {
+  let { steps, baseline = undefined, start = undefined, unit = 'mm', selected = '', onpick = undefined, marks = undefined }: {
     steps: Measurement[]; baseline?: number; start?: Record<string, number>; unit?: Unit; selected?: string;
     onpick?: (m: Measurement) => void;
+    /** What the user said about steps of this axis, by step number. */
+    marks?: Record<number, Mark>;
   } = $props();
 
   // The gain this phase is stepping: the one that takes the most values.
@@ -26,7 +28,7 @@
   let hit: { x: number; y: number; m: Measurement }[] = [];
 
   function draw(ctx: CanvasRenderingContext2D, w: number, h: number) {
-    const b = { x: 56, y: 14, w: w - 56 - 16, h: h - 14 - 48 };
+    const b = { x: 56, y: 14, w: w - 56 - 16, h: h - 14 - 60 };
     ctx.strokeStyle = C.gridHi; ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(b.x + 0.5, b.y); ctx.lineTo(b.x + 0.5, b.y + b.h + 0.5); ctx.lineTo(b.x + b.w, b.y + b.h + 0.5); ctx.stroke();
     hit = [];
@@ -77,13 +79,23 @@
       hit.push({ x, y, m });
       const settle = /settle|backoff/.test(m.label);
       text(ctx, trim(scores[i], 1), x, y - 12, VERDICT_COLOR[m.verdict] ?? C.ink, FONT(11), 'center');
-      const g = key_ ? gainValue(key_, m.gains?.[key_]) : String(i + 1);
-      if (!dense || i % 2 === 0 || i === steps.length - 1) text(ctx, g, x, b.y + b.h + 16, settle ? C.ink : C.dim, FONT(11, settle), 'center');
-      if (settle) text(ctx, 'settled', x, b.y + b.h + 30, C.ink, FONT(10), 'center');
-      else if (/^notch/.test(m.label)) text(ctx, 'notch', x, b.y + b.h + 30, C.ch4, FONT(10), 'center');
+      // The step number, on every step: it is what people quote.
+      const no = m.step ?? i + 1;
+      const mk = marks?.[no];
+      if (mk) {
+        const col = mk.kind === 'fine' ? C.stable : C.ringing;
+        ctx.fillStyle = col;
+        ctx.fillRect(x - 11, b.y + b.h + 4, 22, 14);
+        text(ctx, String(no), x, b.y + b.h + 15, C.screen, FONT(11, true), 'center');
+        if (mk.kind !== 'fine' && mk.severity === 'bad') { ctx.strokeStyle = C.ink; ctx.lineWidth = 1.5; ctx.strokeRect(x - 12.5, b.y + b.h + 2.5, 25, 17); }
+      } else text(ctx, String(no), x, b.y + b.h + 15, C.ink, FONT(11), 'center');
+      const g = key_ ? gainValue(key_, m.gains?.[key_]) : '';
+      if (g && (!dense || i % 2 === 0 || i === steps.length - 1)) text(ctx, g, x, b.y + b.h + 30, settle ? C.ink : C.dim, FONT(11, settle), 'center');
+      if (settle) text(ctx, 'settled', x, b.y + b.h + 43, C.ink, FONT(10), 'center');
+      else if (/^notch/.test(m.label)) text(ctx, 'notch', x, b.y + b.h + 43, C.ch4, FONT(10), 'center');
     });
-    const [gl, gu] = key_ ? gainLabel(key_) : ['Step', ''];
-    text(ctx, gu ? `${gl}, ${gu}` : gl, b.x + b.w, h - 4, C.dim, FONT(11), 'right');
+    text(ctx, 'step', b.x - 7, b.y + b.h + 15, C.dim, FONT(11), 'right');
+    if (key_) { const [gl, gu] = gainLabel(key_); text(ctx, gu ? `${gl}, ${gu}` : gl, b.x + b.w, h - 4, C.dim, FONT(11), 'right'); }
   }
 
   function click(e: MouseEvent) {
@@ -118,7 +130,9 @@
 
   function describe(m: Measurement, i: number) {
     const g = key_ ? `${gainLabel(key_)[0]} ${gainValue(key_, m.gains?.[key_])} ${gainLabel(key_)[1]}`.trim() : stepName(m.label);
-    return `Step ${i + 1} of ${steps.length}, ${g}, score ${trim((m.metrics?.score ?? 0) * 1000, 1)} ${errUnit(unit)}, ${VERDICT_TEXT[m.verdict] ?? m.verdict}`;
+    const mk = marks?.[m.step ?? i + 1];
+    const said = !mk ? '' : mk.kind === 'fine' ? ', marked: sounded fine' : `, marked: rang${mk.severity === 'bad' ? ', bad' : ''}`;
+    return `Step ${m.step ?? i + 1}${said}, ${g}, score ${trim((m.metrics?.score ?? 0) * 1000, 1)} ${errUnit(unit)}, ${VERDICT_TEXT[m.verdict] ?? m.verdict}`;
   }
 </script>
 

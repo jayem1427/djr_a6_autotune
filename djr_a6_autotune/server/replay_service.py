@@ -214,8 +214,10 @@ class RecordedRun:
 
         peaks = fft.get("peaks") or []
         tq = np.asarray(torque or [], dtype=float)
+        number = re.match(r"(\d+)_", csv_name or "")
         return {
             "type": "tune.measurement", "axis": self.axis, "label": label, "verdict": verdict, "why": why,
+            "step": int(number.group(1)) if number else None,  # the number of its capture file
             "gains": _gains(data.get("gains") or {}),
             "metrics": {k: round(v, 6) for k, v in metrics.items()},
             "resonance": ({"freq_hz": round(float(peaks[0]["freq_hz"]), 1),

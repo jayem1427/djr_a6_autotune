@@ -9,14 +9,19 @@
   import { live } from '../lib/live.svelte';
   import { unitLabel } from '../lib/fmt';
   import { PHASE_TEXT, VERDICT_TEXT, errUnit, num, phaseOfLabel, stepName } from '../lib/fmt';
-  import type { Measurement, Unit } from '../lib/types';
+  import { api, msg } from '../lib/api';
+  import { retune, withSteps } from '../lib/feedback.svelte';
+  import type { FeedbackLimits, Mark, Measurement, Unit } from '../lib/types';
 
-  let { measurements, axes, unitOf, picked = $bindable(null), aside, asideTitle = '', liveAxis = '' }: {
+  let { measurements: raw, axes, unitOf, picked = $bindable(null), aside, asideTitle = '', liveAxis = '', runId = '' }: {
     measurements: Measurement[]; axes: string[]; unitOf: (axis: string) => Unit;
     picked?: { axis: string; label: string } | null; aside?: Snippet; asideTitle?: string;
     /** The axis moving now, during a run: the Move cell can then show it live. */
     liveAxis?: string;
+    /** A finished run: its steps can then be marked and re-tuned from. */
+    runId?: string;
   } = $props();
+  const measurements = $derived(withSteps(raw));
 
   // During a run the live scope is the main plot: commanded and actual
   // position together, the following error under it. The ladder, the measured
@@ -58,6 +63,49 @@
   // resonance only when the engine judged the move unstable.
   const judged = $derived(current?.verdict === 'ringing' || current?.verdict === 'hf');
 
+  // What the user heard, step by step. Marking changes the run record only.
+  let marks = $state.raw<Mark[]>([]);
+  let limits = $state.raw<FeedbackLimits | null>(null);
+  let markError = $state('');
+  let marking = $state(false);
+  const canMark = $derived(!!runId && !liveAxis);
+  $effect(() => {
+    const id = canMark ? runId : '';
+    marks = []; markError = '';
+    if (!id) return;
+    api.feedback(id).then((r) => { if (id === runId) marks = r.marks; }).catch((e) => (markError = msg(e)));
+  });
+  const axisMarks = $derived(Object.fromEntries(marks.filter((k) => k.axis === axis).map((k) => [k.step, k])) as Record<number, Mark>);
+  const rang = $derived(Object.values(axisMarks).some((k) => k.kind !== 'fine'));
+  $effect(() => {
+    const id = runId, a = axis;
+    if (!canMark || !rang || !a) { limits = null; return; }
+    marks; // asked again whenever a mark changes
+    api.feedbackLimits(id, a).then((l) => { if (id === runId && a === axis) limits = l; }).catch((e) => { limits = null; markError = msg(e); });
+  });
+  const mark = $derived(current?.step !== undefined ? axisMarks[current.step] : undefined);
+  async function setMark(kind: 'ringing' | 'fine', severity: 'slight' | 'bad' = 'slight') {
+    if (!current || current.step === undefined) return;
+    marking = true; markError = '';
+    try {
+      const same = mark && mark.kind === kind && mark.severity === severity;
+      marks = (same ? await api.removeFeedback(runId, current.axis, current.step)
+        : await api.addFeedback(runId, { axis: current.axis, step: current.step, kind, severity })).marks;
+    } catch (e) { markError = msg(e); } finally { marking = false; }
+  }
+  async function unmark() {
+    if (!mark) return;
+    marking = true; markError = '';
+    try { marks = (await api.removeFeedback(runId, mark.axis, mark.step)).marks; } catch (e) { markError = msg(e); } finally { marking = false; }
+  }
+  /** Opens Tune with the limits listed. The tick and Start there are unchanged. */
+  function reTune() {
+    if (!limits?.usable) return;
+    retune.pending = { runId, axis, limits };
+    if (live.tune?.finished) live.dismissTune();
+    location.hash = '#/tune';
+  }
+
   function pickAxis(a: string) { pinAxis = a; pinPhase = ''; picked = null; }
   function pickPhase(p: string) { pinPhase = p; picked = null; }
   function follow() { pinAxis = ''; pinPhase = ''; picked = null; }
@@ -79,7 +127,7 @@
       {#if picked || pinAxis || pinPhase}<button class="btn sm quiet" onclick={follow}>Show latest</button>{/if}
     </div>
     <div class="screen plot">
-      <LadderPlot {steps} baseline={baseScore} start={phase === 'baseline' ? undefined : mine[0]?.gains} unit={u} selected={current?.label ?? ''} onpick={(m) => (picked = { axis: m.axis, label: m.label })} />
+      <LadderPlot {steps} baseline={baseScore} start={phase === 'baseline' ? undefined : mine[0]?.gains} unit={u} selected={current?.label ?? ''} marks={canMark ? axisMarks : undefined} onpick={(m) => (picked = { axis: m.axis, label: m.label })} />
     </div>
     <div class="legend" aria-label="Verdicts">
       <span><i class="mk stable"></i>stable</span>
@@ -88,6 +136,38 @@
       <span><i class="mk fault"></i>fault</span>
       <span class="muted">Lower is better. Click a step to see its move.</span>
     </div>
+{/snippet}
+
+{#snippet markRow()}
+  {#if canMark && current && current.step !== undefined}
+    <div class="marks">
+      <span class="stepno">Step <b class="num">{current.step}</b></span>
+      <div class="seg" role="group" aria-label="How step {current.step} sounded">
+        <button aria-pressed={!!mark && mark.kind !== 'fine'} disabled={marking} onclick={() => setMark('ringing', mark && mark.kind !== 'fine' ? mark.severity : 'slight')}>This rang</button>
+        <button aria-pressed={mark?.kind === 'fine'} disabled={marking} onclick={() => setMark('fine')}>Sounded fine</button>
+      </div>
+      {#if mark && mark.kind !== 'fine'}
+        <label class="check bad"><input type="checkbox" checked={mark.severity === 'bad'} disabled={marking}
+          onchange={(e) => setMark('ringing', e.currentTarget.checked ? 'bad' : 'slight')} /> It was bad</label>
+      {/if}
+      {#if mark}<button class="btn sm quiet" disabled={marking} onclick={unmark}>Unmark</button>{/if}
+      <span class="spacer"></span>
+      {#if limits?.usable && limits.step}
+        <button class="btn primary sm" onclick={reTune}>Re-tune below step {limits.step}</button>
+      {/if}
+    </div>
+    {#if markError}<p class="note error">{markError}</p>{/if}
+    {#if limits && rang}
+      <ul class="why">
+        {#each limits.reasons as r}<li>{r.text}</li>{/each}
+        {#each limits.notes as n}<li>{n}</li>{/each}
+        {#each limits.warnings ?? [] as w}<li><strong>{w}</strong></li>{/each}
+        {#if limits.preview}<li>{limits.preview.text}</li>{/if}
+      </ul>
+    {:else if !marks.length}
+      <p class="small muted">Run a cut or a jog on these gains. If it sounds wrong, pick the step where it started and mark it.</p>
+    {/if}
+  {/if}
 {/snippet}
 
 {#snippet moveStats()}
@@ -160,6 +240,8 @@
       {@render movePlot()}
     </section>
 
+    {#if canMark}<div class="markbar">{@render markRow()}</div>{/if}
+
     <section class="cell">
       <div class="head"><h2>{asideTitle}</h2></div>
       <div class="aside">{#if aside}{@render aside()}{/if}</div>
@@ -185,6 +267,14 @@
   .grid.live .legend .muted { display: none; }
   @media (max-width: 1100px) { .grid.live { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .aside { min-height: 0; overflow: auto; }
+  .markbar { grid-column: 1 / -1; display: grid; gap: 6px; padding: 8px 12px; border: 1px solid var(--rule); border-radius: var(--r); background: var(--panel-raised); }
+  .marks { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .marks .spacer { flex: 1; }
+  .stepno { font-size: 16px; font-weight: 600; white-space: nowrap; }
+  .stepno b { font-size: 16px; }
+  .marks .bad { margin: 0; }
+  .why { margin: 0; padding-left: 18px; font-size: 14.5px; color: var(--ink-2); display: grid; gap: 2px; }
+  .markbar p { margin: 0; }
   .lbl { font-size: 13.5px; }
   .m { font-size: 14.5px; color: var(--ink-2); }
   .m b { font-weight: 700; color: var(--ink); font-size: 13.5px; }

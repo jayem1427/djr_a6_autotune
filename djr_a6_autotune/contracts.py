@@ -254,6 +254,7 @@ class TuneRequest:
     profile: Literal["conservative", "balanced", "aggressive"] = "balanced"
     dry_run: bool = False
     options: Dict[str, Any] = field(default_factory=dict)  # OneClickConfig overrides
+    parent_run: str = ""  # the run whose feedback marks gave this run its limits (feedback.py)
 
 
 Event = Dict[str, Any]  # {"type": "...", ...}; see ARCHITECTURE.md "Events"
