@@ -2596,7 +2596,7 @@ class AutotuneService:
 
     PROFILE_ORDER = ("conservative", "balanced", "aggressive")  # tightest first
     RETUNE_KEYS = tuple(opt for opt, _l, _u in feedback.LADDERS.values()) + (
-        "rest_noise_max_ratio", "rest_noise_floor_pct",
+        "rest_noise_max_ratio", "rest_noise_floor_pct", "rest_noise_max_pct",
     )
 
     def _check_retune_tightens(self, req: TuneRequest) -> None:

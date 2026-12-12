@@ -744,7 +744,7 @@ def check_retune_tightens(req: TuneRequest) -> None:
     from ..engine.config import OneClickConfig, PROFILES  # noqa: PLC0415
     from ..feedback import LADDERS  # noqa: PLC0415
 
-    keys = [opt for opt, _label, _unit in LADDERS.values()] + ["rest_noise_max_ratio", "rest_noise_floor_pct"]
+    keys = [opt for opt, _label, _unit in LADDERS.values()] + ["rest_noise_max_ratio", "rest_noise_floor_pct", "rest_noise_max_pct"]
     defaults = {f.name: f.default for f in dataclasses.fields(OneClickConfig)}
     profile = {**defaults, **PROFILES.get(req.profile, {})}
     for key in keys:
@@ -754,7 +754,7 @@ def check_retune_tightens(req: TuneRequest) -> None:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
             raise BadRequest(f"re-tune: {key} must be a positive number")
         cap = profile.get(key)
-        if isinstance(cap, (int, float)) and value > cap + 1e-9:
+        if isinstance(cap, (int, float)) and cap > 0 and value > cap + 1e-9:
             raise BadRequest(
                 f"re-tune: {key} = {value:g} is looser than the {req.profile} profile ({cap:g}). "
                 "A re-tune from feedback can only tighten."

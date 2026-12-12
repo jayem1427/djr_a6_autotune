@@ -84,7 +84,7 @@ export interface Measurement {
   resonance: { freq_hz: number; prominence: number } | null;
   trace: Trace; spectrum: Spectrum; t?: number;
   phase?: string; // added by the UI from the progress events
-  step?: number; // the number people quote: the capture file's number
+  step?: number | null; // the number people quote: the capture file's number (null: no file)
 }
 
 /** What the user said about one step of a finished run (djr_a6_autotune/feedback.py). */

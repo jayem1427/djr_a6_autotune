@@ -83,9 +83,9 @@
     marks; // asked again whenever a mark changes
     api.feedbackLimits(id, a).then((l) => { if (id === runId && a === axis) limits = l; }).catch((e) => { limits = null; markError = msg(e); });
   });
-  const mark = $derived(current?.step !== undefined ? axisMarks[current.step] : undefined);
+  const mark = $derived(typeof current?.step === 'number' ? axisMarks[current.step] : undefined);
   async function setMark(kind: 'ringing' | 'fine', severity: 'slight' | 'bad' = 'slight') {
-    if (!current || current.step === undefined) return;
+    if (!current || typeof current.step !== 'number') return;
     marking = true; markError = '';
     try {
       const same = mark && mark.kind === kind && mark.severity === severity;
@@ -139,7 +139,7 @@
 {/snippet}
 
 {#snippet markRow()}
-  {#if canMark && current && current.step !== undefined}
+  {#if canMark && current && typeof current.step === 'number'}
     <div class="marks">
       <span class="stepno">Step <b class="num">{current.step}</b></span>
       <div class="seg" role="group" aria-label="How step {current.step} sounded">

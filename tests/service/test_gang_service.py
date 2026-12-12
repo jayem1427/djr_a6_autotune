@@ -353,9 +353,10 @@ def test_racking_gate_refuses_a_step_that_pulls_the_sides_apart(svc):
     limit = engine._racking_limit()
     assert limit == pytest.approx(0.004 + max(0.001, cfg.racking_gate_ratio * 0.004, cfg.racking_gate_floor))
     ok, _ = engine._score("close", samples, {**meta, "racking_peak": limit * 0.99, "racking_rms": 0.001}, fatal=False)
-    assert "racking" not in ok.unstable_why
+    assert "racking" not in ok.unstable_why and engine._too_loud(ok) == ""
     bad, _ = engine._score("apart", samples, {**meta, "racking_peak": limit * 1.5, "racking_rms": 0.002}, fatal=False)
-    assert bad.unstable and "racking" in bad.unstable_why
+    # Refused like a loud step (put back, stop one lower), not as ringing: no notch, no margin back-off.
+    assert not bad.unstable and "racking" in engine._too_loud(bad)
     plain, _ = engine._score("one_drive", samples, meta, fatal=False)
     assert plain.racking_peak is None and "racking_peak" not in plain.metrics()
 
@@ -430,3 +431,73 @@ def test_a_run_that_keeps_nothing_after_equalising_restores_each_drive(svc, monk
     assert any("own starting gains" in n for n in notes), notes
     assert rd16(svc._bus, 0, *SPEED_GAIN) == 400
     assert rd16(svc._bus, 1, *SPEED_GAIN) == 250
+
+
+# ---- rest noise on both sides; a half-done write leaves the pair off --------
+
+
+def _two_side_capture(n=1500, lead_ferr=40.0, foll_ferr=10.0, lead_hiss=0.0, foll_hiss=30.0):
+    from djr_a6_autotune.contracts import Capture
+
+    rng = np.random.default_rng(3)
+    t = np.arange(n) / 1000.0
+    cmd = np.zeros(n)
+    cmd[:300] = np.linspace(0.0, 2000.0, 300)
+    cmd[300:] = 2000.0  # a move, then a long standstill
+    z = np.zeros(n)
+    return Capture(
+        t=t,
+        cmd={0: cmd, 1: cmd.copy()},
+        pos={0: cmd.copy(), 1: cmd.copy()},
+        vel={0: z, 1: z},
+        torque={0: lead_hiss * rng.standard_normal(n), 1: foll_hiss * rng.standard_normal(n)},
+        ferr={0: lead_ferr * np.sin(t * 40.0), 1: foll_ferr * np.sin(t * 40.0)},
+        di={0: z, 1: z},
+    )
+
+
+def test_rest_noise_is_judged_on_the_louder_side_not_the_scored_side(svc):
+    from djr_a6_autotune.engine.tracking import rest_torque_noise
+
+    svc.arm("X")
+    io = svc._io(svc._axis("X"), svc._rt["X"])
+    cap = _two_side_capture()  # leader has the larger FERR, follower hisses
+    samples, meta = io.extract(cap, abort_ferr=1.0)
+    assert meta["worse_side"] == 0  # the score still comes from the leader
+    foll = rest_torque_noise(meta["pos_cmd"], io.profile.torque_pct(cap.torque[1]), meta["fs_hz"])
+    assert foll is not None and foll > 2.0
+    assert meta["rest_noise_pct"] == pytest.approx(foll)
+    assert meta["rest_noise_side"] == 1
+
+
+def test_rest_capture_picks_the_side_by_the_tuners_rest_measure(svc):
+    svc.arm("X")
+    io = svc._io(svc._axis("X"), svc._rt["X"])
+    rng = np.random.default_rng(5)
+    n = 1000
+    # Leader: a large slow drift (big std, no hiss). Follower: hiss.
+    cap = _two_side_capture(n=n, lead_hiss=0.0, foll_hiss=20.0)
+    cap.cmd = {0: np.zeros(n), 1: np.zeros(n)}
+    cap.torque[0] = np.linspace(-400.0, 400.0, n)
+    cap.torque[1] = 20.0 * rng.standard_normal(n)
+    out = io.rest_from_capture(cap)
+    expect = io.fsign * io.sign * np.asarray(io.profile.torque_pct(cap.torque[1]))
+    assert np.allclose(out["torque_pct"], expect)
+
+
+def test_a_write_that_fails_on_one_side_while_enabled_switches_the_pair_off(svc, monkeypatch):
+    svc.arm("X")
+    io = svc._io(svc._axis("X"), svc._rt["X"])
+    monkeypatch.setattr(io, "_opt", lambda k, d=None: True if k == "live_writes" else d)
+    real = io.profile.write_params
+
+    def flaky(bus, slave, by_key, cpu):
+        if slave == io.fslave:
+            raise RuntimeError("SDO timeout")
+        return real(bus, slave, by_key, cpu)
+
+    monkeypatch.setattr(io.profile, "write_params", flaky)
+    key = next(iter(io._roles.values()))
+    with pytest.raises(Exception, match="SDO timeout"):
+        io.write_profile_params({key: io.read_follower_params()[0][key]})
+    assert not any(enabled(svc).values())

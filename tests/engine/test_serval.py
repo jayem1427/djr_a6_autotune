@@ -108,3 +108,50 @@ def test_the_engine_writes_nothing_from_a_fit_like_the_mills(rig):
     assert [e["kind"] for e in inertia] == ["fit", "reject"], inertia
     assert "C00.06 left at" in inertia[-1]["message"]
     assert not [w for w in r.bus.sdo_write_log if (w[1], w[2]) == (0x2000, 0x07)]  # C00.06
+
+
+def test_inertia_fit_smooths_torque_like_acceleration():
+    """A 30 Hz move: smoothing torque less than acceleration biased the mass by about 20 %."""
+    fs = 1000.0
+    t = np.arange(3000) / fs
+    pos = 0.05 * np.sin(2 * math.pi * 30.0 * t) + 2.0 * t  # always moving forward
+    v = np.gradient(pos, 1 / fs)
+    a = np.gradient(v, 1 / fs)
+    m = 0.004
+    torque = m * a + 0.02 * v + 1.5
+    fit = serval.fit_inertia(pos, np.zeros_like(pos), torque, fs)
+    assert fit.torque_per_accel == pytest.approx(m, rel=0.05)
+
+
+@pytest.mark.parametrize("worse", ["score", "loud"])
+def test_an_inertia_write_that_makes_things_worse_is_put_back(rig, monkeypatch, worse):
+    from djr_a6_autotune.engine.algorithms import factory_for
+
+    r = rig("X")
+    engine = r.engine("X", options={"motor_rated_torque_nm": 1.27, "motor_rotor_inertia_kgm2": 4e-5})
+    engine = factory_for("ladder_measured_inertia", bench=True)(engine.cfg, r.io("X", engine.cfg))
+    monkeypatch.setattr(serval, "inertia_fit_problem", lambda *a: "")
+    seen = {}
+
+    def ratio(*a, **k):
+        seen["cur"] = engine._current["inertia_ratio_pct"]
+        return min(engine._pmax("inertia_ratio_pct"), seen["cur"] * 1.6 + 20.0)
+
+    monkeypatch.setattr(serval, "inertia_ratio_pct", ratio)
+    real_measure = engine._measure
+
+    def measure(label, *a, **k):
+        got = yield from real_measure(label, *a, **k)
+        if label.startswith("inertia_"):
+            if worse == "score":
+                got.score *= 10.0
+            else:
+                got.rest_noise_pct = 50.0
+                engine._rest_noise_ref = engine._rest_noise_ref or 0.3
+        return got
+
+    monkeypatch.setattr(engine, "_measure", measure)
+    engine.run()
+    kinds = [e["kind"] for e in engine.journal.events if e["phase"] == "inertia"]
+    assert "revert" in kinds, kinds
+    assert engine._current["inertia_ratio_pct"] == pytest.approx(seen["cur"])

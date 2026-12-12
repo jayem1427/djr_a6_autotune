@@ -39,13 +39,17 @@ move-to-move scatter. Otherwise it says "Too close to call", which means
 keep what you have. A candidate that rang or tripped the following-error
 limit cannot win.
 
-**A set much noisier at rest than the start cannot win.** The limit is the
-tuner's rest-noise gate with the conservative numbers: max(3 × the start's
-noise, 0.9 %). The start is "On the drive now" when it is a candidate;
-otherwise the gains on the drive are measured first (two extra moves). A
-refused set is tagged *too loud* and the headline says why. Reason: on
-2026-12-09 Compare picked the balanced Y set (0.74 µm, 2.8 % noise) that
-rang audibly; with this rule the Yaskawa-limits set (1.85 µm, 0.5 %) wins.
+**A set much noisier at rest than the quietest set cannot win.** The limit is
+the tuner's rest-noise gate with the conservative numbers: max(3 × the
+quietest noise, 0.9 %), and never above 1.5 % (a first guess from one mill).
+The quietest is taken over the start and every candidate. The start alone is
+not enough: right after a tune the set on the drive is often the one that
+rang, and it must not set its own bar. The start is "On the drive now" when it
+is a candidate; otherwise the gains on the drive are measured first (two
+extra moves). A refused set is tagged *too loud* and the headline says why.
+Reason: on 2026-12-09 Compare picked the balanced Y set (0.74 µm, 2.8 % noise)
+that rang audibly; with this rule the Yaskawa-limits set (1.85 µm, 0.5 %) wins,
+also when the balanced set is the one on the drive.
 Engine head to head holds every engine against its start the same way.
 
 Still listen. A whine above a few hundred hertz shows in neither number (the

@@ -84,7 +84,9 @@
   // A re-tune asked for on a finished run: its axis and profile are chosen
   // here, its limits are listed, and Start works as it always does.
   const rt = $derived(retune.pending);
-  const rtOn = $derived(!!rt && cfg.axes.length === 1 && cfg.axes[0] === rt.axis);
+  // The limits were worked out against the parent run's profile: keep it.
+  const rtAxis = $derived(!!rt && cfg.axes.length === 1 && cfg.axes[0] === rt.axis);
+  const rtOn = $derived(rtAxis && !!rt && cfg.profile === rt.limits.profile);
   let rtSeen: unknown = null;
   $effect(() => {
     if (!rt || rt === rtSeen || !live.connected || !live.axis(rt.axis)) return;
@@ -375,6 +377,8 @@
                 {#each rt.limits.warnings ?? [] as w}<li><strong>{w}</strong></li>{/each}
                 {#if rt.limits.preview}<li>{rt.limits.preview.text}</li>{/if}
               </ul>
+            {:else if rtAxis}
+              <p>The limits are for the {rt.limits.profile} profile. With another profile they are not used.</p>
             {:else}
               <p>The limits are for {rt.axis} tuned alone. With the axes chosen now they are not used.</p>
             {/if}
@@ -438,7 +442,7 @@
           <div class="profs" role="radiogroup" aria-label="Profile">
             {#each PROFILES as p}
               <label class="prof" class:on={cfg.profile === p.id}>
-                <input type="radio" name="profile" value={p.id} bind:group={cfg.profile} />
+                <input type="radio" name="profile" value={p.id} bind:group={cfg.profile} disabled={rtAxis && rt?.limits.profile !== p.id} />
                 <strong>{p.name}{#if p.id === 'conservative'}<span class="rec">recommended</span>{/if}</strong>
                 <span>{p.say}</span>
               </label>

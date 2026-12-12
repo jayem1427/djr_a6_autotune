@@ -188,9 +188,13 @@ def fit_inertia(pos_cmd: Any, ferr: Any, torque_pct: Any, fs: float,
         return np.convolve(y, kern, mode="same")
 
     actual = x[:n] - e[:n]
-    v = np.gradient(actual, dt)
-    a = smooth(np.gradient(smooth(v), dt))
-    t = smooth(tq[:n])
+    # Every column goes through the same two passes of the filter, so a
+    # fast part of the move is attenuated alike in torque and acceleration
+    # (one pass on torque against two on acceleration biased the mass).
+    v_raw = np.gradient(actual, dt)
+    a = smooth(np.gradient(smooth(v_raw), dt))
+    v = smooth(smooth(v_raw))
+    t = smooth(smooth(tq[:n]))
     edge = 2 * k  # the smoothing is wrong near the ends
     sel = np.zeros(n, dtype=bool)
     sel[edge:n - edge] = True
@@ -353,8 +357,17 @@ class MeasuredInertiaTuner(_KeepsCapture):
             return ref
         self._write_values("inertia", {key: float(target)})
         m = yield from self._measure(f"inertia_{target:.0f}pct")
+        # Put it back when it rings, is louder at rest (or racks), or scores
+        # worse than before by more than the baseline spread.
+        why = ""
         if m.unstable:
-            self.journal.event("inertia", "revert", f"unstable at C00.06 {target:.0f} %: back to {cur:g} %")
+            why = f"unstable ({m.unstable_why})"
+        elif self._too_loud(m):
+            why = self._too_loud(m)
+        elif ref.score > 0 and m.score > ref.score * (1.0 + self._improve_pct / 100.0):
+            why = f"score {m.score * 1000:.2f} worse than {ref.score * 1000:.2f} before"
+        if why:
+            self.journal.event("inertia", "revert", f"C00.06 {target:.0f} %: {why}; back to {cur:g} %")
             self._write_values("inertia", {key: cur})
             return ref
         self._update_best(m)

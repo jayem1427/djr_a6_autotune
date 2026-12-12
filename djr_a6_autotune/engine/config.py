@@ -163,6 +163,10 @@ class OneClickConfig:
     # REVERT: rest_noise_max_ratio = 0 switches the gate off.
     rest_noise_max_ratio: float = 5.0
     rest_noise_floor_pct: float = 1.5
+    # Absolute cap on that limit, % of rated torque. 0 = none. A re-tune
+    # from feedback sets it (feedback.py rule B), so the limit does not move
+    # with the next run's baseline. It only ever lowers the limit.
+    rest_noise_max_pct: float = 0.0
     # Racking gate, ganged axes only (engine/gang.py). The two sides of a
     # gantry must stay together: a step whose racking peak during the move
     # is above the baseline's by more than max(2 x spread, ratio x baseline,

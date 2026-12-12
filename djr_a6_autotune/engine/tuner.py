@@ -1772,19 +1772,37 @@ class OneClickTuner:
     def _rest_noise_limit(self) -> Optional[float]:
         cfg = self.cfg
         ref = getattr(self, "_rest_noise_ref", None)
-        if cfg.rest_noise_max_ratio <= 0 or ref is None:
+        if cfg.rest_noise_max_ratio <= 0:
             return None
-        return max(cfg.rest_noise_max_ratio * ref, cfg.rest_noise_floor_pct)
+        cap = float(getattr(cfg, "rest_noise_max_pct", 0.0) or 0.0)
+        limit = None if ref is None else max(cfg.rest_noise_max_ratio * ref, cfg.rest_noise_floor_pct)
+        if cap > 0:
+            limit = cap if limit is None else min(limit, cap)
+        return limit
 
     def _too_loud(self, m: Measurement) -> str:
+        """Why this step must be put back without counting as ringing (too
+        noisy at standstill, or a ganged axis racked), or '' when it is fine."""
+        why = [w for w in (self._too_noisy(m), self._too_racked(m.racking_peak)) if w]
+        return "; ".join(why)
+
+    def _too_noisy(self, m: Measurement) -> str:
         """Why this step is too noisy at standstill, or '' when it is fine."""
         limit = self._rest_noise_limit()
         if limit is None or m.rest_noise_pct is None or m.rest_noise_pct <= limit:
             return ""
+        cap = float(getattr(self.cfg, "rest_noise_max_pct", 0.0) or 0.0)
+        ref = getattr(self, "_rest_noise_ref", None)
+        if cap > 0 and limit >= cap - 1e-12:
+            how = "the limit from your feedback"
+        else:
+            how = (
+                f"{self.cfg.rest_noise_max_ratio:g} x the baseline's "
+                f"{ref:.2f}%, at least {self.cfg.rest_noise_floor_pct:g}%"
+            )
         return (
             f"torque noise at standstill {m.rest_noise_pct:.2f}% is above "
-            f"{limit:.2f}% ({self.cfg.rest_noise_max_ratio:g} x the baseline's "
-            f"{self._rest_noise_ref:.2f}%, at least {self.cfg.rest_noise_floor_pct:g}%)"
+            f"{limit:.2f}% ({how})"
         )
 
     # START racking gate (REVERT: racking_gate_ratio = 0)
@@ -2369,10 +2387,9 @@ class OneClickTuner:
             reasons.append(f"torque {torque_peak:.0f}% >= guard {self._torque_guard:g}%")
         if sens is not None and sens.ok() and cfg.ms_max > 0 and sens.ms > cfg.ms_max:
             reasons.append(f"Ms {sens.ms:.2f} @ {sens.f_ms_hz:.0f} Hz > {cfg.ms_max:g}")
+        # Racking is judged like rest noise (_too_loud): the ladder puts the
+        # step back and stops one lower. It is not ringing, so no notch.
         racking_peak = meta.get("racking_peak")
-        racked = self._too_racked(racking_peak)
-        if racked:
-            reasons.append(racked)
         dominant = report.dominant if report is not None else None
 
         m = Measurement(
@@ -2400,7 +2417,10 @@ class OneClickTuner:
                 else None
             ),
         )
-        if torque is not None and pos_cmd is not None and len(torque) == len(samples):
+        if meta.get("rest_noise_pct") is not None:
+            # A ganged axis judged both sides and sent the louder one.
+            m.rest_noise_pct = float(meta["rest_noise_pct"])
+        elif torque is not None and pos_cmd is not None and len(torque) == len(samples):
             m.rest_noise_pct = rest_torque_noise(pos_cmd, torque, fs)
         if racking_peak is not None:
             m.racking_peak = float(racking_peak)

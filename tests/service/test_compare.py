@@ -126,7 +126,7 @@ def test_noise_gate_off_and_unknown_reference_still_pick_by_score():
     snap, restore, measure, _, _ = _noisy_job(MILL_Y)
     cands = [{"id": "current", "label": "Old"}, {"id": "balanced", "label": "B"}]
     assert run_compare("Y", cands, 1, snap, restore, measure, noise_ratio=0.0)["winner"] == "balanced"
-    rows = [{"id": "a", "label": "A", "verdict": "stable", "spread": 0.0, "metrics": {"score": 1.0, "rest_noise_pct": 9.0}},
+    rows = [{"id": "a", "label": "A", "verdict": "stable", "spread": 0.0, "metrics": {"score": 1.0}},
             {"id": "b", "label": "B", "verdict": "stable", "spread": 0.0, "metrics": {"score": 5.0}}]
     out = decide(rows, None)
     assert out["winner"] == "a" and "not judged" in out["reason"]
@@ -137,3 +137,24 @@ def test_a_reference_that_is_not_a_candidate_is_refused():
     with pytest.raises(ValueError):
         run_compare("Y", [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}], 1, snap, restore, measure,
                     reference="zzz")
+
+
+def test_the_loud_set_on_the_drive_cannot_win_as_its_own_reference():
+    """Review finding: right after a tune the rung set is 'current'. It must not
+    set the bar it is judged against (the 2026-12-09 Y case)."""
+    table = {"start": (0.74, 2.8), "old": (3.9, 0.25), "cons": (1.5, 0.7)}
+    snap, restore, measure, record, _ = _noisy_job(table)
+    cands = [{"id": "current", "label": "Balanced (on the drive)"}, {"id": "old", "label": "Old"},
+             {"id": "cons", "label": "Conservative"}]
+    out = run_compare("Y", cands, 2, snap, restore, measure, record=record)
+    rows = {r["id"]: r for r in out["candidates"]}
+    assert rows["current"]["too_loud"]
+    assert out["winner"] == "cons"
+    assert out["reference_noise_pct"] == pytest.approx(0.25)
+
+
+def test_absolute_ceiling_refuses_a_set_when_every_set_is_loud():
+    rows = [{"id": "a", "label": "A", "verdict": "stable", "spread": 0.0, "metrics": {"score": 1.0, "rest_noise_pct": 2.6}},
+            {"id": "b", "label": "B", "verdict": "stable", "spread": 0.0, "metrics": {"score": 2.0, "rest_noise_pct": 2.4}}]
+    out = decide(rows, 2.5)
+    assert out["winner"] is None and rows[0]["too_loud"] and rows[1]["too_loud"]

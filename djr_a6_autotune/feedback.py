@@ -25,7 +25,7 @@ import json
 import os
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .engine.config import PROFILES, OneClickConfig
 
@@ -67,8 +67,9 @@ def assign_steps(
     The number is the one in the name of the step's capture file
     (``12_speed_178.8hz.csv`` is step 12). A run whose events do not carry it
     gets it from the files in the run folder (``csv_names``: axis -> file
-    names), matched in order by label. With no files, steps are counted from
-    1 in the order they were measured, per axis.
+    names), matched in order by label. A row with no file of its own gets
+    ``None`` and does not move the numbers of the rows after it. With no
+    files, steps are counted from 1 in the order they were measured, per axis.
     """
     by_axis: Dict[str, List[Dict[str, Any]]] = {}
     for m in measurements:
@@ -94,16 +95,24 @@ def assign_steps(
             if hit is not None and files[hit][0] > last:
                 last = files[hit][0]
                 at = hit + 1
+            elif files:
+                m["step"] = None  # no capture file: no number, and nothing shifts
+                continue
             else:
                 last += 1
             m["step"] = last
     return measurements
 
 
+def _is_step(step: Any) -> bool:
+    return isinstance(step, int) and not isinstance(step, bool)
+
+
 def steps_of(run: Dict[str, Any], axis: str) -> List[Dict[str, Any]]:
     """The measurements of one axis, numbered, in run order."""
     rows = [m for m in run.get("measurements") or [] if m.get("axis") == axis]
-    if any(not isinstance(m.get("step"), int) for m in rows):
+    # None is a decided "no number" (assign_steps found no file): keep it.
+    if any("step" not in m for m in rows):
         assign_steps(rows)
     return rows
 
@@ -238,6 +247,24 @@ def _raised(row: Dict[str, Any], prev: Optional[Dict[str, Any]]) -> Optional[str
     return None
 
 
+def _last_raises(rows: List[Dict[str, Any]], i: int) -> List[Tuple[str, int]]:
+    """For each ladder, the index of the last step before row ``i`` that
+    raised it to the gain still in effect at row ``i`` (a raise that was put
+    back later is passed over)."""
+    now = rows[i].get("gains") or {}
+    out = []
+    for key in LADDERS:
+        here = _num(now.get(key))
+        for k in range(i - 1, 0, -1):
+            if _is_start(rows[k]) or _raised(rows[k], rows[k - 1]) != key:
+                continue
+            raised_to = _num((rows[k].get("gains") or {}).get(key))
+            if here is not None and raised_to is not None and abs(raised_to - here) <= 1e-6 * max(1.0, abs(here)):
+                out.append((key, k))
+                break
+    return out
+
+
 def _g(value: float) -> str:
     return f"{value:.4g}"
 
@@ -270,7 +297,7 @@ def limits_from_feedback(
         axes = _axes(run)
         axis = axes[0] if axes else ""
     rows = steps_of(run, axis)
-    by_step = {m["step"]: m for m in rows}
+    by_step = {m["step"]: m for m in rows if _is_step(m.get("step"))}
     mine = {m["step"]: m for m in marks if m.get("axis") == axis and m.get("step") in by_step}
     bad_steps = sorted(s for s, m in mine.items() if m.get("kind") != "fine")
     fine_steps = sorted(s for s, m in mine.items() if m.get("kind") == "fine")
@@ -308,31 +335,48 @@ def limits_from_feedback(
             )
             continue
         key = _raised(row, rows[i - 1] if i else None)
-        if key is None:
-            out["notes"].append(f"Step {step} did not raise a loop gain, so it sets no gain ceiling.")
-            continue
-        j = i - 1  # the last earlier step that is not marked as a problem
-        while j > 0 and rows[j]["step"] in bad_steps:
-            j -= 1
-        ceiling = _num((rows[j].get("gains") or {}).get(key))
-        here = _num((row.get("gains") or {}).get(key))
-        if ceiling is None or here is None:
-            continue
-        why = f"because you marked step {step}"
-        if mine[step].get("severity") == "bad" and margin * here < ceiling:
-            ceiling = margin * here
-            why = f"{_g(margin)} x step {step}, which you marked as bad"
-        if key not in ceilings or ceiling < ceilings[key]["value"]:
-            ceilings[key] = {"value": ceiling, "step": step, "why": why}
+        if key is not None:
+            culprits = [(key, i)]
+        else:
+            # Verify, notch, feedforward and the like raised no ladder gain:
+            # the sound comes from the gains in effect. Take, on each ladder,
+            # the last step that raised it and whose gain is still on the drive.
+            culprits = _last_raises(rows, i)
+            if not culprits:
+                out["notes"].append(f"Step {step} did not raise a loop gain, so it sets no gain ceiling.")
+                continue
+            out["notes"].append(
+                f"Step {step} did not raise a loop gain itself. Each gain is held below the last step "
+                "that raised it: "
+                + ", ".join(f"step {rows[k]['step']} ({LADDERS[g][1].lower()})" for g, k in culprits)
+                + "."
+            )
+        for key, k in culprits:
+            j = k - 1  # the last earlier step that is not marked as a problem
+            while j > 0 and rows[j]["step"] in bad_steps:
+                j -= 1
+            ceiling = _num((rows[j].get("gains") or {}).get(key))
+            here = _num((rows[k].get("gains") or {}).get(key))
+            if ceiling is None or here is None:
+                continue
+            why = f"because you marked step {step}"
+            if k != i:
+                why = f"one step below step {rows[k]['step']}, because you marked step {step}"
+            if mine[step].get("severity") == "bad" and margin * here < ceiling:
+                ceiling = margin * here
+                why = f"{_g(margin)} x step {rows[k]['step']}, because you marked step {step} as bad"
+            if key not in ceilings or ceiling < ceilings[key]["value"]:
+                ceilings[key] = {"value": ceiling, "step": step, "why": why}
     for key, c in ceilings.items():
         option, name, gain_unit = LADDERS[key]
         cap = _profile_value(run, option)
+        value = round(c["value"], 3)
         if c["value"] >= cap * (1 - 1e-9):
+            # Still sent: the profile could change before the re-tune.
+            value = round(cap, 3)
             out["notes"].append(
                 f"{name}: the {profile} profile already stops at {_g(cap)} {gain_unit}."
             )
-            continue
-        value = round(c["value"], 3)
         out["options"][option] = value
         out["reasons"].append(
             {
@@ -387,35 +431,37 @@ def limits_from_feedback(
             + " measured about the same torque noise at rest as the start. Only the gain ceiling applies."
         )
     if limit is not None and base:
-        fine_noise = [n for n in (_noise(by_step[s]) for s in fine_steps) if n is not None]
-        if fine_noise and max(fine_noise) > limit:
-            limit = max(fine_noise)
+        fine_noise = [(n, s) for s, n in ((s, _noise(by_step[s])) for s in fine_steps) if n is not None]
+        loud_fine = [s for n, s in fine_noise if n > limit]
+        if loud_fine:
+            # A fine step as loud as one that rang: rest noise cannot tell them apart.
             out["notes"].append(
-                f"Noise limit raised to {limit:.2f} %: a step you marked fine measured that much."
+                f"Step {loud_fine[0]} is marked fine but measured more torque noise at rest than "
+                f"{_g(NOISE_FACTOR)} x step {limit_step}. The noise does not tell them apart, "
+                "so there is no noise limit. Only the gain ceiling applies."
             )
+            limit = None
+    if limit is not None and base:
         p_ratio = _profile_value(run, "rest_noise_max_ratio")
         p_floor = _profile_value(run, "rest_noise_floor_pct")
         p_limit = max(p_ratio * base, p_floor) if p_ratio > 0 else float("inf")
-        if limit < p_limit * (1 - 1e-9):
-            ratio = round(limit / base, 3)
-            if p_ratio <= 0 or ratio < p_ratio:
-                out["options"]["rest_noise_max_ratio"] = ratio
-            floor = round(min(p_floor, limit), 3)
-            if floor < p_floor:
-                out["options"]["rest_noise_floor_pct"] = floor
-            out["noise_limit_pct"] = round(limit, 3)
-            out["reasons"].append(
-                {
-                    "option": "rest_noise_max_ratio",
-                    "value": ratio,
-                    "step": limit_step,
-                    "text": f"Torque noise at rest no higher than {limit:.2f} % ({ratio:.1f} x the start), "
-                    f"{_g(NOISE_FACTOR)} x what step {limit_step} measured.",
-                }
-            )
-        else:
+        # An absolute limit (rest_noise_max_pct): it must not move with the
+        # next run's baseline. The tuner takes the lower of it and the
+        # profile's own limit, so it only ever tightens. Always sent.
+        out["options"]["rest_noise_max_pct"] = round(limit, 3)
+        out["noise_limit_pct"] = round(limit, 3)
+        out["reasons"].append(
+            {
+                "option": "rest_noise_max_pct",
+                "value": round(limit, 3),
+                "step": limit_step,
+                "text": f"Torque noise at rest no higher than {limit:.2f} %, "
+                f"{_g(NOISE_FACTOR)} x what step {limit_step} measured.",
+            }
+        )
+        if limit >= p_limit * (1 - 1e-9):
             out["notes"].append(
-                f"Noise: the {profile} profile already stops at {p_limit:.2f} %, below what step {limit_step} allows."
+                f"Noise: the {profile} profile stopped at {p_limit:.2f} % in this run, below what step {limit_step} allows."
             )
 
     out["usable"] = bool(out["options"])
@@ -432,7 +478,7 @@ def _preview(
     limit = out["noise_limit_pct"]
     best = None
     for row in rows:
-        if _is_start(row) or row["step"] in bad_steps or row.get("verdict") not in (None, "stable"):
+        if _is_start(row) or not _is_step(row.get("step")) or row["step"] in bad_steps or row.get("verdict") not in (None, "stable"):
             continue
         gains = row.get("gains") or {}
         if any((_num(gains.get(k)) or 0.0) > cap * (1 + 1e-6) for k, cap in caps.items()):
