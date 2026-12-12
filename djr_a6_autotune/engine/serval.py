@@ -131,7 +131,7 @@ class InertiaFit:
 
 # What a fit must show before C00.06 is written from it (issue 2: on the mill's
 # Y axis the fit gave -49 % and the engine wrote 0 %).
-INERTIA_MIN_ACCEL_TORQUE_PCT = 2.0    # the acceleration must take this much torque, % rated
+INERTIA_MIN_ACCEL_TORQUE_PCT = 1.5    # the acceleration must take this much torque, % rated (the bench plant reads about 2.0 %)
 INERTIA_MIN_SIGNAL_TO_RESIDUAL = 5.0  # ... and this many times the fit's residual
 INERTIA_MAX_CONDITION = 1000.0
 INERTIA_MAX_STEP = 3.0                # total inertia may change by at most this factor

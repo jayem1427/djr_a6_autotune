@@ -132,6 +132,8 @@
   const contenderOf = (c: CompareRow): Contender | undefined => h2h?.contenders.find((x) => x.backup_id === c.backup_id);
 
   const res = $derived(cs.result && cs.result.axis === axis?.name ? cs.result : null);
+  // Following error cannot hear: torque noise at standstill sits next to it.
+  const ROWS = [...METRIC_ROWS.slice(0, 3), { key: 'rest_noise_pct', label: 'Noise at standstill', unit: '%', digits: 2 }, ...METRIC_ROWS.slice(3)];
   const first = $derived(res?.candidates[0]);
   const gainKeys = $derived.by(() => {
     if (!res) return [] as string[];
@@ -298,7 +300,7 @@
         {#if res.error}<p class="note warn">The comparison stopped early: {res.error} The starting gains are back on the drive.</p>{/if}
         <div class="cards" style="--n: {res.candidates.length}">
           {#each res.candidates as c, i (c.id)}
-            <article class="card" class:win={res.clear && res.winner === c.id} class:bad={c.verdict !== 'stable'}>
+            <article class="card" class:win={res.clear && res.winner === c.id} class:bad={c.verdict !== 'stable' || !!c.too_loud}>
               <header>
                 <span class="letter">{String.fromCharCode(65 + i)}</span>
                 <div class="who">
@@ -307,6 +309,7 @@
                     {#if isOnDrive(c)}<span class="tag info">on the drive</span>{/if}
                     {#if res.clear && res.winner === c.id}<span class="tag ok">best</span>{/if}
                     {#if c.verdict !== 'stable'}<span class="tag bad" title={c.why}>{VERDICT_TEXT[c.verdict] ?? c.verdict}</span>{/if}
+                    {#if c.too_loud}<span class="tag bad" title={c.too_loud}>too loud</span>{/if}
                   </span>
                 </div>
                 {#if isOnDrive(c)}
@@ -317,10 +320,10 @@
               </header>
               <table class="data">
                 <tbody>
-                  {#each METRIC_ROWS as m}
+                  {#each ROWS as m}
                     {@const v = c.metrics[m.key]}
                     {#if v !== undefined && v !== null}
-                      <tr class:top={best(m.key) === c.id && !!m.err}>
+                      <tr class:top={best(m.key) === c.id && !!m.err} class:loud={m.key === 'rest_noise_pct' && !!c.too_loud}>
                         <td>{m.label}<span class="unit">{m.err ? errUnit(unit) : m.unit ?? ''}</span></td>
                         <td class="r num v">{trim(v * (m.err ? 1000 : 1), m.digits)}{#if m.key === 'score' && c.spread}<span class="pm">±{trim(c.spread * 1000, 1)}</span>{/if}</td>
                         <td class="r num d">{vs(c, m.key)}</td>
@@ -337,7 +340,7 @@
             </article>
           {/each}
         </div>
-        <p class="small muted">Lower is better for score and following error. Means of {res.candidates[0].n} scored moves each; ± is the move-to-move scatter of the score. Percentages are against A. The numbers cannot hear a whine above a few hundred hertz, so listen to the winner before you trust it.</p>
+        <p class="small muted">Lower is better for score and following error. Means of {res.candidates[0].n} scored moves each; ± is the move-to-move scatter of the score. Percentages are against A.{#if res.noise_limit_pct != null} A set noisier at standstill than {trim(res.noise_limit_pct, 2)} % cannot win (the start had {trim(res.reference_noise_pct ?? 0, 2)} %).{/if} Nothing above a few hundred hertz is heard, so listen to the winner before you trust it.{#if res.files} Moves saved in <code>{res.files}</code>.{/if}</p>
       </section>
     {/if}
   {/if}
@@ -430,6 +433,7 @@
   .card td { padding-top: 4px; padding-bottom: 4px; }
   .card .v { font-size: 15px; }
   .card tr.top .v { font-weight: 700; color: var(--green); }
+  .card tr.loud .v { font-weight: 700; color: var(--stop, #cc2a1e); }
   .card .d { width: 64px; color: var(--ink-3); font-size: 12.5px; }
   .card .pm { color: var(--ink-3); font-size: 12px; font-weight: 400; margin-left: 4px; }
   .card tr.gain td { color: var(--ink-2); }

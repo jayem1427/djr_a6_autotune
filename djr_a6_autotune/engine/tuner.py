@@ -1257,7 +1257,11 @@ class OneClickTuner:
     def _speed_ff_verdict(
         self, m: Measurement, ref: Measurement, allowed_overshoot: float
     ) -> Tuple[str, str]:
-        """("accept" | "overshoot" | "stall" | "unstable", text)."""
+        """("accept" | "overshoot" | "loud" | "stall" | "unstable", text).
+
+        "loud": it tracks better but is much noisier at standstill (the
+        rest-noise gate of the ladders, applied to feedforward and its filter
+        too). Not an improvement."""
         cfg = self.cfg
         if m.unstable or m.tracking is None or ref.tracking is None:
             return "unstable", m.unstable_why or "no usable move in the capture"
@@ -1267,12 +1271,16 @@ class OneClickTuner:
             if rt.move_score > 0
             else 0.0
         )
+        word = "better" if gain >= 0 else "worse"
         text = (
-            f"error while moving {gain:+.1f}%, lag {mt.cruise_lag:+.5f}, "
+            f"error while moving {abs(gain):.1f}% {word}, lag {mt.cruise_lag:+.5f}, "
             f"past target {mt.overshoot:.5f} (allowed {allowed_overshoot:.5f})"
         )
         if mt.overshoot > allowed_overshoot:
             return "overshoot", text
+        loud = self._too_loud(m)
+        if loud:
+            return "loud", f"{text}; {loud}"
         if gain >= max(cfg.speed_ff_improve_min_pct, self._improve_pct):
             return "accept", text
         return "stall", text
@@ -1421,7 +1429,7 @@ class OneClickTuner:
                 continue
             self.journal.event(
                 phase,
-                "backoff" if verdict in ("unstable", "overshoot") else "stall",
+                "backoff" if verdict in ("unstable", "overshoot", "loud") else "stall",
                 f"{cand:g}%: {text}; back to {cur:g}%",
             )
             self._write_values(phase, {key: cur})
@@ -1466,7 +1474,7 @@ class OneClickTuner:
                     continue
                 self.journal.event(
                     phase,
-                    "backoff" if verdict in ("unstable", "overshoot") else "stall",
+                    "backoff" if verdict in ("unstable", "overshoot", "loud") else "stall",
                     f"filter {cand:g} Hz: {text}; back to {cur:g} Hz",
                 )
                 self._write_values(phase, {key: cur})

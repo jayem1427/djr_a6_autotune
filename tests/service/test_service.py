@@ -524,6 +524,12 @@ def test_compare_on_the_real_service_scores_both_and_restores(harness, tmp_path)
     # the drive ends on the gains it started with, and only one backup was added
     assert h.svc.read_params("X")["params"] == start
     assert len(h.svc.list_backups("X")) == n_backups + 1
+    # rest noise is measured and judged against the start, captures are saved
+    assert out["reference"] == "start" and out["reference_noise_pct"] is not None
+    assert all("rest_noise_pct" in c["metrics"] for c in out["candidates"])
+    import os
+    files = sorted(os.listdir(out["files"]))
+    assert "result.json" in files and sum(f.endswith(".json") for f in files) == 2 + 2 * 4 + 1
 
     exported = h.svc.export_preset("X", mine["id"])
     assert exported["params"]["speed_gain_hz"] == start["speed_gain_hz"]

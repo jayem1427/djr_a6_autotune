@@ -1492,9 +1492,17 @@ class AutotuneService:
         self._log("info", f"axis {axis}: imported {len(out)} preset(s) from {path}")
         return out
 
-    def compare(self, axis: str, candidates: List[str], repeats: int = 3) -> Dict[str, Any]:
-        """Play the same test move on each saved gain set and score them. See compare.py."""
+    def compare(self, axis: str, candidates: List[str], repeats: int = 3,
+                reference: Optional[str] = None) -> Dict[str, Any]:
+        """Play the same test move on each saved gain set and score them. See compare.py.
+
+        ``reference`` is the candidate whose noise at standstill the others
+        are held against (default: what is on the drive at the start). Every
+        scored move and the result are saved under ``compare/`` in the data
+        folder; the result names the folder in ``files``.
+        """
         from .compare import run_compare  # noqa: PLC0415
+        from .engine.config import PROFILES  # noqa: PLC0415
 
         with self._lock:
             self._no_tune()
@@ -1514,13 +1522,33 @@ class AutotuneService:
         def progress(label: str, step: int, of: int) -> None:
             self._emit({"type": "compare.progress", "axis": axis, "message": label, "step": step, "of": of, "t": self._now()})
 
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        folder = os.path.join(self.paths.data_dir, "compare", re.sub(r"[^A-Za-z0-9._-]+", "_", f"{stamp}_{axis}"))
+        saved = {"ok": True}
+
+        def record(cand_id: str, label: str, n: int, m: Dict[str, Any]) -> None:
+            # Keep every capture: the mill's first Compare kept only the means.
+            if not saved["ok"]:
+                return
+            try:
+                name = re.sub(r"[^A-Za-z0-9._-]+", "_", f"{cand_id}_move{n:02d}.json")
+                _write_json(os.path.join(folder, name), jsonable({"candidate": cand_id, "label": label, "move": n, **m}))
+            except Exception as exc:  # noqa: BLE001 - a full disk must not stop the compare
+                saved["ok"] = False
+                self._log("error", f"could not save the compare captures: {exc}")
+
+        # The conservative profile's rest-noise numbers: a set that would be
+        # refused by the careful tune cannot win a Compare either.
+        quiet = PROFILES["conservative"]
         self._log("info", f"axis {axis}: comparing {', '.join(c['label'] for c in cands)}")
         try:
             result = run_compare(
                 axis, cands, int(repeats),
                 snapshot=lambda label: self._save_backup(axis, label, "automatic backup before a compare"),
                 restore=lambda bid: self.restore_backup(axis, bid, _backup=False),
-                measure=measure, progress=progress,
+                measure=measure, progress=progress, reference=reference,
+                noise_ratio=quiet["rest_noise_max_ratio"], noise_floor_pct=quiet["rest_noise_floor_pct"],
+                record=record,
             )
         except ValueError as exc:
             raise BadRequest(str(exc)) from None
@@ -1528,6 +1556,16 @@ class AutotuneService:
             raise ServiceError(str(exc)) from None
         finally:
             self._emit({"type": "compare.progress", "axis": axis, "message": "", "step": 0, "of": 0, "t": self._now()})
+        result["files"] = ""
+        if saved["ok"]:
+            try:
+                # The last trace of each set is already in its own move file.
+                slim = {**result, "candidates": [
+                    {k: v for k, v in row.items() if k not in ("trace", "spectrum")} for row in result["candidates"]]}
+                _write_json(os.path.join(folder, "result.json"), jsonable(slim))
+                result["files"] = folder
+            except Exception as exc:  # noqa: BLE001
+                self._log("error", f"could not save the compare result: {exc}")
         self._log("info", f"axis {axis}: compare finished. {result['reason']}")
         return jsonable(result)
 
@@ -1571,7 +1609,7 @@ class AutotuneService:
                 snapshot=lambda label: self._save_backup(axis, label, "engine head to head"),
                 restore=lambda bid: self.restore_backup(axis, bid, _backup=False),
                 tune=tune,
-                judge=lambda ids, n: self.compare(axis, ids, n),
+                judge=lambda ids, n: self.compare(axis, ids, n, reference=ids[0]),  # ids[0] is the start
                 cancelled=self._h2h_cancel.is_set,
                 progress=progress,
             )

@@ -64,3 +64,76 @@ def test_bad_requests():
     with pytest.raises(ValueError):
         run_compare("X", CANDS, 0, snap, restore, measure)
     assert log == []
+
+
+# --- rest noise (issue 3): the Y Compare of 2026-12-09 ---------------------
+# Following error RMS (um) and standstill torque noise (% rated) per set, from
+# issue 2: old gains 7.8 um / ~0.3 %, Yaskawa limits 1.85 / ~0.5, conservative
+# 2.01 / ~0.6, balanced 0.74 / ~2.8 (rang audibly, and Compare picked it).
+MILL_Y = {
+    "start": (7.8, 0.30),
+    "yaskawa": (1.85, 0.51),
+    "conservative": (2.01, 0.61),
+    "balanced": (0.74, 2.8),
+}
+
+
+def _noisy_job(table):
+    state, recorded = {"on": "start"}, []
+
+    def snapshot(label):
+        return "start"
+
+    def restore(bid):
+        state["on"] = bid
+
+    def measure():
+        rms, noise = table[state["on"]]
+        return {"verdict": "stable", "why": "", "gains": {},
+                "metrics": {"score": rms * 3.0, "ferr_rms": rms, "rest_noise_pct": noise}}
+
+    def record(cid, label, n, m):
+        recorded.append((cid, n, m["metrics"]["rest_noise_pct"]))
+
+    return snapshot, restore, measure, record, recorded
+
+
+def test_the_balanced_y_set_that_rang_cannot_win():
+    snap, restore, measure, record, recorded = _noisy_job(MILL_Y)
+    cands = [{"id": "current", "label": "Old gains"}, {"id": "yaskawa", "label": "Yaskawa limits"},
+             {"id": "conservative", "label": "Conservative"}, {"id": "balanced", "label": "Balanced"}]
+    out = run_compare("Y", cands, 3, snap, restore, measure, noise_ratio=3.0, noise_floor_pct=0.9, record=record)
+    assert out["winner"] == "yaskawa"
+    rows = {r["id"]: r for r in out["candidates"]}
+    assert rows["balanced"]["too_loud"] and not rows["yaskawa"]["too_loud"]
+    assert out["reference_noise_pct"] == pytest.approx(0.30)
+    assert out["noise_limit_pct"] == pytest.approx(0.9)
+    assert "Balanced follows closest but is refused" in out["reason"]
+    assert len(recorded) == 4 * 2 * 3  # every scored move was handed out to be saved
+
+
+def test_reference_is_measured_first_when_the_start_is_not_a_candidate():
+    snap, restore, measure, record, recorded = _noisy_job(MILL_Y)
+    cands = [{"id": "conservative", "label": "C"}, {"id": "balanced", "label": "B"}]
+    out = run_compare("Y", cands, 2, snap, restore, measure, record=record)
+    assert out["reference"] == "start"
+    assert out["reference_noise_pct"] == pytest.approx(0.30)
+    assert out["winner"] == "conservative"
+    assert [r for r in recorded if r[0] == "start"]  # the start's moves are kept too
+
+
+def test_noise_gate_off_and_unknown_reference_still_pick_by_score():
+    snap, restore, measure, _, _ = _noisy_job(MILL_Y)
+    cands = [{"id": "current", "label": "Old"}, {"id": "balanced", "label": "B"}]
+    assert run_compare("Y", cands, 1, snap, restore, measure, noise_ratio=0.0)["winner"] == "balanced"
+    rows = [{"id": "a", "label": "A", "verdict": "stable", "spread": 0.0, "metrics": {"score": 1.0, "rest_noise_pct": 9.0}},
+            {"id": "b", "label": "B", "verdict": "stable", "spread": 0.0, "metrics": {"score": 5.0}}]
+    out = decide(rows, None)
+    assert out["winner"] == "a" and "not judged" in out["reason"]
+
+
+def test_a_reference_that_is_not_a_candidate_is_refused():
+    snap, restore, measure, _, _ = _noisy_job(MILL_Y)
+    with pytest.raises(ValueError):
+        run_compare("Y", [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}], 1, snap, restore, measure,
+                    reference="zzz")

@@ -95,10 +95,16 @@ export interface CompareRow {
   id: string; backup_id: string; label: string; metrics: Metrics; spread: number; n: number;
   verdict: Verdict; why: string; gains?: Record<string, number>; trace?: Trace; spectrum?: Spectrum;
   resonance?: { freq_hz: number; prominence: number } | null;
+  /** Why this set may not win: too loud at standstill ("" when fine). */
+  too_loud?: string;
 }
 export interface CompareResult {
   axis: string; repeats: number; start_id: string; candidates: CompareRow[];
   winner: string | null; clear: boolean; reason: string; error: string;
+  /** Standstill torque noise of the start (% rated) and the loudest a winner may be. */
+  reference?: string; reference_noise_pct?: number | null; noise_limit_pct?: number | null;
+  /** Folder holding every scored move and the result, "" when not saved. */
+  files?: string;
 }
 
 /** One engine in a head to head (djr_a6_autotune/headtohead.py). */

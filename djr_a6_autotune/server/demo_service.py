@@ -821,7 +821,8 @@ class DemoService:
         self._log("info", f"{axis}: imported {len(out)} presets from {path}.")
         return out
 
-    def compare(self, axis: str, candidates: List[str], repeats: int = 3) -> Dict[str, Any]:
+    def compare(self, axis: str, candidates: List[str], repeats: int = 3,
+                reference: Optional[str] = None) -> Dict[str, Any]:
         from ..compare import run_compare
 
         with self._lock:
@@ -851,7 +852,9 @@ class DemoService:
 
         try:
             result = run_compare(axis, cands, int(repeats), snapshot, restore,
-                                 lambda: self.test_move([axis])["measurements"][0], progress)
+                                 lambda: self.test_move([axis])["measurements"][0], progress,
+                                 reference=reference)
+            result["files"] = ""
         finally:
             self._emit({"type": "compare.progress", "axis": axis, "message": "", "step": 0, "of": 0})
         self._log("info", f"{axis}: compare finished. {result['reason']}")
@@ -896,7 +899,7 @@ class DemoService:
 
         try:
             result = run_head_to_head(axis, cands, int(repeats), snapshot, restore, tune,
-                                      lambda ids, n: self.compare(axis, ids, n), progress=progress)
+                                      lambda ids, n: self.compare(axis, ids, n, reference=ids[0]), progress=progress)
         finally:
             self._emit({"type": "h2h.progress", "axis": axis, "message": "", "step": 0, "of": 0})
         self._log("info", f"{axis}: head to head finished. {result['error'] or result['winner'] or 'no clear winner'}")

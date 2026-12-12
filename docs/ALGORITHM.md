@@ -144,8 +144,10 @@ These two runs are `tests/core/test_tune_speed_ff.py`.
    measured points (the secant method). The step is limited to 25 points
    (`speed_ff_step_pct`) and the value to 100 % (`speed_ff_max_pct`).
 4. Keep the step if the error while moving improved by more than the noise
-   bar and the axis is stable. Otherwise put the previous value back and
-   stop.
+   bar, the axis is stable and it is not too loud at rest (the rest-noise
+   gate below). Otherwise put the previous value back and stop. The journal
+   says "error while moving 19.5% worse" or "... better"; it used to print a
+   signed number (-19.5 %) that read like less error.
 
 Yaskawa is more careful than we are about how far to go: "Too high value may
 cause the machine to vibrate. For ordinary machines, set 80% or less" [16].
@@ -413,8 +415,13 @@ and 2.5 %. `rest_noise_max_ratio = 0` switches it off.
 
 These numbers come from one mill and one evening. They are a first guess
 and need more machines. The noise of every step is in the journal
-(`noise=` in each measurement line), so they can be checked afterwards. The
-feedforward steps report it but are not gated yet.
+(`noise=` in each measurement line), so they can be checked afterwards.
+
+Speed feedforward steps and speed FF filter steps go through the same gate
+(since mill-test): a step that tracks better but is too loud at rest is put
+back, and the journal says "back to ..." with the noise. Compare and engine
+head to head use it too, with the conservative numbers
+([COMPARE.md](COMPARE.md)).
 
 ## Torque filter
 
