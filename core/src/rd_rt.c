@@ -382,7 +382,7 @@ static void rt_obstruction(rd_bus *b, rd_slave *s, double dc, double da, int wit
 
 /* ---- CiA402 ------------------------------------------------------------ */
 /* A drive fault latches a stop only if something was, or recently was, on
- * or moving: a drive asked to be on or on, a stop ramp or play running, or
+ * or moving: a drive powered (rt_powered), a stop ramp or play running, or
  * any of that in the last ACTIVE_HOLD_NS. The hold covers a fault that shows
  * a few cycles after a drive was switched off (a parameter write cycles the
  * drive off and on). */
@@ -398,7 +398,9 @@ static void rt_note_activity(rd_bus *b)
     int i, active = b->play != NULL;
     for (i = 0; i < b->n_slaves && !active; i++) {
         const rd_slave *s = &b->slaves[i];
-        if (s->want_enable || s->op || s->mode != RD_MODE_HOLD || s->qstop) active = 1;
+        /* rt_powered reads this cycle's statusword: the drive's own quick
+         * stop and fault reaction count too. s->op is last cycle's view. */
+        if (rt_powered(s) || s->op || s->mode != RD_MODE_HOLD) active = 1;
     }
     if (active) b->last_active_cycle = b->cycle_count;
 }

@@ -185,30 +185,26 @@ export function nice(raw: number): number {
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * e;
 }
 
-/** A drive alarm in a few words: "Drive 0 (axis X): EtherCAT sync lost, code 0x8700". */
-export function alarmText(a: DriveAlarm): string {
-  const head = `Drive ${a.slave} (${a.label})`;
-  if (!a.read) return `${head}: reading its fault code`;
-  if (a.code === null) return `${head}: fault code unreadable, see the drive's display`;
-  const extra = a.vendor_code ? `, drive code ${a.vendor_code_hex}` : '';
-  return `${head}: ${a.name || 'unknown fault'}, code ${a.code_hex}${extra}`;
+/** What a drive alarm is: "EtherCAT sync lost, code 0x8700, A6 code 0x0C11". */
+export function alarmWhat(a: DriveAlarm): string {
+  if (!a.read) return 'reading the fault code';
+  if (a.code === null) return "fault code unreadable, see the drive's display";
+  const extra = a.vendor_code ? `, ${a.vendor_label || 'drive code'} ${a.vendor_code_hex}` : '';
+  return `${a.name || 'unknown fault'}, code ${a.code_hex}${extra}`;
 }
 
-/** Drives in alarm with the same fault, for one line each: "Drives 0 (axis X), 1 (axis Y)". */
+/** Drives in alarm with the same fault, one line each: who ("Drives 0 (axis X), 1 (axis Y)") and what. */
 export function alarmGroups(list: DriveAlarm[]): { who: string; what: string; hint: string }[] {
   const groups = new Map<string, DriveAlarm[]>();
   for (const a of list) {
     const key = !a.read ? 'reading' : a.code === null ? 'unreadable' : `${a.code}/${a.vendor_code ?? ''}`;
     groups.set(key, [...(groups.get(key) ?? []), a]);
   }
-  return [...groups.values()].map((g) => {
-    const a = g[0];
-    const who = `${g.length === 1 ? 'Drive' : 'Drives'} ${g.map((x) => `${x.slave} (${x.label})`).join(', ')}`;
-    const what = !a.read ? 'reading the fault code'
-      : a.code === null ? "fault code unreadable, see the drive's display"
-      : `${a.name || 'unknown fault'}, code ${a.code_hex}${a.vendor_code ? `, drive code ${a.vendor_code_hex}` : ''}`;
-    return { who, what, hint: a.hint };
-  });
+  return [...groups.values()].map((g) => ({
+    who: `${g.length === 1 ? 'Drive' : 'Drives'} ${g.map((x) => `${x.slave} (${x.label})`).join(', ')}`,
+    what: alarmWhat(g[0]),
+    hint: g[0].hint,
+  }));
 }
 
 /** A stop reason from the core ("limit X neg", "user stop") in plain words. */
@@ -216,7 +212,7 @@ export function stopReason(r: string | undefined, alarms: DriveAlarm[] = []): st
   const d = (r ?? '').match(/^drive fault slave (\d+)/);
   if (d) {
     const a = alarms.find((x) => x.slave === Number(d[1]) && x.stop);
-    return a ? alarmText(a) : `drive ${d[1]} reported a fault`;
+    return a ? `drive ${a.slave} (${a.label}): ${alarmWhat(a)}` : `drive ${d[1]} reported a fault`;
   }
   const m = (r ?? '').match(/^limit (\S+) (neg|pos)$/);
   if (m) return `${m[1]} ${m[2] === 'neg' ? 'negative' : 'positive'} limit input tripped`;

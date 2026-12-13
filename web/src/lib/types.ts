@@ -75,7 +75,7 @@ export interface SystemCheck {
 export interface DriveAlarm {
   slave: number; label: string; age_s: number; stop: boolean; active: boolean; read: boolean;
   code: number | null; code_hex: string | null; vendor_code: number | null; vendor_code_hex: string | null;
-  name: string; hint: string;
+  vendor_label?: string; name: string; hint: string;
 }
 
 export interface StateEvent {

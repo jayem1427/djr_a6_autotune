@@ -55,7 +55,7 @@ from .drives.base import AXIS_UNIT
 from .engine.config import PROFILES, OneClickConfig, OptionError, config_for_axis, estimate_campaign_seconds
 from .engine.io import StandaloneTuneIO, wait_play
 from . import feedback
-from .alarms import DriveAlarms
+from .alarms import DriveAlarms, fault_words
 from .engine.journal import jsonable
 from .engine.simultaneous import Member, SimultaneousCoordinator
 from .engine.tracking import rest_torque_noise
@@ -369,13 +369,6 @@ def linuxcnc_conflicts(dev_path: str = IGH_DEVICE, proc_root: str = "/proc") -> 
             seen.add(name)
             found.append(f"process '{name}' is running (pid {entry})")
     return found
-
-
-def _fault_words(codes: Any) -> str:
-    """A FaultCode in a few words: "EtherCAT sync lost (code 0x8700)"."""
-    if codes.code is None:
-        return "fault code unreadable, see the drive's display"
-    return f"{codes.name or 'unknown fault'} (code 0x{codes.code:04X})"
 
 
 def coexistence_error(conflicts: Sequence[str]) -> str:
@@ -1814,7 +1807,11 @@ class AutotuneService:
         self._last_stop = False
         self._restore_racking_limits()
         if self._tune.running or not self._motion.acquire(blocking=False):
-            return  # something still runs: leave its drives alone, arming resets them
+            # Something is still winding down: leave its drives alone.
+            if any(a.fault for a in self._bus.snapshot().axes):
+                self._log("info", "Stop cleared. Drives in alarm were not reset (a run or move is still "
+                          "finishing): press Reset alarm, or arm the axis.")
+            return
         try:
             problems = self._reset_faults(self._all_drives())
         finally:
@@ -1858,11 +1855,12 @@ class AutotuneService:
             label, profile = labels[slave]
             alarm = self._alarms.get(slave)
             codes = alarm.codes if alarm is not None and alarm.read_done else profile.read_fault(bus, slave)
-            what = _fault_words(codes)
+            what = fault_words(codes)
             self._alarms.mark_reset(slave)
             try:
                 bus.fault_reset(slave)
             except Exception as exc:  # noqa: BLE001 - try every drive
+                self._alarms.mark_reset(slave, False)
                 problems.append(f"Drive {slave} ({label}) is still in alarm after a reset: {what}. ({exc})")
                 continue
             done.append(slave)
@@ -1874,7 +1872,7 @@ class AutotuneService:
                 a = by_slave.get(slave)
                 if a is not None and a.fault:
                     codes = labels[slave][1].read_fault(bus, slave)
-                    what = _fault_words(codes)
+                    what = fault_words(codes)
                     problems.append(
                         f"Drive {slave} ({labels[slave][0]}) went back into alarm right after the reset: {what}. "
                         "Read the code on the drive's display and check its wiring, power and the bus timing."

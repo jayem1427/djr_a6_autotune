@@ -56,6 +56,7 @@ class FaultCode:
     vendor_code: Optional[int] = None  # the drive's own code, when the profile has one
     name: str = ""  # plain words, "" when the code is not known
     hint: str = ""  # what usually causes it and what to do, "" when nothing useful
+    vendor_label: str = "drive code"  # what to call vendor_code ("A6 code")
 
     def as_dict(self) -> Dict[str, Any]:
         return {
@@ -63,6 +64,7 @@ class FaultCode:
             "code_hex": None if self.code is None else f"0x{self.code:04X}",
             "vendor_code": self.vendor_code,
             "vendor_code_hex": None if self.vendor_code is None else f"0x{self.vendor_code:04X}",
+            "vendor_label": self.vendor_label,
             "name": self.name,
             "hint": self.hint,
         }
@@ -251,6 +253,7 @@ class DriveProfile:
     torque_pct_per_raw: float = 0.1  # 0x6077 / 0x6072: 0.1 % rated per count
     error_code: Optional[SdoRef] = SdoRef(0x603F, 0, 2)  # last fault, CiA402
     vendor_error_code: Optional[SdoRef] = None  # the drive's own fault code, if it has one
+    vendor_error_label: str = "drive code"  # how the UI names it
     # 0x603F codes this drive family is known to use: code -> (name, hint)
     fault_names: Dict[int, Tuple[str, str]] = {}
 
@@ -405,7 +408,7 @@ class DriveProfile:
         code = get(self.error_code)
         vendor = get(self.vendor_error_code)
         name, hint = self.fault_text(code)
-        return FaultCode(code, vendor, name, hint)
+        return FaultCode(code, vendor, name, hint, self.vendor_error_label)
 
     def fault_text(self, code: Optional[int]) -> Tuple[str, str]:
         """(name, hint) for a 0x603F code: the profile's own name if it has

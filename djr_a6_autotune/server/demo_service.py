@@ -554,6 +554,7 @@ class DemoService:
                     "stop_latched": self._stop_latched, "stop_reason": self._stop_reason,
                 },
                 "axes": axes,
+                "alarms": [],  # the demo has no drive alarms with codes
                 "tune": dict(self._tune),
             }
 
@@ -710,11 +711,19 @@ class DemoService:
             self._stop_latched = False
             self._stop_reason = ""
         self._log("info", "Stop cleared.")
+        if self._connected:
+            self.reset_faults()
 
     def reset_faults(self) -> None:
+        """Like the real service: reset every drive in alarm that is off."""
+        if not self._connected:
+            raise RuntimeError("Not connected to a bus")
         with self._lock:
-            for ax in self._axes.values():
-                ax.fault = False
+            reset = [n for n, ax in self._axes.items() if ax.fault and not ax.armed]
+            for n in reset:
+                self._axes[n].fault = False
+        for n in reset:
+            self._log("info", f"Axis {n}: alarm reset.")
 
     # -- demo-only hooks (not part of contracts.Service) -------------------
 

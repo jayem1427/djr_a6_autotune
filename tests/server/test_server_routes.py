@@ -517,3 +517,15 @@ def test_two_axes_together_plan_and_run():
             run = await h.get(f"/api/runs/{out['run_id']}")
             assert run["status"] == "dry_run" and run["contour"]["report"]["feeds"]
     run(go())
+
+
+def test_reset_faults_route_on_the_demo():
+    async def go():
+        async with Harness() as h:
+            await h.post("/api/reset_faults", expect=409)  # not connected
+            await h.connect()
+            h.service._axes["X"].fault = True
+            await h.post("/api/reset_faults")
+            assert h.service._axes["X"].fault is False
+            assert (await h.get("/api/status"))["alarms"] == []
+    run(go())

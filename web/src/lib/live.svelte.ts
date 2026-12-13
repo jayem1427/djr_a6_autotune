@@ -48,6 +48,8 @@ class Live {
   trips = $state.raw<Trip[]>([]);
   tune = $state.raw<TuneLive | null>(null);
   stopError = $state('');
+  /** A drive that stayed in alarm after Clear stop or Reset alarm (shown in the amber alarm bar). */
+  alarmError = $state('');
   compare = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
   rigidity = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
   h2h = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
@@ -112,10 +114,16 @@ class Live {
     try {
       await api.clearStop();
       this.stopError = '';
+      this.alarmError = '';
     } catch (e) {
       // "Stop cleared. Drive 0 ... is still in alarm": the latch is gone, a drive is not ready
       const m = msg(e);
-      this.stopError = m.startsWith('Stop cleared.') ? m : `Could not clear the stop: ${m}`;
+      if (m.startsWith('Stop cleared.')) {
+        this.stopError = '';
+        this.alarmError = m;
+      } else {
+        this.stopError = `Could not clear the stop: ${m}`;
+      }
     }
   }
 
@@ -123,9 +131,9 @@ class Live {
   async resetFaults() {
     try {
       await api.resetFaults();
-      this.stopError = '';
+      this.alarmError = '';
     } catch (e) {
-      this.stopError = msg(e);
+      this.alarmError = msg(e);
     }
   }
 

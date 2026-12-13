@@ -73,9 +73,6 @@ These come from real incidents on the Lemontart mill (see ../CLAUDE.md).
    drive is enabled, the core stops and disables.
 4. Comms loss: the drives' own watchdog handles it; the core marks the bus not
    OK and latches a stop.
-5. A drive fault latches a stop only while something is on or moving (or was,
-   in the last 2 s). A fault on a drive that is off is an alarm, not a stop: it
-   cannot be enabled until reset, and the status shows its code (issue #12).
 5. Limit inputs: a limit input on side `neg` blocks motion toward negative
    while active, `pos` likewise, `both` blocks all motion except a move that
    leaves the switch at creep speed via explicit `jog`.
@@ -94,6 +91,9 @@ These come from real incidents on the Lemontart mill (see ../CLAUDE.md).
    the bus when the two sides drift apart by more than `racking_limit`. Both
    drives always hold the same gains; a difference found after a write stops
    the step.
+10. A drive fault latches a stop only while something is on or moving (or was,
+    in the last 2 s). A fault on a drive that is off is an alarm, not a stop: it
+    cannot be enabled until reset, and the status shows its code (issue #12).
 
 ## Simulator
 
@@ -126,7 +126,7 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | POST | /api/axes/{axis}/arm, /disarm | Arm listens to the standstill torque for 0.5 s and switches a screaming drive off again. A noisy vertical axis stays on and the answer carries `"warning"`. Refused while another axis moves |
 | POST | /api/axes/{axis}/jog | `{distance, speed?}`; speed in units/s, 2 when left out, capped at a quarter of the axis maximum |
 | POST | /api/stop, /api/clear_stop | Clear stop also resets every drive in alarm that is off, and answers 409 "Stop cleared. Drive N ..." when one stays in alarm |
-| POST | /api/reset_faults | The "Reset alarm" button: reset every drive in alarm that is off. 409 names a drive that stays in alarm or comes straight back. Refused during a run |
+| POST | /api/reset_faults | The "Reset alarm" button: reset every drive in alarm that is off. 409 names a drive that stays in alarm or comes straight back. Refused during a tuning run, head to head, readout or move |
 | GET | /api/axes/{axis}/params | `{params: {key: value}, schema: [{key, label, unit, min, max, group, writable, help}]}` |
 | PUT | /api/axes/{axis}/params | `{values}` -> `{params, backup_id}` |
 | GET | /api/axes/{axis}/backups | `[{id, created, label}]` |

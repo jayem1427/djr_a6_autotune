@@ -39,7 +39,7 @@ def test_idle_alarm_shows_with_its_code_and_is_not_a_stop(harness):
     assert a["code_hex"] == "0x8700" and a["vendor_code_hex"] == "0x0C11"
     assert a["name"] == "EtherCAT sync lost" and "reset" in a["hint"].lower()
     line = wait_for(lambda: [m for m in logs(h, "warn") if "Drive 0" in m])
-    assert "EtherCAT sync lost (code 0x8700, drive code 0x0C11)" in line[0]
+    assert "EtherCAT sync lost (code 0x8700, A6 code 0x0C11)" in line[0]
 
 
 def test_a_blip_that_clears_quickly_is_never_shown(harness):
@@ -124,3 +124,60 @@ def test_reset_faults_refused_while_a_tune_runs(harness, monkeypatch):
 def test_status_has_an_empty_alarm_list_when_not_connected(harness):
     h = harness()
     assert h.svc.status()["alarms"] == []
+
+
+def test_a_flapping_drive_keeps_one_reader_thread(harness):
+    h = harness().connect()
+    for _ in range(15):
+        h.bus.inject_fault(0, 0x8700)
+        h.svc.status()
+        h.bus.clear_fault(0)
+        h.svc.status()
+    assert h.svc._alarms.readers() <= 1
+    wait_for(lambda: h.svc._alarms.readers() == 0)
+
+
+def test_a_read_in_flight_at_disconnect_is_dropped(harness, monkeypatch):
+    h = harness().connect()
+    from djr_a6_autotune.drives.a6ec import A6EC
+
+    gate = __import__("threading").Event()
+    real = A6EC.read_fault
+
+    def slow(self, bus, slave):
+        gate.wait(3.0)
+        return real(self, bus, slave)
+
+    monkeypatch.setattr(A6EC, "read_fault", slow)
+    h.bus.inject_fault(0, 0x8700)
+    wait_for(lambda: alarms(h))  # shown, read still waiting
+    h.svc.disconnect()
+    gate.set()
+    wait_for(lambda: h.svc._alarms.readers() == 0)
+    after = logs(h)[logs(h).index("disconnected"):]
+    assert not [m for m in after if "Drive 0" in m]
+
+
+def test_a_stop_whose_fault_cleared_at_once_still_shows_the_code(harness):
+    h = harness().connect()
+    h.svc.arm("X")
+    h.bus.inject_fault(0, 0x8611)
+    h.bus.clear_fault(0)  # gone before the status loop looked; 0x603F keeps the code
+    al = wait_for(lambda: [a for a in alarms(h) if a["stop"] and a["read"]])
+    assert al[0]["slave"] == 0 and not al[0]["active"] and al[0]["code_hex"] == "0x8611"
+    h.svc.clear_stop()
+    assert alarms(h) == []
+
+
+def test_clear_stop_says_so_when_it_cannot_reset_yet(harness):
+    h = harness().connect()
+    h.svc.arm("X")
+    h.bus.inject_fault(0, 0x8611)
+    wait_for(lambda: h.svc.status()["bus"]["stop_latched"])
+    assert h.svc._motion.acquire(blocking=False)  # a move still finishing
+    try:
+        h.svc.clear_stop()
+    finally:
+        h.svc._motion.release()
+    assert h.axis("X")["fault"]
+    assert any("Drives in alarm were not reset" in m for m in logs(h))

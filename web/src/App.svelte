@@ -43,13 +43,17 @@
   const fallback = $derived(live.status?.fallback ? live.status.fallback_reason || 'The real-time core is not loaded.' : '');
   let fallbackSeen = $state('');
   const alarms = $derived(live.status?.alarms ?? []);
-  // Drives in alarm while no stop is latched: they cannot move until reset.
-  const idleAlarms = $derived(live.stopLatched ? [] : alarms.filter((a) => a.active));
+  // Drives in alarm, except the one the stop bar already names: none can be switched on until reset.
+  const idleAlarms = $derived(alarms.filter((a) => a.active && !(live.stopLatched && a.stop)));
   // Timing that can make a drive drop out with a sync alarm (issue #12). Real drives only.
   const looseTiming = $derived(
     live.connected && !!bus && bus.in_op && !live.status?.sim && (jit === 'bad' || (jit === 'warn' && bus.realtime === false)),
   );
-  let timingSeen = $state(false);
+  // Dismiss hides the bar until timing gets clearly worse (half as late again) or the cycle changes.
+  let timingSeen = $state<{ us: number; cycle: number } | null>(null);
+  const timingHidden = $derived(
+    !!timingSeen && !!bus && bus.cycle_us === timingSeen.cycle && bus.jitter_us_max <= timingSeen.us * 1.5,
+  );
   const PERMISSIONS_URL = 'https://github.com/jayem1427/djr_a6_autotune/blob/main/docs/PERMISSIONS.md';
 
   // the connection details close when you click anywhere else
@@ -165,20 +169,25 @@
       <button class="btn" onclick={() => live.clearStop()}>Clear stop</button>
     </div>
   {/if}
-  {#if idleAlarms.length}
+  {#if idleAlarms.length || live.alarmError}
     <div class="banner warn alarm" role="status">
       <div class="alarm-text">
         {#each alarmGroups(idleAlarms) as g (g.who)}
           <span><strong>{g.who} in alarm:</strong> {g.what}.</span>
           {#if g.hint}<details><summary>What it means</summary><p>{g.hint}</p></details>{/if}
         {/each}
-        <span class="hint">No switching on until reset. Arming resets too.</span>
+        {#if live.alarmError}<span class="err">{live.alarmError}</span>{/if}
+        {#if idleAlarms.length}<span class="hint">No switching on until reset. Arming resets too.</span>{/if}
       </div>
       <span class="spacer"></span>
-      <button class="btn" onclick={() => live.resetFaults()}>Reset alarm</button>
+      {#if idleAlarms.length}
+        <button class="btn" onclick={() => live.resetFaults()}>Reset alarm</button>
+      {:else}
+        <button class="btn sm quiet" onclick={() => (live.alarmError = '')}>Dismiss</button>
+      {/if}
     </div>
   {/if}
-  {#if looseTiming && !timingSeen && bus}
+  {#if looseTiming && !timingHidden && bus}
     <div class="notice timing" role="status">
       <strong>Timing too loose.</strong>
       <span>A {trim(bus.cycle_us, 0)} &micro;s cycle ran up to {trim(bus.jitter_us_max, 0)} &micro;s late{bus.realtime === false ? ', without real-time scheduling' : ''}. Drives can drop out with a sync alarm.</span>
@@ -190,7 +199,7 @@
         </p>
       </details>
       <span class="spacer"></span>
-      <button class="btn sm quiet" onclick={() => (timingSeen = true)}>Dismiss</button>
+      <button class="btn sm quiet" onclick={() => (timingSeen = bus ? { us: bus.jitter_us_max, cycle: bus.cycle_us } : null)}>Dismiss</button>
     </div>
   {/if}
 
@@ -289,6 +298,7 @@
   .banner.alarm { border-bottom: 1px solid var(--amber); }
   .alarm-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .alarm-text .hint { font-size: 14px; color: var(--ink-2); }
+  .alarm-text .err { font-weight: 600; }
   .alarm-text summary { cursor: pointer; color: var(--blue); width: max-content; font-size: 14px; }
   .alarm-text details p { font-size: 14px; color: var(--ink-2); max-width: 110ch; padding: 2px 0 4px; }
   .hazard { position: absolute; left: 0; top: 0; bottom: 0; width: 36px;

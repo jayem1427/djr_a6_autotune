@@ -536,3 +536,12 @@ def test_set_as_square_needs_both_drives_off(svc):
     svc.disarm("X")
     out = svc.rebase_gang("X")
     assert "racking_before" in out
+
+
+def test_arm_resets_the_second_drive_too(svc):
+    """issue #12: arm resets every drive of a ganged axis that is in alarm."""
+    svc._bus.sim_set_param(1, "fault", 0x8700)
+    time.sleep(0.05)
+    assert not svc.status()["bus"]["stop_latched"]  # every drive off: an alarm, not a stop
+    svc.arm("X")
+    assert axis(svc)["armed"] and enabled(svc)[1]

@@ -256,7 +256,7 @@ during a play ends it the same way, latches, and the capture says why.
 |---|---|
 | Working counter wrong for `wkc_error_limit` (3) cycles in a row, or a slave left OP | Stop, latch `comms` |
 | Statusword fault bit on any configured drive, while any drive is asked on, is on, moves, or was in the last 2 s, or a play runs | Stop the others, latch `drive fault slave N` |
-| The same with every drive off for 2 s | No stop. The drive keeps `drive fault slave N (...)` in `last_error` and cannot be enabled until `rd_fault_reset`. If the fault clears by itself the message goes too. (An A6 keeps a sync alarm, `0x8700`, from the last master, and shows one for about 0.2 s while a bus starts: issue #12) |
+| The same with nothing powered, moving or playing for 2 s | No stop. Other drives can still be enabled. The drive keeps `drive fault slave N (...)` in `last_error` and cannot be enabled until `rd_fault_reset`. If the fault clears by itself the message goes too. (An A6 keeps a sync alarm, `0x8700`, from the last master, and shows one for about 0.2 s while a bus starts: issue #12) |
 | Drive left "operation enabled" on its own | Stop, latch |
 | Limit input active (after the filter) while the command moves toward it | Stop, latch `limit slave N neg/pos/both`, with ` on slave M` when the input is read from another drive |
 | Next command outside a soft limit | Stop, latch `soft limit slave N` |
