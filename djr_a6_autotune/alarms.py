@@ -58,6 +58,7 @@ class _Alarm:
     profile: DriveProfile
     since: float
     gen: int  # the DriveAlarms generation it belongs to
+    bus: Any = None  # the bus it was seen on: its codes are read there
     stop: bool = False  # this fault latched the stop
     codes: Optional[FaultCode] = None
     read_done: bool = False
@@ -122,16 +123,20 @@ class DriveAlarms:
         log: List[Tuple[str, str]] = []
         with self._lock:
             new_stop = culprit is not None and culprit != self._culprit
-            self._culprit = culprit
-            if culprit is None:
+            if culprit != self._culprit:
+                # The stop that alarm caused is gone (cleared, or another one):
+                # it no longer explains anything.
+                for old in self._live.values():
+                    old.stop = False
                 self._stop_alarm = None
+            self._culprit = culprit
             for slave, (label, profile) in slaves.items():
                 a = by_slave.get(slave)
                 if a is None:
                     continue
                 e = self._live.get(slave)
                 if a.fault and e is None:
-                    e = _Alarm(slave, label, profile, now, self._gen)
+                    e = _Alarm(slave, label, profile, now, self._gen, bus)
                     self._live[slave] = e
                     self._want(e, start)
                 elif not a.fault and e is not None:
@@ -144,7 +149,7 @@ class DriveAlarms:
                     if e is None:
                         # It latched the stop and cleared before this loop saw
                         # it: 0x603F still holds the code, so read it anyway.
-                        e = _Alarm(slave, label, profile, now, self._gen, cleared=True)
+                        e = _Alarm(slave, label, profile, now, self._gen, bus, cleared=True)
                         self._want(e, start)
                     e.stop = e.shown = True
                     self._stop_alarm = e
@@ -158,7 +163,7 @@ class DriveAlarms:
         for slave in start:
             try:
                 threading.Thread(
-                    target=self._reader, args=(bus, slave), name=f"alarm-read-{slave}", daemon=True
+                    target=self._reader, args=(slave,), name=f"alarm-read-{slave}", daemon=True
                 ).start()
             except RuntimeError:  # no thread to be had: the codes stay unread, the alarm still shows
                 with self._lock:
@@ -173,7 +178,7 @@ class DriveAlarms:
             self._readers.add(e.slave)
             start.append(e.slave)
 
-    def _reader(self, bus: Any, slave: int) -> None:
+    def _reader(self, slave: int) -> None:
         """One per drive: reads the codes of the newest alarm waiting, until none is."""
         while True:
             with self._lock:
@@ -186,13 +191,18 @@ class DriveAlarms:
                 time.sleep(0.02)
             if e.cleared and not e.stop:
                 continue  # the start-up blip: gone before anyone saw it
-            codes = e.profile.read_fault(bus, slave)
+            with self._lock:
+                stale = e.gen != self._gen
+            if stale:
+                continue  # disconnected or reconnected meanwhile
+            codes = e.profile.read_fault(e.bus, slave)
             with self._lock:
                 if e.gen != self._gen:
-                    continue  # disconnected or reconnected meanwhile
+                    continue
                 e.codes = codes
                 e.read_done = True
-                ready = e.shown and not e.logged
+                # an alarm that cleared already is not news, unless it caused the stop
+                ready = e.shown and not e.logged and (e.stop or not e.cleared)
                 if ready:
                     e.logged = True
             if ready:

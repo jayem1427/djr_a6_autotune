@@ -300,7 +300,9 @@ class Service(Protocol):
     def disarm(self, axis: str) -> None: ...
     def jog(self, axis: str, distance: float, speed: Optional[float] = None) -> None: ...
     def stop(self) -> None: ...
-    def clear_stop(self) -> None: ...  # also resets drives in alarm that are off
+    def clear_stop(self) -> None: ...  # clear_latch() then reset_after_clear()
+    def clear_latch(self) -> None: ...  # the stop latch only, quick
+    def reset_after_clear(self) -> None: ...  # resets drives in alarm that are off, unless busy
     def reset_faults(self) -> None: ...  # reset drives in alarm that are off
 
     # drive parameters

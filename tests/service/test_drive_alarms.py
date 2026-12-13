@@ -181,3 +181,39 @@ def test_clear_stop_says_so_when_it_cannot_reset_yet(harness):
         h.svc._motion.release()
     assert h.axis("X")["fault"]
     assert any("Drives in alarm were not reset" in m for m in logs(h))
+
+
+def test_an_old_stop_tag_does_not_stick_to_a_drive_still_in_alarm(harness):
+    h = harness().connect()
+    h.svc.arm("X")
+    h.bus.inject_fault(0, 0x2310, sticky=True)
+    wait_for(lambda: [a for a in alarms(h) if a["stop"]])
+    with pytest.raises(ServiceError):
+        h.svc.clear_stop()  # drive 0 stays in alarm
+    h.svc.arm("Y")
+    h.svc.stop()  # a new, unrelated stop
+    st = wait_for(lambda: (s := h.svc.status())["bus"]["stop_latched"] and s)
+    assert st["bus"]["stop_slave"] is None
+    a0 = [a for a in st["alarms"] if a["slave"] == 0]
+    assert a0 and a0[0]["active"] and not a0[0]["stop"]
+
+
+def test_a_reconnect_reads_codes_on_the_new_bus(harness):
+    h = harness().connect()
+    h.bus.inject_fault(0, 0x8700)
+    wait_for(lambda: [a for a in alarms(h) if a["read"]])
+    h.svc.disconnect()
+    h.svc.connect(h.setup)
+    h.bus.inject_fault(1, 0x8700)
+    al = wait_for(lambda: [a for a in alarms(h) if a["read"] and a["slave"] == 1])
+    assert al[0]["code_hex"] == "0x8700"
+
+
+def test_reset_faults_refused_while_a_jog_runs(harness):
+    h = harness(time_scale=1.0).connect()
+    h.bus.inject_fault(1, 0x8700)  # before anything is on: an alarm, not a stop
+    h.svc.arm("X")
+    h.svc.jog("X", 5.0, 2.0)
+    with pytest.raises(ServiceError, match="moving"):
+        h.svc.reset_faults()
+    h.svc.stop()

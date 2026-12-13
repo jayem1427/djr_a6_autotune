@@ -704,6 +704,14 @@ class DemoService:
             self._log("warn", f"Stop latched: {reason}")
 
     def clear_stop(self) -> None:
+        self.clear_latch()
+        self.reset_after_clear()
+
+    def reset_after_clear(self) -> None:
+        if self._connected:
+            self.reset_faults()
+
+    def clear_latch(self) -> None:
         with self._lock:
             for ax in self._axes.values():
                 if ax.armed and (ax.limits["neg"] and ax.limits["pos"]):
@@ -711,8 +719,6 @@ class DemoService:
             self._stop_latched = False
             self._stop_reason = ""
         self._log("info", "Stop cleared.")
-        if self._connected:
-            self.reset_faults()
 
     def reset_faults(self) -> None:
         """Like the real service: reset every drive in alarm that is off."""

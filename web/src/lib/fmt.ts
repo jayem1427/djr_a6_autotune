@@ -211,6 +211,7 @@ export function alarmGroups(list: DriveAlarm[]): { who: string; what: string; hi
 export function stopReason(r: string | undefined, alarms: DriveAlarm[] = []): string {
   const d = (r ?? '').match(/^drive fault slave (\d+)/);
   if (d) {
+    // only an alarm the service tags as this stop's cause (not old codes of the same drive)
     const a = alarms.find((x) => x.slave === Number(d[1]) && x.stop);
     return a ? `drive ${a.slave} (${a.label}): ${alarmWhat(a)}` : `drive ${d[1]} reported a fault`;
   }

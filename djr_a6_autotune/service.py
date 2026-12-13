@@ -55,7 +55,7 @@ from .drives.base import AXIS_UNIT
 from .engine.config import PROFILES, OneClickConfig, OptionError, config_for_axis, estimate_campaign_seconds
 from .engine.io import StandaloneTuneIO, wait_play
 from . import feedback
-from .alarms import DriveAlarms, fault_words
+from .alarms import DriveAlarms, fault_words, stop_slave
 from .engine.journal import jsonable
 from .engine.simultaneous import Member, SimultaneousCoordinator
 from .engine.tracking import rest_torque_noise
@@ -1089,6 +1089,7 @@ class AutotuneService:
                 "jitter_us_rms": 0.0,
                 "stop_latched": False,
                 "stop_reason": "",
+                "stop_slave": None,
             },
             "axes": [],
             "alarms": [],
@@ -1115,6 +1116,7 @@ class AutotuneService:
             "jitter_us_rms": snap.jitter_us_rms,
             "stop_latched": snap.stop_latched,
             "stop_reason": snap.stop_reason,
+            "stop_slave": stop_slave(snap),  # the drive whose fault latched it, else None
         }
         extra_fn = getattr(self._bus, "snapshot_extra", None)
         if callable(extra_fn):
@@ -1800,13 +1802,27 @@ class AutotuneService:
     def clear_stop(self) -> None:
         """Clear the stop latch, then reset every drive that is in alarm and
         off, so the drives are ready too. Raises (after clearing the latch)
-        when a drive stays in alarm: that one needs a look."""
+        when a drive stays in alarm: that one needs a look. The server runs
+        the two halves on different pools: clear_latch() is quick."""
+        self.clear_latch()
+        self.reset_after_clear()
+
+    def clear_latch(self) -> None:
+        """Clear the stop latch only (no SDO, no waiting)."""
         if not self._connected or self._bus is None:
             raise ServiceError("not connected")
         self._bus.clear_stop()
         self._last_stop = False
         self._restore_racking_limits()
-        if self._tune.running or not self._motion.acquire(blocking=False):
+
+    def reset_after_clear(self) -> None:
+        """The second half of Clear stop: reset drives in alarm that are off,
+        unless something is still running (then say so in the log)."""
+        if not self._connected or self._bus is None:
+            return
+        jobs = any(r.job is not None for r in self._rt.values())
+        if (self._tune.running or self._readout_axis or self._h2h_owner or jobs
+                or not self._motion.acquire(blocking=False)):
             # Something is still winding down: leave its drives alone.
             if any(a.fault for a in self._bus.snapshot().axes):
                 self._log("info", "Stop cleared. Drives in alarm were not reset (a run or move is still "
@@ -1825,6 +1841,8 @@ class AutotuneService:
             raise ServiceError("not connected")
         self._no_tune()
         self._no_readout()
+        if any(r.job is not None for r in self._rt.values()) or any(a.busy for a in self._bus.snapshot().axes):
+            raise ServiceError("an axis is moving: wait for it to stop, then reset")
         if not self._motion.acquire(blocking=False):
             raise ServiceError("an axis is moving: wait for it to stop, then reset")
         try:

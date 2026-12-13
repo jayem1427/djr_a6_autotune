@@ -50,6 +50,7 @@ export interface AxisState {
 export interface BusState {
   in_op: boolean; cycle_us: number; wkc_ok: boolean; jitter_us_max: number; jitter_us_rms: number;
   stop_latched: boolean; stop_reason: string;
+  stop_slave?: number | null; // the drive whose fault latched the stop
   realtime?: boolean; // false when the cycle loop could not get real-time scheduling
   realtime_note?: string; // why not, when the core says
 }

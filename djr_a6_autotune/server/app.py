@@ -637,7 +637,12 @@ async def stop(request):
 
 
 async def clear_stop(request):
-    await _call(request, _svc(request).clear_stop, urgent=True)
+    # The latch on the urgent pool (it must never wait behind anything); the
+    # drive resets, which can take seconds, on the normal one, so Stop never
+    # queues behind them.
+    svc = _svc(request)
+    await _call(request, svc.clear_latch, urgent=True)
+    await _call(request, svc.reset_after_clear)
     return _json({"ok": True})
 
 
