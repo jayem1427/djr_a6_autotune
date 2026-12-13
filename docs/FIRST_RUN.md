@@ -126,9 +126,12 @@ What a failure means:
 - **Jitter in the hundreds of µs, overruns, or "not real-time".** Fix
   scheduling first (`PERMISSIONS.md`). `--cycle-us 2000` is a fair way to
   check that the rest is healthy, but tune at 1000.
-- **A drive reports a fault.** Read the code on its display. A following-error
-  or bus fault left over from the handover clears with a fault reset in
-  stage 4.
+- **A drive reports a fault.** The app shows an amber "in alarm" bar with the
+  drive's code (`0x603F`) in words, and the A6's own code (`0x203F`). It is not a
+  stop: nothing was on. "Reset alarm" (or arming the axis) resets it. Most often
+  it is `0x8700`, EtherCAT sync lost, kept from LinuxCNC or the handover. If it
+  comes straight back, read the code on the drive's display, and check the bus
+  timing (the "Timing too loose" bar) and the cable.
 - **The bus did not stay operational, or bad working counters.** Cable,
   connector, or something else still sending on the port.
 

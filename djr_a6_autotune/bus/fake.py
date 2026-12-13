@@ -103,6 +103,7 @@ class _Drive:
     plant: FakePlant
     enabled: bool = False
     fault: bool = False
+    sticky_fault: bool = False  # inject_fault(sticky=True): a reset does not clear it
     cmd: float = 0.0
     pos: int = 0
     vel: float = 0.0
@@ -256,6 +257,8 @@ class FakeBus:
                 drive.max_step = cfg.max_step_counts
                 self._drives[cfg.position] = drive
                 self._load_defaults(cfg.position, plant)
+                self._sdo[(cfg.position, 0x603F, 0)] = b"\0\0"  # last fault code
+                self._sdo[(cfg.position, 0x203F, 0)] = b"\0\0"  # the A6's own code
                 for index, sub, _unused, data in cfg.startup_sdos:
                     self._sdo[(cfg.position, index, sub)] = bytes(data)
             self._ifname = ifname
@@ -463,7 +466,40 @@ class FakeBus:
     def fault_reset(self, slave: int) -> None:
         with self._lock:
             drive = self._drive(slave)
+            if drive.enabled:
+                raise BusError(f"slave {slave} is enabled: disable it first")
+            if drive.sticky_fault:
+                raise BusError(f"slave {slave} is still in fault after the reset")
             drive.fault = False
+            drive.last_error = ""
+            self._sdo[(slave, 0x603F, 0)] = b"\0\0"
+            self._sdo[(slave, 0x203F, 0)] = b"\0\0"
+
+    def inject_fault(self, slave: int, code: int = 0x8700, vendor_code: int = 0, sticky: bool = False) -> None:
+        """Test helper: the drive faults now with this 0x603F code. Like the
+        real core, it is a stop only if a drive is on or moving. sticky = a
+        reset does not clear it."""
+        with self._lock:
+            drive = self._drive(slave)
+            reason = f"drive fault slave {slave} (statusword 0x0008)"
+            if any(d.enabled for d in self._drives.values()) or (
+                self._play is not None and not self._play.committed
+            ):
+                if self._play is not None and not self._play.committed:
+                    self._abort_play(self._play, reason)
+                self._latch(reason)
+            drive.fault = True
+            drive.enabled = False
+            drive.sticky_fault = bool(sticky)
+            drive.last_error = reason
+            self._sdo[(slave, 0x603F, 0)] = int(code).to_bytes(2, "little")
+            self._sdo[(slave, 0x203F, 0)] = int(vendor_code).to_bytes(2, "little")
+
+    def clear_fault(self, slave: int) -> None:
+        """Test helper: the fault goes away by itself (like the A6 start-up blip)."""
+        with self._lock:
+            drive = self._drive(slave)
+            drive.fault = drive.sticky_fault = False
             drive.last_error = ""
 
     def stop_all(self, reason: str = "user") -> None:

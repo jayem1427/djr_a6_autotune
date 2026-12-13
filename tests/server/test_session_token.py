@@ -50,7 +50,7 @@ def test_every_write_route_needs_the_token_unless_listed():
         ("POST", "/api/axes/{axis}/jog"), ("POST", "/api/tune"), ("POST", "/api/compare"),
         ("POST", "/api/head_to_head"), ("POST", "/api/test_move"), ("PUT", "/api/axes/{axis}/params"),
         ("POST", "/api/axes/{axis}/backups/{id}/restore"), ("POST", "/api/axes/{axis}/rigidity"),
-        ("POST", "/api/clear_stop"), ("POST", "/api/connect"), ("POST", "/api/disconnect"),
+        ("POST", "/api/clear_stop"), ("POST", "/api/reset_faults"), ("POST", "/api/connect"), ("POST", "/api/disconnect"),
         ("POST", "/api/bus/take"), ("POST", "/api/bus/give"), ("PUT", "/api/setup"),
         ("POST", "/api/axes/{axis}/backups/import"), ("POST", "/api/demo/input"),
     }

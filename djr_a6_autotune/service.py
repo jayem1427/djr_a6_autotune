@@ -55,6 +55,7 @@ from .drives.base import AXIS_UNIT
 from .engine.config import PROFILES, OneClickConfig, OptionError, config_for_axis, estimate_campaign_seconds
 from .engine.io import StandaloneTuneIO, wait_play
 from . import feedback
+from .alarms import DriveAlarms
 from .engine.journal import jsonable
 from .engine.simultaneous import Member, SimultaneousCoordinator
 from .engine.tracking import rest_torque_noise
@@ -69,6 +70,8 @@ IGH_DEVICE = "/dev/EtherCAT0"
 # Stop button: how long to wait for every axis to finish its decel ramp
 # before the drives are switched off anyway.
 STOP_SETTLE_S = 1.0
+FAULT_RECHECK_S = 0.3  # after a fault reset: an alarm back within this is reported
+
 # Jog: slow unless a speed is given, and never above this share of the axis maximum.
 JOG_DEFAULT_SPEED = 2.0  # axis units per second (mm/s, deg/s)
 JOG_MAX_FRACTION = 0.25
@@ -368,6 +371,13 @@ def linuxcnc_conflicts(dev_path: str = IGH_DEVICE, proc_root: str = "/proc") -> 
     return found
 
 
+def _fault_words(codes: Any) -> str:
+    """A FaultCode in a few words: "EtherCAT sync lost (code 0x8700)"."""
+    if codes.code is None:
+        return "fault code unreadable, see the drive's display"
+    return f"{codes.name or 'unknown fault'} (code 0x{codes.code:04X})"
+
+
 def coexistence_error(conflicts: Sequence[str]) -> str:
     return (
         "DJR A6 Autotune cannot share the network card with LinuxCNC's EtherCAT master "
@@ -482,6 +492,7 @@ class AutotuneService:
         self._closing = threading.Event()
         self._last_stop = False
         self._foreign_stop_sent = False
+        self._alarms = DriveAlarms(self._log)
         self.last_import_warnings: List[str] = []
         self._setup = self._load_setup()
         if force_sim and not self._setup.axes:
@@ -788,6 +799,7 @@ class AutotuneService:
             self._rt = runtime
             self._connected = True
             self._last_stop = False
+            self._alarms.clear()
             snap = bus.snapshot()
             for axis in setup.axes:
                 for a in snap.axes:
@@ -857,6 +869,7 @@ class AutotuneService:
                     bus.close()
             finally:
                 self._rt = {}
+                self._alarms.clear()
         self._log("info", "disconnected")
 
     def close(self) -> None:
@@ -1085,6 +1098,7 @@ class AutotuneService:
                 "stop_reason": "",
             },
             "axes": [],
+            "alarms": [],
             "tune": {
                 "running": tune.running,
                 "run_id": tune.run_id,
@@ -1183,7 +1197,21 @@ class AutotuneService:
         if snap.stop_latched and not self._last_stop:
             self._emit({"type": "stop", "reason": snap.stop_reason, "t": event["t"]})
         self._last_stop = snap.stop_latched
+        self._alarms.update(self._bus, snap, self._alarm_slaves())
+        event["alarms"] = self._alarms.items()
         return event
+
+    def _alarm_slaves(self) -> Dict[int, Tuple[str, DriveProfile]]:
+        """Every drive of the setup: position -> (label, profile)."""
+        out: Dict[int, Tuple[str, DriveProfile]] = {}
+        for axis in self._setup.axes:
+            rt = self._rt.get(axis.name)
+            if rt is None:
+                continue
+            out[axis.slave] = (f"axis {axis.name}", rt.profile)
+            for f in axis.followers:
+                out[f.slave] = (f"axis {axis.name}, second drive", rt.profile)
+        return out
 
     # ----------------------------------------------------------------- setup
 
@@ -1499,8 +1527,10 @@ class AutotuneService:
                 f"axis {axis}: its two drives hold different gains ({', '.join(differ)}). "
                 "Restore a backup or Undo the last run so both match, then arm."
             )
-        if a.fault:
-            bus.fault_reset(setup.slave)
+        problems = self._reset_faults(self._drives(setup))
+        if problems:
+            rt.error = " ".join(problems)
+            raise ServiceError(f"could not arm axis {axis}: {rt.error}")
         try:
             bus.enable(setup.slave)
         except Exception as exc:  # noqa: BLE001
@@ -1775,10 +1805,83 @@ class AutotuneService:
         self._h2h_cancel.set()
 
     def clear_stop(self) -> None:
+        """Clear the stop latch, then reset every drive that is in alarm and
+        off, so the drives are ready too. Raises (after clearing the latch)
+        when a drive stays in alarm: that one needs a look."""
         if not self._connected or self._bus is None:
             raise ServiceError("not connected")
         self._bus.clear_stop()
         self._last_stop = False
+        self._restore_racking_limits()
+        if self._tune.running or not self._motion.acquire(blocking=False):
+            return  # something still runs: leave its drives alone, arming resets them
+        try:
+            problems = self._reset_faults(self._all_drives())
+        finally:
+            self._motion.release()
+        if problems:
+            raise ServiceError("Stop cleared. " + " ".join(problems))
+
+    def reset_faults(self) -> None:
+        """Reset every drive that is in alarm and off (the "Reset alarm" button)."""
+        if not self._connected or self._bus is None:
+            raise ServiceError("not connected")
+        self._no_tune()
+        self._no_readout()
+        if not self._motion.acquire(blocking=False):
+            raise ServiceError("an axis is moving: wait for it to stop, then reset")
+        try:
+            problems = self._reset_faults(self._all_drives())
+        finally:
+            self._motion.release()
+        if problems:
+            raise ServiceError(" ".join(problems))
+
+    def _all_drives(self) -> List[int]:
+        return [s for axis in self._setup.axes for s in self._drives(axis)]
+
+    def _reset_faults(self, slaves: Sequence[int]) -> List[str]:
+        """Fault-reset each of these drives that is in alarm and off, and log
+        what it was. Returns one sentence per drive still in alarm after it:
+        the reset failed, or the alarm came straight back."""
+        bus = self._bus
+        if bus is None:
+            return []
+        by_slave = {a.position: a for a in bus.snapshot().axes}
+        labels = self._alarm_slaves()
+        problems: List[str] = []
+        done: List[int] = []
+        for slave in slaves:
+            a = by_slave.get(slave)
+            if a is None or not a.fault or a.enabled or slave not in labels:
+                continue
+            label, profile = labels[slave]
+            alarm = self._alarms.get(slave)
+            codes = alarm.codes if alarm is not None and alarm.read_done else profile.read_fault(bus, slave)
+            what = _fault_words(codes)
+            self._alarms.mark_reset(slave)
+            try:
+                bus.fault_reset(slave)
+            except Exception as exc:  # noqa: BLE001 - try every drive
+                problems.append(f"Drive {slave} ({label}) is still in alarm after a reset: {what}. ({exc})")
+                continue
+            done.append(slave)
+            self._log("info", f"Drive {slave} ({label}): alarm reset. It was: {what}.")
+        if done:
+            time.sleep(FAULT_RECHECK_S)  # an alarm that comes straight back is the one that matters
+            by_slave = {a.position: a for a in bus.snapshot().axes}
+            for slave in done:
+                a = by_slave.get(slave)
+                if a is not None and a.fault:
+                    codes = labels[slave][1].read_fault(bus, slave)
+                    what = _fault_words(codes)
+                    problems.append(
+                        f"Drive {slave} ({labels[slave][0]}) went back into alarm right after the reset: {what}. "
+                        "Read the code on the drive's display and check its wiring, power and the bus timing."
+                    )
+        return problems
+
+    def _restore_racking_limits(self) -> None:
         # A racking stop during the travel check leaves the halved limit in the
         # core (it refuses to loosen while latched): put the setup value back.
         set_limit = getattr(self._bus, "set_racking_limit", None)

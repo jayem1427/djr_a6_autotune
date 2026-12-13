@@ -1,6 +1,6 @@
 <script lang="ts">
   import { live } from './lib/live.svelte';
-  import { jitterLevel, num, stopReason, trim } from './lib/fmt';
+  import { alarmGroups, jitterLevel, num, stopReason, trim } from './lib/fmt';
   import { progress } from './lib/draft.svelte';
   import Readouts from './components/Readouts.svelte';
   import Connect from './screens/Connect.svelte';
@@ -42,6 +42,15 @@
   const jit = $derived(bus ? jitterLevel(bus.jitter_us_max, bus.cycle_us) : 'ok');
   const fallback = $derived(live.status?.fallback ? live.status.fallback_reason || 'The real-time core is not loaded.' : '');
   let fallbackSeen = $state('');
+  const alarms = $derived(live.status?.alarms ?? []);
+  // Drives in alarm while no stop is latched: they cannot move until reset.
+  const idleAlarms = $derived(live.stopLatched ? [] : alarms.filter((a) => a.active));
+  // Timing that can make a drive drop out with a sync alarm (issue #12). Real drives only.
+  const looseTiming = $derived(
+    live.connected && !!bus && bus.in_op && !live.status?.sim && (jit === 'bad' || (jit === 'warn' && bus.realtime === false)),
+  );
+  let timingSeen = $state(false);
+  const PERMISSIONS_URL = 'https://github.com/jayem1427/djr_a6_autotune/blob/main/docs/PERMISSIONS.md';
 
   // the connection details close when you click anywhere else
   let chip = $state<HTMLDetailsElement | null>(null);
@@ -150,10 +159,38 @@
   {#if live.stopLatched}
     <div class="banner stopped" role="alert">
       <span class="hazard" aria-hidden="true"></span>
-      <strong>Stop latched: {stopReason(bus?.stop_reason)}.</strong>
-      <span>All motion is refused until the stop is cleared. Check the machine first, then clear the stop and arm the axes again.</span>
+      <strong>Stop latched: {stopReason(bus?.stop_reason, alarms)}.</strong>
+      <span>Nothing moves until you clear it. Check the machine first. Clear stop also resets a drive in alarm.</span>
       <span class="spacer"></span>
       <button class="btn" onclick={() => live.clearStop()}>Clear stop</button>
+    </div>
+  {/if}
+  {#if idleAlarms.length}
+    <div class="banner warn alarm" role="status">
+      <div class="alarm-text">
+        {#each alarmGroups(idleAlarms) as g (g.who)}
+          <span><strong>{g.who} in alarm:</strong> {g.what}.</span>
+          {#if g.hint}<details><summary>What it means</summary><p>{g.hint}</p></details>{/if}
+        {/each}
+        <span class="hint">No switching on until reset. Arming resets too.</span>
+      </div>
+      <span class="spacer"></span>
+      <button class="btn" onclick={() => live.resetFaults()}>Reset alarm</button>
+    </div>
+  {/if}
+  {#if looseTiming && !timingSeen && bus}
+    <div class="notice timing" role="status">
+      <strong>Timing too loose.</strong>
+      <span>A {trim(bus.cycle_us, 0)} &micro;s cycle ran up to {trim(bus.jitter_us_max, 0)} &micro;s late{bus.realtime === false ? ', without real-time scheduling' : ''}. Drives can drop out with a sync alarm.</span>
+      <details>
+        <summary>How to fix</summary>
+        <p>
+          Give the app real-time permissions (<a href={PERMISSIONS_URL} target="_blank" rel="noreferrer">docs/PERMISSIONS.md</a>),
+          or set a 2000 &micro;s bus cycle in Set up.{bus.realtime_note ? ` The core says: ${bus.realtime_note}.` : ''}
+        </p>
+      </details>
+      <span class="spacer"></span>
+      <button class="btn sm quiet" onclick={() => (timingSeen = true)}>Dismiss</button>
     </div>
   {/if}
 
@@ -249,6 +286,11 @@
   .banner.stopped { background: var(--stop); color: #fff; position: relative; padding-left: 52px; min-height: 52px; }
   .banner.stopped strong { font-size: 18px; font-weight: 600; }
   .banner.warn { background: var(--amber-fill); color: var(--ink); }
+  .banner.alarm { border-bottom: 1px solid var(--amber); }
+  .alarm-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .alarm-text .hint { font-size: 14px; color: var(--ink-2); }
+  .alarm-text summary { cursor: pointer; color: var(--blue); width: max-content; font-size: 14px; }
+  .alarm-text details p { font-size: 14px; color: var(--ink-2); max-width: 110ch; padding: 2px 0 4px; }
   .hazard { position: absolute; left: 0; top: 0; bottom: 0; width: 36px;
     background: repeating-linear-gradient(135deg, #111 0 9px, var(--amber-fill) 9px 18px); }
 

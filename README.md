@@ -55,31 +55,40 @@ stop at the first one that fails. Send back the run folder and the event log
    **Pass:** every line OK or a clear fix to run. The same list is on
    Connect ([docs/INSTALL.md](docs/INSTALL.md)).
 2. **Stages 0 to 3 as before** (no drive is enabled).
-3. **Arm and jog each axis** (stages 4 to 6). New: jog starts at 2 mm/s and
+3. **Drive alarm at connect** (issue #12). Close LinuxCNC, take the bus,
+   connect. **Pass:** no red "Stop latched" bar. If a drive kept an alarm, an
+   amber bar names it with its code (likely `0x8700`, EtherCAT sync lost) and
+   the A6 code (`0x203F`). Write both down with what the drive's display shows.
+   Press **Reset alarm**: the bar goes and the log says what was reset. Also
+   check: arm an axis, press STOP, then **Clear stop**: drives are ready
+   without a second click. If the "Timing too loose" bar shows, note the
+   numbers.
+4. **Arm and jog each axis** (stages 4 to 6). New: jog starts at 2 mm/s and
    is capped at a quarter of max speed, per axis. Arm listens for 0.5 s and
    switches the axis off if it hisses. On Z it only warns (Z must not drop).
    **Pass:** jog speeds feel slow; no axis refused on a quiet machine.
-4. **STOP with an axis armed and one not.** **Pass:** every drive that was
+5. **STOP with an axis armed and one not.** **Pass:** every drive that was
    on goes off (Z keeps holding).
-5. **Tune A, then X, conservative** (stage 8; conservative is now the
+6. **Tune A, then X, conservative** (stage 8; conservative is now the
    default). The "I am at the machine" tick is now checked by the server too.
    Stop one run half-way. **Pass:** gains on Drive parameters match the
    backup taken before the run, including the position gain.
-6. **Mark a step "This rang"** on a run that rang (or one you heard), then
+7. **Mark a step "This rang"** on a run that rang (or one you heard), then
    **Re-tune below step N**. **Pass:** the profile is locked, the new run
    stays under that step's gain, and its rest noise stays under the limit
    shown.
-7. **Compare and Engines on Y** (stage 9). **Pass:** a set that rings is no
+8. **Compare and Engines on Y** (stage 9). **Pass:** a set that rings is no
    longer picked; captures are saved under the data folder (`compare/`).
-8. **Two axes together, X and Y** (stage 8b). Measure only, writes nothing.
+9. **Two axes together, X and Y** (stage 8b). Measure only, writes nothing.
    **Pass:** diagonal shift close to the prediction at each feed.
-9. **Optional: pretend gantry** (FIRST_RUN "Optional: ganged axes"). Only
-   with time to spare. Put the normal setup back afterwards.
-10. **Hand back to LinuxCNC** (stage 10) and home once.
+10. **Optional: pretend gantry** (FIRST_RUN "Optional: ganged axes"). Only
+    with time to spare. Put the normal setup back afterwards.
+11. **Hand back to LinuxCNC** (stage 10) and home once.
 
 Watch for: any axis moving when you did not press anything, a jog that
-is faster than the speed shown, a stop that leaves a drive on, and a run
-that ends with gains different from both the backup and the result shown.
+is faster than the speed shown, a stop that leaves a drive on, a run
+that ends with gains different from both the backup and the result shown,
+and a drive fault during a run that does not latch a stop.
 
 ## Try it in two minutes (no hardware)
 

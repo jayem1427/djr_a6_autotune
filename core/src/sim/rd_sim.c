@@ -60,7 +60,7 @@ typedef struct sim_drive {
     int n_od;
     int dirty; /* gains changed: recompute coefficients */
     sim_od *e_cw, *e_sw, *e_target, *e_pos, *e_vel, *e_tq, *e_ferr, *e_di, *e_mode, *e_mode_disp, *e_6065,
-        *e_6066, *e_6072, *e_err, *e_tqoff, *e_demand, *e_errreg;
+        *e_6066, *e_6072, *e_err, *e_tqoff, *e_demand, *e_errreg, *e_vcode;
     struct { sim_od *e; int bytes; } rxmap[SIM_MAP_MAX], txmap[SIM_MAP_MAX];
     int n_rxmap, n_txmap, out_bytes, in_bytes;
     uint8_t out[128], in[128];
@@ -93,6 +93,7 @@ typedef struct sim_drive {
     double thm, wm, thl, wl;
     /* loop state */
     int state, enable_wait, switch_on_wait;
+    int fault_clear_cycles; /* > 0: the fault clears by itself after this many cycles (opfault=) */
     uint16_t cw, cw_prev;
     double target_prev, target_cur, demand, qs_vel;
     double xi, w_fb, tq_lpf, tq_cur, tq_delay, vff_f, tff_f, vff_prev;
@@ -114,6 +115,7 @@ typedef struct sim_t {
     double cycle_s, dt_sub;
     int n_sub;
     int in_op;
+    int opfault_ms; /* opfault=N: every drive enters OP with sync alarm 0x8700; N > 0 clears after N ms, N < 0 stays */
     int drop, dropped_last, frame_pending;
     int dc;
     int64_t dc_t0, dc_latched;
@@ -298,6 +300,7 @@ static void od_build(sim_drive *d, int index)
     d->e_di = od_add(d, 0x2040, 0x05, 2, F_TXMAP, 0);
     /* CiA402 */
     d->e_err = od_add(d, 0x603F, 0, 2, F_RO | F_TXMAP, 0);
+    d->e_vcode = od_add(d, 0x203F, 0, 2, F_RO, 0); /* the A6's own code for the last fault */
     d->e_cw = od_add(d, 0x6040, 0, 2, F_RXMAP, 0);
     d->e_sw = od_add(d, 0x6041, 0, 2, F_RO | F_TXMAP, 0);
     d->e_mode = od_add(d, 0x6060, 0, 1, F_SIGNED | F_RXMAP, 0);
@@ -572,6 +575,9 @@ static void drive_fault(sim_drive *d, uint16_t code)
     d->state = S_FAULT;
     d->e_err->val = code;
     d->e_errreg->val = 0x21;
+    /* 0x203F: only the pair seen on a real A6 (sync alarm at bus start-up) */
+    d->e_vcode->val = code == 0x8700 ? 0x0C11 : 0;
+    d->fault_clear_cycles = 0;
 }
 
 static void loops_reset(sim_drive *d)
@@ -638,10 +644,12 @@ static void drive_state(sim_t *S, sim_drive *d)
         break;
     case S_FAULT:
     default:
-        if (reset_edge) {
+        if (reset_edge || (d->fault_clear_cycles > 0 && --d->fault_clear_cycles == 0)) {
             d->state = S_SOD;
             d->e_err->val = 0;
             d->e_errreg->val = 0;
+            d->e_vcode->val = 0;
+            d->fault_clear_cycles = 0;
         }
         break;
     }
@@ -1246,8 +1254,17 @@ static void sim_rt_cmd(rd_transport *tr, rd_cmd *c)
         fail(c, RD_ERR_ARG, "unknown simulator parameter", 0);
         break;
     case RD_SIM_DROP:
-        if (c->i[1] == -1) S->in_op = 0;
-        else if (c->i[1] == -2) S->in_op = 1;
+        if (c->i[1] == -1) {
+            S->in_op = 0;
+        } else if (c->i[1] == -2) {
+            int j;
+            S->in_op = 1;
+            for (j = 0; j < S->n && S->opfault_ms != 0; j++) {
+                drive_fault(&S->d[j], 0x8700);
+                if (S->opfault_ms > 0)
+                    S->d[j].fault_clear_cycles = (int)((int64_t)S->opfault_ms * 1000000LL / S->cycle_ns) + 1;
+            }
+        }
         else S->drop = c->i[1] > 0 ? c->i[1] : 0;
         break;
     default: fail(c, RD_ERR_ARG, "unknown simulator command", 0); break;
@@ -1293,6 +1310,7 @@ rd_transport *rd_sim_create(const char *ifname, const rd_open_options *opt)
     if (S->n_sub < 1) S->n_sub = 1;
     S->dt_sub = S->cycle_s / S->n_sub;
     S->noise_scale = rd_sim_url_flag(ifname, "noise", 1) ? 1.0 : 0.0;
+    S->opfault_ms = rd_sim_url_flag(ifname, "opfault", 0);
     S->dc = opt->dc_enable && !opt->sim_fast && rd_sim_url_flag(ifname, "dc", 1);
     S->base.has_dc = S->dc;
     S->dc_t0 = rd_now_ns();

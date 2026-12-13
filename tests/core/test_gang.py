@@ -198,7 +198,7 @@ def test_enable_fails_for_both_when_the_follower_is_in_fault(gantry):
     gantry.set_gang(0, 1, 1, LIMIT)
     gantry.sim_set_param(1, "fault", 0xFF00)
     time.sleep(0.01)
-    gantry.clear_stop()  # a fault on an idle bus latches too
+    assert not gantry.snapshot().stop_latched  # every drive is off: a fault is not a stop
     with pytest.raises(rt.RtBusError, match="fault"):
         gantry.enable(0)
     assert enabled(gantry)[:2] == [False, False]

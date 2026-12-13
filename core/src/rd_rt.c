@@ -381,6 +381,28 @@ static void rt_obstruction(rd_bus *b, rd_slave *s, double dc, double da, int wit
 }
 
 /* ---- CiA402 ------------------------------------------------------------ */
+/* A drive fault latches a stop only if something was, or recently was, on
+ * or moving: a drive asked to be on or on, a stop ramp or play running, or
+ * any of that in the last ACTIVE_HOLD_NS. The hold covers a fault that shows
+ * a few cycles after a drive was switched off (a parameter write cycles the
+ * drive off and on). */
+#define ACTIVE_HOLD_NS 2000000000LL
+static int rt_bus_was_active(const rd_bus *b)
+{
+    if (b->last_active_cycle < 0) return 0;
+    return (b->cycle_count - b->last_active_cycle) * b->cycle_ns <= ACTIVE_HOLD_NS;
+}
+
+static void rt_note_activity(rd_bus *b)
+{
+    int i, active = b->play != NULL;
+    for (i = 0; i < b->n_slaves && !active; i++) {
+        const rd_slave *s = &b->slaves[i];
+        if (s->want_enable || s->op || s->mode != RD_MODE_HOLD || s->qstop) active = 1;
+    }
+    if (active) b->last_active_cycle = b->cycle_count;
+}
+
 
 /* The other drive of a gang is asked to be on and can take "enable
  * operation" now: switched on in CSP, or already enabled. */
@@ -412,7 +434,23 @@ static void rt_cia402(rd_bus *b, rd_slave *s)
         rd_sb_str(&sb, ")");
         slave_error(s, msg);
         s->want_enable = 0;
-        rt_latch(b, RD_STOP_DRIVE_FAULT, msg, 0);
+        if (rt_bus_was_active(b)) {
+            rt_latch(b, RD_STOP_DRIVE_FAULT, msg, 0);
+        } else {
+            /* Every drive is off and has been for a while: nothing can move,
+             * so this is not a stop. Typical cases: a fault the drive kept
+             * from the last master (an A6 keeps a sync alarm, 0x8700, after
+             * the bus was stopped), or the short sync alarm some drives show
+             * while the bus comes up. The drive stays in fault until a reset
+             * (rd_fault_reset, which arming does) and cannot be enabled
+             * before that. */
+            s->fault_quiet = 1;
+        }
+    }
+    if (!s->fault && s->fault_prev && s->fault_quiet) {
+        /* It cleared by itself (or was reset): drop the message it left. */
+        if (strncmp(s->last_error, "drive fault slave ", 18) == 0) s->last_error[0] = 0;
+        s->fault_quiet = 0;
     }
     s->fault_prev = s->fault;
 
@@ -1078,6 +1116,7 @@ static void rt_handle_cmd(rd_bus *b, rd_cmd *c)
         } else {
             s->want_enable = 0;
             s->last_error[0] = 0;
+            s->fault_quiet = 0;
             if (s->fault) s->reset_cycles = RESET_LOW_CYCLES + RESET_HIGH_CYCLES;
         }
         break;
@@ -1437,6 +1476,7 @@ static void rt_cycle(rd_bus *b, int64_t now)
         if (b->opt.no_enable)
             for (i = 0; i < b->n_slaves; i++) b->slaves[i].want_enable = 0;
         rt_gang_sync(b);
+        rt_note_activity(b);
         for (i = 0; i < b->n_slaves; i++) rt_cia402(b, &b->slaves[i]);
     } else {
         for (i = 0; i < b->n_slaves; i++) {

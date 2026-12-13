@@ -464,6 +464,7 @@ rd_bus *rd_open(const char *ifname, const rd_slave_config *slaves, int n_slaves,
     b->cycle_ns = (int64_t)o.cycle_us * 1000;
     b->n_slaves = n_slaves;
     b->next_play_id = 1;
+    b->last_active_cycle = -1;
     snprintf(b->ifname, sizeof b->ifname, "%s", ifname);
     for (i = 0; i < 256; i++) b->pos_to_idx[i] = -1;
     if (rd_mutex_init(&b->api_mutex) || rd_mutex_init(&b->sdo_mutex) || rd_mutex_init(&b->snap_mutex)) {

@@ -25,7 +25,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..contracts import PdoEntry
-from .base import DiInput, DriveProfile, ParamDef, TuningMap, standard_cia402_params
+from .base import DiInput, DriveProfile, ParamDef, SdoRef, TuningMap, standard_cia402_params
 
 VENDOR_ID = 0x00400000
 PRODUCT_CODE = 0x00000715
@@ -135,6 +135,25 @@ class A6EC(DriveProfile):
     )
 
     di_inputs = tuple(DiInput(i, f"DI{i + 1}") for i in range(5))
+
+    # 0x203F: the A6's own code for the last fault. Its link to the Er number
+    # on the drive's display is not documented; the app shows it raw.
+    vendor_error_code = SdoRef(0x203F, 0, 2)
+    # Seen on the lemontart mill (docs/HARDWARE.md, docs/TROUBLESHOOTING.md in
+    # jayem1427/lemontart_lcnc_config). Others fall back to the CiA402 class.
+    fault_names = {
+        0x8611: (
+            "following error too large (Er47.0)",
+            "The motor fell behind the command by more than 0x6065 for longer than 0x6066. "
+            "Check for binding, a low torque limit, or gains that are too soft.",
+        ),
+        0x8700: (
+            "EtherCAT sync lost",
+            "The drive missed the bus sync signal. The A6 keeps this alarm after another program "
+            "stopped the bus (LinuxCNC, a cable pulled), and shows it for a moment while a bus starts. "
+            "A reset clears it. If it comes back, the PC's timing is too loose or a cable is bad.",
+        ),
+    }
 
     stores_writes_in_eeprom = True
     notes = (

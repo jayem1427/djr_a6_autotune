@@ -57,6 +57,7 @@ export const api = {
   jog: (a: string, distance: number, speed?: number) => call('POST', `${ax(a)}/jog`, { distance, speed }),
   stop: () => call('POST', '/api/stop'),
   clearStop: () => call('POST', '/api/clear_stop'),
+  resetFaults: () => call('POST', '/api/reset_faults'),
   params: (a: string) => call<{ params: Record<string, number>; schema: ParamSchema[] }>('GET', `${ax(a)}/params`),
   writeParams: (a: string, values: Record<string, number>) =>
     call<{ params: Record<string, number>; backup_id: string }>('PUT', `${ax(a)}/params`, { values }),

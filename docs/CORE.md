@@ -255,7 +255,8 @@ during a play ends it the same way, latches, and the capture says why.
 | Check | Reaction |
 |---|---|
 | Working counter wrong for `wkc_error_limit` (3) cycles in a row, or a slave left OP | Stop, latch `comms` |
-| Statusword fault bit on any configured drive | Stop the others, latch `drive fault slave N` |
+| Statusword fault bit on any configured drive, while any drive is asked on, is on, moves, or was in the last 2 s, or a play runs | Stop the others, latch `drive fault slave N` |
+| The same with every drive off for 2 s | No stop. The drive keeps `drive fault slave N (...)` in `last_error` and cannot be enabled until `rd_fault_reset`. If the fault clears by itself the message goes too. (An A6 keeps a sync alarm, `0x8700`, from the last master, and shows one for about 0.2 s while a bus starts: issue #12) |
 | Drive left "operation enabled" on its own | Stop, latch |
 | Limit input active (after the filter) while the command moves toward it | Stop, latch `limit slave N neg/pos/both`, with ` on slave M` when the input is read from another drive |
 | Next command outside a soft limit | Stop, latch `soft limit slave N` |
@@ -404,7 +405,10 @@ were left without SYNC0.
 
 `sim://a6xN` (N = 1 to 16) simulates N A6-EC-like drives. URL options:
 `?fast=1` (run faster than real time while a play or capture is active),
-`?noise=0` (no sensor or torque noise), `?dc=0` (no reference clock). The
+`?noise=0` (no sensor or torque noise), `?dc=0` (no reference clock),
+`?opfault=N` (every drive enters OP with sync alarm `0x8700`, A6 code
+`0x203F` = `0x0C11`; it clears by itself after N ms, or stays until a reset
+when N is negative). The
 `sim_fast` open option is the same as `?fast=1`.
 
 ### Drive model

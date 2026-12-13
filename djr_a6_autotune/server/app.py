@@ -641,6 +641,11 @@ async def clear_stop(request):
     return _json({"ok": True})
 
 
+async def reset_faults(request):
+    await _call(request, _svc(request).reset_faults)
+    return _json({"ok": True})
+
+
 async def get_params(request):
     return _json(await _call(request, _svc(request).read_params, _axis(request)))
 
@@ -997,6 +1002,7 @@ def create_app(
     r.add_post("/api/axes/{axis}/jog", jog)
     r.add_post("/api/stop", stop)
     r.add_post("/api/clear_stop", clear_stop)
+    r.add_post("/api/reset_faults", reset_faults)
     r.add_get("/api/axes/{axis}/params", get_params)
     r.add_put("/api/axes/{axis}/params", put_params)
     r.add_get("/api/axes/{axis}/backups", backups)

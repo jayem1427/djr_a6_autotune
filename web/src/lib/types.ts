@@ -51,6 +51,7 @@ export interface BusState {
   in_op: boolean; cycle_us: number; wkc_ok: boolean; jitter_us_max: number; jitter_us_rms: number;
   stop_latched: boolean; stop_reason: string;
   realtime?: boolean; // false when the cycle loop could not get real-time scheduling
+  realtime_note?: string; // why not, when the core says
 }
 
 /** Who holds the EtherCAT port on a PC that also runs LinuxCNC (GET /api/bus). */
@@ -66,10 +67,21 @@ export interface SystemCheck {
   worst: 'ok' | 'warn' | 'fail'; ok: boolean; items: SystemCheckItem[];
 }
 
+/**
+ * A drive that reports a fault (djr_a6_autotune/alarms.py). stop: this fault
+ * latched the stop. active: still in fault (false: kept only to explain the
+ * latched stop). read: the codes were read (null codes = unreadable).
+ */
+export interface DriveAlarm {
+  slave: number; label: string; age_s: number; stop: boolean; active: boolean; read: boolean;
+  code: number | null; code_hex: string | null; vendor_code: number | null; vendor_code_hex: string | null;
+  name: string; hint: string;
+}
+
 export interface StateEvent {
   type: 'state'; t: number; connected: boolean; sim: boolean; demo?: boolean; replay?: boolean; interface: string;
   backend?: string; fallback?: boolean; fallback_reason?: string;
-  bus: BusState; axes: AxisState[];
+  bus: BusState; axes: AxisState[]; alarms?: DriveAlarm[];
   tune: { running: boolean; run_id: string; phase: string; axis: string };
 }
 

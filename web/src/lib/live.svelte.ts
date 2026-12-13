@@ -113,7 +113,19 @@ class Live {
       await api.clearStop();
       this.stopError = '';
     } catch (e) {
-      this.stopError = `Could not clear the stop: ${msg(e)}`;
+      // "Stop cleared. Drive 0 ... is still in alarm": the latch is gone, a drive is not ready
+      const m = msg(e);
+      this.stopError = m.startsWith('Stop cleared.') ? m : `Could not clear the stop: ${m}`;
+    }
+  }
+
+  /** The "Reset alarm" button: reset every drive in alarm that is off. */
+  async resetFaults() {
+    try {
+      await api.resetFaults();
+      this.stopError = '';
+    } catch (e) {
+      this.stopError = msg(e);
     }
   }
 

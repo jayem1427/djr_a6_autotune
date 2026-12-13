@@ -73,6 +73,9 @@ These come from real incidents on the Lemontart mill (see ../CLAUDE.md).
    drive is enabled, the core stops and disables.
 4. Comms loss: the drives' own watchdog handles it; the core marks the bus not
    OK and latches a stop.
+5. A drive fault latches a stop only while something is on or moving (or was,
+   in the last 2 s). A fault on a drive that is off is an alarm, not a stop: it
+   cannot be enabled until reset, and the status shows its code (issue #12).
 5. Limit inputs: a limit input on side `neg` blocks motion toward negative
    while active, `pos` likewise, `both` blocks all motion except a move that
    leaves the switch at creep speed via explicit `jog`.
@@ -122,7 +125,8 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | GET | /api/import/linuxcnc/configs | machine INI files found under `~/linuxcnc/configs`: `[{path, name, machine}]`, EtherCAT configs first |
 | POST | /api/axes/{axis}/arm, /disarm | Arm listens to the standstill torque for 0.5 s and switches a screaming drive off again. A noisy vertical axis stays on and the answer carries `"warning"`. Refused while another axis moves |
 | POST | /api/axes/{axis}/jog | `{distance, speed?}`; speed in units/s, 2 when left out, capped at a quarter of the axis maximum |
-| POST | /api/stop, /api/clear_stop | |
+| POST | /api/stop, /api/clear_stop | Clear stop also resets every drive in alarm that is off, and answers 409 "Stop cleared. Drive N ..." when one stays in alarm |
+| POST | /api/reset_faults | The "Reset alarm" button: reset every drive in alarm that is off. 409 names a drive that stays in alarm or comes straight back. Refused during a run |
 | GET | /api/axes/{axis}/params | `{params: {key: value}, schema: [{key, label, unit, min, max, group, writable, help}]}` |
 | PUT | /api/axes/{axis}/params | `{values}` -> `{params, backup_id}` |
 | GET | /api/axes/{axis}/backups | `[{id, created, label}]` |
@@ -206,6 +210,10 @@ carry `X-Frame-Options: DENY` and `frame-ancestors 'none'`.
            "error": "", "gang": null}],
  // gang, on a ganged axis: {"slave": 1, "direction": 1, "enabled": true, "fault": false,
  //   "error": "", "racking": 0.0012, "racking_peak": 0.004, "racking_limit": 0.2}
+ "alarms": [{"slave": 0, "label": "axis X", "age_s": 1.2, "stop": false, "active": true, "read": true,
+             "code": 34560, "code_hex": "0x8700", "vendor_code": 3089, "vendor_code_hex": "0x0C11",
+             "name": "EtherCAT sync lost", "hint": "..."}],
+ // drives in fault for 0.5 s or more (or the one behind a latched stop): djr_a6_autotune/alarms.py
  "tune": {"running": false, "run_id": "", "phase": "", "axis": ""}}
 // ~20 Hz
 

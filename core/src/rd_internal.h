@@ -246,6 +246,7 @@ typedef struct rd_slave {
     int op;             /* statusword says operation enabled */
     int was_op;
     int fault, fault_prev;
+    int fault_quiet;    /* this fault came while every drive was off: no stop, see rt_cia402 */
     int reset_cycles;
     int qstop;
     uint16_t cw, cw_prev;
@@ -342,6 +343,7 @@ struct rd_bus {
     int wkc, wkc_ok, wkc_bad_run;
     int64_t wkc_errors, overruns;
     int stop_latched, stop_code, disable_after_stop;
+    int64_t last_active_cycle; /* last cycle any drive was asked on, on, moving or a play ran; -1 = never */
     int disable_settle; /* cycles at rest since the stop ramp ended */
     char stop_reason[RD_REASON_LEN];
     rd_playrec *play;

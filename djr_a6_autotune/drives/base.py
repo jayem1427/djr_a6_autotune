@@ -29,6 +29,44 @@ AXIS_UNIT = "axis_unit"
 
 Scale = Union[float, str]
 
+# CiA 301 / 402 error code classes (0x603F), by the top bits. Generic: a
+# profile names the codes it knows in ``fault_names``.
+_FAULT_CLASSES: Tuple[Tuple[int, int, str], ...] = (
+    (0xFF00, 0x8700, "EtherCAT sync error"),
+    (0xFF00, 0x8600, "position or following error"),
+    (0xFF00, 0x8100, "communication error"),
+    (0xFF00, 0x7500, "communication error"),
+    (0xFF00, 0x7300, "encoder or sensor error"),
+    (0xF000, 0x2000, "current error"),
+    (0xF000, 0x3000, "voltage error"),
+    (0xF000, 0x4000, "temperature error"),
+    (0xF000, 0x5000, "drive hardware error"),
+    (0xF000, 0x6000, "drive software or parameter error"),
+    (0xF000, 0x7000, "additional module error (encoder, brake)"),
+    (0xF000, 0x8000, "monitoring error"),
+    (0xFF00, 0xFF00, "manufacturer-specific error"),
+)
+
+
+@dataclass(frozen=True)
+class FaultCode:
+    """What a drive says about its fault. None = could not be read."""
+
+    code: Optional[int]  # CiA402 0x603F
+    vendor_code: Optional[int] = None  # the drive's own code, when the profile has one
+    name: str = ""  # plain words, "" when the code is not known
+    hint: str = ""  # what usually causes it and what to do, "" when nothing useful
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {
+            "code": self.code,
+            "code_hex": None if self.code is None else f"0x{self.code:04X}",
+            "vendor_code": self.vendor_code,
+            "vendor_code_hex": None if self.vendor_code is None else f"0x{self.vendor_code:04X}",
+            "name": self.name,
+            "hint": self.hint,
+        }
+
 
 @dataclass(frozen=True)
 class SdoRef:
@@ -211,6 +249,10 @@ class DriveProfile:
     ferr_window_key: str = "following_error"  # 0x6065, AXIS_UNIT scaled
     torque_limit: Optional[SdoRef] = SdoRef(0x6072, 0, 2)
     torque_pct_per_raw: float = 0.1  # 0x6077 / 0x6072: 0.1 % rated per count
+    error_code: Optional[SdoRef] = SdoRef(0x603F, 0, 2)  # last fault, CiA402
+    vendor_error_code: Optional[SdoRef] = None  # the drive's own fault code, if it has one
+    # 0x603F codes this drive family is known to use: code -> (name, hint)
+    fault_names: Dict[int, Tuple[str, str]] = {}
 
     # --- digital inputs -----------------------------------------------------
     di_inputs: Tuple[DiInput, ...] = ()
@@ -347,6 +389,37 @@ class DriveProfile:
         except Exception:  # noqa: BLE001
             return None
         return raw * self.torque_pct_per_raw if raw > 0 else None
+
+    def read_fault(self, bus: MotionBus, slave: int) -> FaultCode:
+        """Read the fault codes (0x603F, and the drive's own code if the
+        profile names one). Never raises: a code that cannot be read is None."""
+
+        def get(ref: Optional[SdoRef]) -> Optional[int]:
+            if ref is None:
+                return None
+            try:
+                return ref.decode(bus.sdo_read(slave, ref.index, ref.sub, ref.size))
+            except Exception:  # noqa: BLE001
+                return None
+
+        code = get(self.error_code)
+        vendor = get(self.vendor_error_code)
+        name, hint = self.fault_text(code)
+        return FaultCode(code, vendor, name, hint)
+
+    def fault_text(self, code: Optional[int]) -> Tuple[str, str]:
+        """(name, hint) for a 0x603F code: the profile's own name if it has
+        one, else the CiA402 class. ("", "") for None; 0 = no code given."""
+        if code is None:
+            return "", ""
+        if code == 0:
+            return "no fault code given", ""
+        if code in self.fault_names:
+            return self.fault_names[code]
+        for mask, value, text in _FAULT_CLASSES:
+            if code & mask == value:
+                return text, ""
+        return "", ""
 
     def torque_pct(self, raw: Any) -> Any:
         """Raw 0x6077 (scalar or array) -> % rated torque."""

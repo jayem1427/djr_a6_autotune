@@ -711,6 +711,11 @@ class DemoService:
             self._stop_reason = ""
         self._log("info", "Stop cleared.")
 
+    def reset_faults(self) -> None:
+        with self._lock:
+            for ax in self._axes.values():
+                ax.fault = False
+
     # -- demo-only hooks (not part of contracts.Service) -------------------
 
     def demo_set_input(self, axis: str, bit: int, active: bool) -> None:
