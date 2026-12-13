@@ -45,12 +45,15 @@
   const alarms = $derived(live.status?.alarms ?? []);
   // Drives in alarm, except the one the stop bar already names: none can be switched on until reset.
   const idleAlarms = $derived(alarms.filter((a) => a.active && !(live.stopLatched && a.slave === bus?.stop_slave)));
-  // A "still in alarm" message is stale once no drive is in alarm (an arm reset it) or the bus is gone.
-  let hadAlarms = false;
+  // A "still in alarm" message is stale once no drive reports a fault (an arm reset it) or the bus
+  // is gone. The drives' own fault bits, not the alarm list: a new alarm stays out of that list for
+  // its first 0.5 s, which would wipe "went back into alarm right after the reset".
+  const anyFault = $derived(live.axes.some((a) => a.fault || a.gang?.fault));
+  let hadFault = false;
   $effect(() => {
-    const n = idleAlarms.length;
-    if ((hadAlarms && n === 0) || !live.connected) live.alarmError = '';
-    hadAlarms = n > 0;
+    const f = anyFault;
+    if ((hadFault && !f) || !live.connected) live.alarmError = '';
+    hadFault = f;
   });
   // Timing that can make a drive drop out with a sync alarm (issue #12). Real drives only.
   const looseTiming = $derived(

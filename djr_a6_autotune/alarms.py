@@ -59,7 +59,8 @@ class _Alarm:
     since: float
     gen: int  # the DriveAlarms generation it belongs to
     bus: Any = None  # the bus it was seen on: its codes are read there
-    stop: bool = False  # this fault latched the stop
+    stop: bool = False  # this fault latched the stop (until that stop goes)
+    was_stop: bool = False  # it ever latched a stop: its code is logged even if it cleared
     codes: Optional[FaultCode] = None
     read_done: bool = False
     shown: bool = False
@@ -151,7 +152,7 @@ class DriveAlarms:
                         # it: 0x603F still holds the code, so read it anyway.
                         e = _Alarm(slave, label, profile, now, self._gen, bus, cleared=True)
                         self._want(e, start)
-                    e.stop = e.shown = True
+                    e.stop = e.was_stop = e.shown = True
                     self._stop_alarm = e
                 if e is None or e.cleared:
                     continue
@@ -202,7 +203,7 @@ class DriveAlarms:
                 e.codes = codes
                 e.read_done = True
                 # an alarm that cleared already is not news, unless it caused the stop
-                ready = e.shown and not e.logged and (e.stop or not e.cleared)
+                ready = e.shown and not e.logged and (e.was_stop or not e.cleared)
                 if ready:
                     e.logged = True
             if ready:
