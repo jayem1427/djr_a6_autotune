@@ -1723,6 +1723,27 @@ class AutotuneService:
 
         threading.Thread(target=watch, name="a6tune-jog", daemon=True).start()
 
+    def stop_jog(self, axis: str) -> None:
+        """Ramp down the jog in flight on ``axis``, if there is one. The drive
+        stays on and nothing latches. Used when the window that jogged goes away."""
+        rt = self._rt.get(axis)
+        job = rt.job if rt is not None else None
+        if job is None or job.done():
+            return
+        job.abort("user")
+        self._log("warn", f"axis {axis} jog stopped: its window closed")
+
+    def last_window_closed(self) -> None:
+        """A tuning run does not depend on a window; say so once in the log."""
+        state = self._tune
+        if not (state.running or self._h2h_owner):
+            return
+        event = {"type": "log", "level": "warn", "message": "Last window closed. The run continues."}
+        if state.running:
+            self._emit_run(state, event)  # kept with the run
+        else:
+            self._log(event["level"], event["message"])
+
     def wait_idle(self, timeout: float = 30.0) -> bool:
         """Block until no axis is moving (tests, CLI). True when idle."""
         deadline = time.monotonic() + timeout

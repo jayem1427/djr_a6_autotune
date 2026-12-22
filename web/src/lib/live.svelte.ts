@@ -1,5 +1,5 @@
 // Everything that arrives over /ws, kept in one place.
-import { api, msg } from './api';
+import { api, msg, windowId } from './api';
 import { PHASE_TEXT, VERDICT_TEXT, phaseOfLabel, say, stepName, stopReason } from './fmt';
 import type { AxisState, ContourResult, LogLine, MachineSetup, Measurement, Progress, StateEvent, Trip, TuneRequest, Unit } from './types';
 
@@ -139,7 +139,7 @@ class Live {
 
   private open() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+    const ws = new WebSocket(`${proto}://${location.host}/ws?window=${windowId}`);
     this.ws = ws;
     ws.onopen = () => {
       this.wsUp = true;

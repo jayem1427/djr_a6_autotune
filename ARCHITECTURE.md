@@ -192,6 +192,20 @@ above the parent's profile or the value the parent itself ran with.
 `no_ff` and `algorithm`), of the field's type, finite and inside
 `engine/config.OPTION_BOUNDS`. Anything else is a 400 before anything moves.
 
+**A window that goes away.** Each page names itself on its WebSocket and in
+its jog requests.
+
+- **Jog.** It stops when the socket of the window that asked for it closes: a
+  controlled ramp, the drive stays on, nothing latches. A network that drops
+  without closing is found by the ping within about 8 s. A jog from a window
+  with no open socket is refused (409). A script that sends no `window` is not
+  tied to one.
+- **Tuning run, compare, head to head.** Keeps going. It is bounded by its own
+  travel window and stop checks, and Stop works from any window. The log gets
+  one line when the last window disconnects.
+- **The app's own window** (pywebview, not a browser tab). Closing it quits
+  the app: a run is cancelled and restored, and the bus is closed.
+
 **Host and frames.** Bound to loopback, the server answers only loopback
 `Host` names. Bound to one address, that address and this PC's names. Bound to
 `0.0.0.0` it does not start without `--allowed-host`. The page and its assets

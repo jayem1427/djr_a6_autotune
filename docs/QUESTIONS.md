@@ -36,7 +36,9 @@ missed, and a move that starts already pressed against a stop is only
 reclassified after about 100 ms. See [CORE.md](CORE.md#obstruction-stall-detector).
 
 **What stops a move?** The hardware E-stop. Stop in the app (or Esc) ends a
-run and restores the gains. Closing the browser tab does not stop motion.
+run and restores the gains. Closing the window that jogged stops the jog. A
+tuning run keeps going when a browser tab closes
+([ARCHITECTURE.md](../ARCHITECTURE.md), "A window that goes away").
 
 ## Tuning results
 

@@ -684,6 +684,20 @@ class DemoService:
             ax.speed = min(abs(speed) if speed else 2.0, 0.25 * s.max_vel)  # as service.jog
             ax.busy = True
 
+    def stop_jog(self, axis: str) -> None:
+        with self._lock:
+            ax = self._axes.get(axis)
+            if ax is None or ax.target is None or self._tune["running"]:
+                return
+            ax.target = None
+            ax.busy = False
+            ax.vel = 0.0
+        self._log("warn", f"axis {axis} jog stopped: its window closed")
+
+    def last_window_closed(self) -> None:
+        if self._tune["running"]:
+            self._log("warn", "Last window closed. The run continues.")
+
     def stop(self) -> None:
         self._latch_stop("user stop")
 

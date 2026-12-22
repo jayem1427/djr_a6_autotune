@@ -5,6 +5,10 @@ export class ApiError extends Error {
   constructor(message: string, status: number) { super(message); this.status = status; }
 }
 
+// Names this window to the server, which stops this window's jog if its socket
+// closes. (crypto.randomUUID needs https, and another PC reaches this over http.)
+export const windowId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+
 // Session token: the server puts it in index.html; the dev server's page asks
 // /api/session. Every request that changes something carries it.
 let token: string | null = document.querySelector<HTMLMetaElement>('meta[name="djr-token"]')?.content ?? null;
@@ -54,7 +58,7 @@ export const api = {
   arm: (a: string) => call<{ ok: boolean; warning?: string }>('POST', `${ax(a)}/arm`),
   disarm: (a: string) => call('POST', `${ax(a)}/disarm`),
   rebaseGang: (a: string) => call<{ racking_before: number | null }>('POST', `${ax(a)}/rebase_gang`),
-  jog: (a: string, distance: number, speed?: number) => call('POST', `${ax(a)}/jog`, { distance, speed }),
+  jog: (a: string, distance: number, speed?: number) => call('POST', `${ax(a)}/jog`, { distance, speed, window: windowId }),
   stop: () => call('POST', '/api/stop'),
   clearStop: () => call('POST', '/api/clear_stop'),
   resetFaults: () => call('POST', '/api/reset_faults'),

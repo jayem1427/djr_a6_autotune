@@ -247,7 +247,8 @@ class _Client:
     """One WebSocket. 'state' keeps only the newest, 'scope' keeps the last few,
     everything else is queued in order up to MAX_QUEUE."""
 
-    def __init__(self) -> None:
+    def __init__(self, window: str = "") -> None:
+        self.window = window
         self.state: Optional[str] = None
         self.scope: List[str] = []
         self.queue: List[str] = []
@@ -289,6 +290,7 @@ class EventHub:
         self._service = service
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._clients: List[_Client] = []
+        self.jogs: Dict[str, Optional[str]] = {}  # axis -> window of its last jog
         self._unsubscribe: Optional[Callable[[], None]] = None
         self._closed = False
 
@@ -329,8 +331,15 @@ class EventHub:
         for c in self._clients:
             c.push(kind, text)
 
-    def add(self) -> _Client:
-        c = _Client()
+    def has_window(self, window: str) -> bool:
+        return any(c.window == window for c in self._clients)
+
+    @property
+    def empty(self) -> bool:
+        return not self._clients
+
+    def add(self, window: str = "") -> _Client:
+        c = _Client(window)
         self._clients.append(c)
         return c
 
@@ -638,7 +647,17 @@ async def jog(request):
         speed = _num(speed, "speed")
         if speed <= 0:
             raise BadRequest("speed must be greater than zero")
-    await _call(request, _svc(request).jog, _axis(request), distance, speed)
+    # A jog belongs to the window that asked for it and stops when that window's
+    # WebSocket closes. Scripts send no window and are not tied to one.
+    window = body.get("window")
+    hub: EventHub = request.app[_HUB]
+    if window is not None and not (isinstance(window, str) and hub.has_window(window)):
+        return _error("Not connected to this window. Reload the page.", 409)
+    axis = _axis(request)
+    await _call(request, _svc(request).jog, axis, distance, speed)
+    hub.jogs[axis] = window
+    if window is not None and not hub.has_window(window):  # closed while starting
+        await _call(request, _svc(request).stop_jog, axis, urgent=True)
     return _json({"ok": True})
 
 
@@ -874,11 +893,36 @@ async def demo_input(request):
     return _json({"ok": True})
 
 
+def _window_gone(request: web.Request, hub: EventHub, window: str) -> None:
+    """Hand the work to the stop pool without awaiting it: aiohttp may cancel a
+    closing socket's handler, and a cancelled await drops the queued call."""
+    svc = _svc(request)
+
+    def submit(fn: Callable, *args) -> None:
+        def call() -> None:
+            try:
+                fn(*args)
+            except Exception:  # noqa: BLE001
+                log.exception("after a window closed")
+
+        request.app[_URGENT].submit(call)
+
+    if window and not hub.has_window(window):
+        for axis, owner in list(hub.jogs.items()):
+            if owner == window:
+                del hub.jogs[axis]
+                submit(svc.stop_jog, axis)
+    note = getattr(svc, "last_window_closed", None)
+    if hub.empty and callable(note):
+        submit(note)
+
+
 async def websocket(request: web.Request) -> web.WebSocketResponse:
-    ws = web.WebSocketResponse(heartbeat=20.0, compress=False, max_msg_size=64 * 1024)
+    # The ping also finds a window whose network went away without closing.
+    ws = web.WebSocketResponse(heartbeat=5.0, compress=False, max_msg_size=64 * 1024)
     await ws.prepare(request)
     hub: EventHub = request.app[_HUB]
-    client = hub.add()
+    client = hub.add(request.query.get("window", ""))
 
     async def sender() -> None:
         while not ws.closed and not hub.closed:
@@ -908,6 +952,8 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                 break
     finally:
         hub.remove(client)
+        if not hub.closed:  # on shutdown the service stops everything itself
+            _window_gone(request, hub, client.window)
         task.cancel()
         try:
             await task

@@ -178,3 +178,14 @@ def test_no_check_while_a_stop_is_latched(harness):
     with pytest.raises(ServiceError, match="stop is latched"):
         h.svc.arm("X")
     assert not calls
+
+
+def test_stop_jog_ramps_down_and_leaves_the_drive_on(harness):
+    h = harness(time_scale=1.0).connect()
+    h.svc.arm("X")
+    h.svc.jog("X", 5.0, 1.0)
+    h.svc.stop_jog("X")
+    assert h.svc.wait_idle(3.0)
+    st = h.svc.status()
+    x = next(a for a in st["axes"] if a["name"] == "X")
+    assert x["armed"] and x["pos"] < 4.0 and not st["bus"]["stop_latched"]
