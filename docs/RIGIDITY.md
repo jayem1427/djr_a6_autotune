@@ -79,6 +79,26 @@ which is the "airhorn" heard when a high level was tried.
 
 *Screenshot from the simulator. Its numbers are invented, see below.*
 
+## Why the presets do not suit most machines
+
+The presets are a safe place to start, not a tune. From the table and the
+mill's results (one machine, X and Y):
+
+- **One knob.** Position gain, integral time and torque filter move together.
+  The tuned axes sit near levels 18 to 20 by speed gain (Y 86.6 Hz, X 150 Hz)
+  but use a 3 ms integral, which the presets only reach near level 24. Their
+  position gain is 2.4 × fv, where the presets use 1.6 × fv.
+- **No feedforward.** Speed feedforward does not follow the level.
+- **The torque filter rises with the level.** At 8 × fv, high levels pass
+  kilohertz encoder noise into the motor (the "airhorn").
+- **Nothing reacts to the machine.** The table has no notch and no knowledge
+  of resonances or of the load.
+- **Coarse steps.** From one level to the next, fv changes by about 11 to 29 %.
+
+Guess, not confirmed by StepperOnline: the three rules look like textbook
+cascade-loop rules rather than values measured on a load. The open questions
+are in [QUESTIONS.md](QUESTIONS.md#questions-for-stepperonline).
+
 ## What the readout does
 
 1. Refuses unless the axis is disarmed and the drive is disabled. Nothing moves.

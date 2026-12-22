@@ -78,12 +78,19 @@ under Developer tools, because the A6-EC table is measured
 drive at a high level: the preset's torque filter is 8 × the speed gain, so
 it lets kilohertz encoder noise into the motor.
 
-**Where do StepperOnline's numbers come from, and why don't they suit most
-machines?** Every level follows three fixed rules (position gain 1.6 × fv,
-integral 5 / (2π fv), torque filter 8 × fv). They move together on one knob,
-assume a correct inertia ratio, leave speed feedforward off, and know
-nothing about resonances. Open question:
-[issue 4](https://github.com/jayem1427/djr_a6_autotune/issues/4).
+**Why do the presets not suit most machines?** See
+[RIGIDITY.md](RIGIDITY.md#why-the-presets-do-not-suit-most-machines).
+
+## Questions for StepperOnline
+
+Open. Only StepperOnline can answer these
+([issue 4](https://github.com/jayem1427/djr_a6_autotune/issues/4)).
+
+- **Where do the three rules come from** (position gain 1.6 × fv, integral
+  5 / (2π fv), torque filter 8 × fv)? Were they taken from another maker's
+  design or tuned on a reference load? Does chapter 7 of the A6 manual say?
+- **What load are the levels designed for?** A level gives the bandwidth it
+  names only if the inertia ratio C00.06 is right ([INERTIA.md](INERTIA.md)).
 
 ## Test move and travel
 
