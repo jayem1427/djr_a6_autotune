@@ -170,7 +170,7 @@ export interface ContourPlan {
 export interface ParamSchema { key: string; label: string; unit: string; min: number; max: number; group: string; writable: boolean; help: string }
 export interface Backup { id: string; created: string; label: string }
 
-export interface LogLine { t: number; wall: number; level: string; message: string }
+export interface LogLine { t: number; wall: number; level: string; message: string; run?: string }
 export interface Trip { wall: number; kind: 'limit' | 'stop'; text: string; active?: boolean }
 
 export interface CompareRow {

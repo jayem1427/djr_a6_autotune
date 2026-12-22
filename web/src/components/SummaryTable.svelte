@@ -22,7 +22,7 @@
     return { text: `${pct > 0 ? '+' : '−'}${trim(Math.abs(pct), 0)} %`, cls: '' };
   }
 
-  // a notch at 5000 Hz is "off", so a percentage would mean nothing
+  // a notch at 5000 Hz is off: no percentage
   function gainChange(k: string, b: number | undefined, a: number | undefined, text: string): string {
     if (k.includes('notch') && ((b ?? 0) >= 5000 || (a ?? 0) >= 5000)) return b === a ? 'same' : (a ?? 0) >= 5000 ? 'removed' : 'placed';
     return text;

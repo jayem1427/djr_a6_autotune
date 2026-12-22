@@ -1,9 +1,9 @@
 <script lang="ts">
   // A two-axes-together run: the path of one move from above, a table per
-  // feed, and the run's summary in sentences. Used live on the Tune screen
+  // feed, and the run's summary. Used live on the Tune screen
   // and again from the run record under History.
   import ContourPlot from './ContourPlot.svelte';
-  import { num, say } from '../lib/fmt';
+  import { num } from '../lib/fmt';
   import type { ContourReport, ContourResult } from '../lib/types';
 
   let { results, report = null, axes, unit = 'mm' }: {
@@ -51,7 +51,7 @@
       <ContourPlot result={shown} {axes} {unit} caption={shown ? `${shown.name}, ${num(shown.feed, 1)} ${unit}/s` : ''} />
     </div>
     {#if results.length}
-      <div class="moves" role="group" aria-label="Pick a move to draw">
+      <div class="moves" role="group" aria-label="Moves">
         {#each results as r, i}
           <button class="btn sm" aria-pressed={i === idxShown} onclick={() => (pickedIdx = i)} title="{r.name} at {num(r.feed, 1)} {unit}/s">{i + 1}</button>
         {/each}
@@ -73,25 +73,25 @@
             <td class="r num">{num(r.feed, 1)}<span class="unit">{unit}/s</span></td>
             <td class="r num">{um(r.shift)}<span class="unit">µm</span></td>
             <td class="r num">{um(r.predicted)}<span class="unit">µm</span></td>
-            <td class="r num">{um(r.peak)}<span class="unit">µm</span>{#if r.circleFeed !== undefined && r.circleFeed < r.feed - 1e-6}<span class="unit" title="The circle ran slower so it stays inside the axis limits">at {num(r.circleFeed, 1)}</span>{/if}</td>
+            <td class="r num">{um(r.peak)}<span class="unit">µm</span>{#if r.circleFeed !== undefined && r.circleFeed < r.feed - 1e-6}<span class="unit" title="Circle feed reduced to stay inside the axis limits">at {num(r.circleFeed, 1)}</span>{/if}</td>
             <td class="r num">{um(r.rms)}<span class="unit">µm</span></td>
             <td>{r.ahead || 'even'}</td>
             <td class="r num">{ms(r.tx)}<span class="unit">ms</span></td>
             <td class="r num">{ms(r.ty)}<span class="unit">ms</span></td>
           </tr>
         {:else}
-          <tr><td colspan="8" class="muted">No scored move yet. The first passes are slow creep passes and are not scored.</td></tr>
+          <tr><td colspan="8" class="muted">No scored moves. Creep passes run first, not scored.</td></tr>
         {/each}
       </tbody>
     </table>
     {#if shown?.scored && shown.kind === 'diagonal'}
-      <p class="small muted">Move {idxShown + 1}: off the line by {um(shown.shift)} µm, {axisOf(shown.ahead) || 'neither axis'} ahead.</p>
+      <p class="small muted">Move {idxShown + 1}: shift {um(shown.shift)} µm, {axisOf(shown.ahead) || 'no axis'} ahead.</p>
     {:else if shown?.scored}
-      <p class="small muted">Move {idxShown + 1}: peak {um(shown.contour_peak)} µm off the circle.</p>
+      <p class="small muted">Move {idxShown + 1}: circle error {um(shown.contour_peak)} µm peak.</p>
     {/if}
     {#if report?.summary?.length}
       <div class="said">
-        {#each report.summary as s}<p>{say(s)}</p>{/each}
+        {#each report.summary as s}<p>{s}</p>{/each}
       </div>
     {/if}
   </div>

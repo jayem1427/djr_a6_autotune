@@ -82,7 +82,7 @@
     try {
       const ms = measurementsOf(await api.testMove([watched.name], true));
       result = ms.find((m) => m.axis === watched.name) ?? ms[0] ?? null;
-      if (!result) testError = 'The test move returned no measurement.';
+      if (!result) testError = 'No measurement returned.';
     } catch (e) { testError = msg(e); } finally { testing = false; }
   }
 
@@ -96,13 +96,13 @@
 <div class="page">
   <div class="page-head">
     <h1>Jog</h1>
-    <p>Arming switches the drive on and makes this spot zero.</p>
+    <p>Arm: drive on, present position = zero.</p>
   </div>
 
   {#if !live.connected}
     <div class="empty">
-      <p>No bus connected, so there is nothing to arm.</p>
-      <a class="btn primary" href="#/connect">Go to Connect</a>
+      <p>Not connected</p>
+      <a class="btn primary" href="#/connect">Open Connect</a>
     </div>
   {:else}
     <div class="cols">
@@ -131,16 +131,16 @@
               <TravelBar travel={a.travel} rel={a.armed ? rel : 0} unit={u} limits={a.limits} live={a.armed} />
               {#if a.gang}
                 <div class="small muted">
-                  Second drive {a.gang.slave}{a.gang.direction < 0 ? ', runs the other way' : ''}.
+                  Second drive {a.gang.slave}{a.gang.direction < 0 ? ', reversed' : ''}.
                   Racking <span class="num">{a.gang.racking != null ? num(a.gang.racking * 1000, 1, true) : '--'}</span> {errUnit(u)},
                   peak <span class="num">{a.gang.racking_peak != null ? num(a.gang.racking_peak * 1000, 1) : '--'}</span>,
                   stop at <span class="num">{num(a.gang.racking_limit * 1000, 0)}</span> {errUnit(u)}.
                 </div>
                 {#if !a.armed && !a.enabled && !a.gang.enabled && a.gang.racking != null && Math.abs(a.gang.racking) > a.gang.racking_limit}
                   <p class="note warn">
-                    Racked: the two sides are out of square. Square the axis by hand, then
+                    Racking over limit. Square the axis by hand, then
                     <button class="btn sm" disabled={pending[a.name]}
-                      title="Takes the racking reference from where both sides are now. Only after squaring."
+                      title="Racking reference = present position of both sides. Only after squaring."
                       onclick={() => act(a.name, () => api.rebaseGang(a.name))}>Set as square</button>
                   </p>
                 {/if}
@@ -185,7 +185,7 @@
         <div class="row all">
           <button class="btn" onclick={() => armAll(true)} disabled={live.stopLatched || axes.every((a) => a.armed)}>Arm all</button>
           <button class="btn" onclick={() => armAll(false)} disabled={live.tuning || !axes.some((a) => a.armed)}>Disarm all</button>
-          <span class="small muted">A tripped limit latches a stop.</span>
+          <span class="small muted">An active limit input latches a stop.</span>
         </div>
       </section>
 
@@ -204,18 +204,18 @@
             <h3>Test move</h3>
             <p class="small muted">
               {#if stim?.stroke}
-                {watched?.name} travels +{trim(stim.stroke, 3)} {unitLabel(wu)} and back{#if stim.cycles}, {stim.cycles} times{/if}{#if stim.feed}, at {trim(stim.feed, 0)} {unitLabel(wu)}/min{/if}. Gains are not changed.
+                {watched?.name} +{trim(stim.stroke, 3)} {unitLabel(wu)} and back{#if stim.cycles}, {stim.cycles} cycles{/if}{#if stim.feed}, {trim(stim.feed, 0)} {unitLabel(wu)}/min{/if}. No gain change.
               {:else}
-                {watched?.name} makes one tuning stroke with the gains as they are. Nothing is written.
+                {watched?.name}, one tuning stroke. No gain change.
               {/if}
             </p>
           </div>
           <button class="btn" onclick={testMove} disabled={!watched?.armed || blocked || testing || watched?.busy}>
-            {testing ? 'Moving…' : `Run test move on ${watched?.name ?? ''}`}
+            {testing ? 'Moving…' : `Run test move, ${watched?.name ?? ''}`}
           </button>
         </div>
         {#if testError}<p class="note error">{testError}</p>{/if}
-        {#if !watched?.armed}<p class="small muted">Arm {watched?.name} to run a test move.</p>{/if}
+        {#if !watched?.armed}<p class="small muted">{watched?.name} not armed.</p>{/if}
         {#if result}
           <div class="res">
             <span class="tag {result.verdict === 'stable' ? 'ok' : 'bad'}">{VERDICT_TEXT[result.verdict] ?? result.verdict}</span>

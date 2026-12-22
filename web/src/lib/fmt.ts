@@ -37,7 +37,7 @@ const GAIN_LABELS: Record<string, [string, string]> = {
   torque_ff_pct: ['Torque feedforward', '%'],
   speed_ff_pct: ['Speed feedforward', '%'],
   speed_ff_filter_hz: ['Speed feedforward filter', 'Hz'],
-  speed_ff_source: ['Speed feedforward switch', ''],
+  speed_ff_source: ['Speed feedforward source', ''],
   notch3_hz: ['Notch 3', 'Hz'],
 };
 
@@ -92,7 +92,7 @@ export const STATUS_TEXT: Record<string, string> = {
 };
 
 export const VERDICT_TEXT: Record<string, string> = {
-  stable: 'Stable', ringing: 'Ringing', hf: 'High-frequency noise', fault: 'Fault',
+  stable: 'Stable', ringing: 'Ringing', hf: 'HF noise', fault: 'Fault',
 };
 
 export const PHASES = ['preflight', 'baseline', 'sweep', 'speed_ff', 'speed', 'notch', 'position', 'integral', 'feedforward', 'verify', 'finalize'];
@@ -111,55 +111,45 @@ export function phaseOfLabel(label: string): string {
   return p in PHASE_TEXT ? p : label.split('_')[0];
 }
 
-/** A line from the engine for the screen: long decimals rounded, dashes used as separators removed. */
-export function say(message: string): string {
-  const k = (v: string) => trim(Number(v) * 1000, 2);
-  return message
-    // older recordings: "(pos_224.6rads: peak=0.00481 rms=0.00108 score=0.00698 stable dom=49.5Hz tq=18%)"
-    .replace(/[\w.+-]+: (?=peak=)/, '')
-    .replace(/peak=([\d.]+) rms=([\d.]+) score=([\d.]+)/, (_, p, r, s) => `peak ${k(p)}, RMS ${k(r)}, score ${k(s)},`)
-    .replace(/ dom=([\d.]+)Hz/, ', strongest at $1 Hz')
-    .replace(/ tq=(\d+)%/, ', torque $1 %')
-    .replace(/ lag=([+-]?[\d.]+) over=([\d.]+)/, (_, l, o) => `, lag ${k(l)}, overshoot ${k(o)}`)
-    .replace(/ noise=([\d.]+)%/, ', rest noise $1 %')
-    .replace(/\bUNSTABLE\b/, 'unstable')
-    // long decimals: two places, or three significant figures below 1
-    .replace(/\d+\.\d{3,}/g, (v) => String(Number(Number(v) >= 1 ? Number(v).toFixed(2) : Number(v).toPrecision(3))))
-    .replace(/\s+[—–-]\s+(?=\D)/g, '; ');
-}
-
-/** A measurement label from the engine ("pos_269.6rads") in plain words ("Position gain 269.6 rad/s"). */
+/** A measurement label ("pos_269.6rads") as the event log names it ("Kp 269.6 rad/s"): same table as runlog.py. */
 export function stepName(label: string): string {
-  const n = (v: string) => trim(Number(v), 2);
-  const rules: [RegExp, (m: RegExpMatchArray) => string][] = [
-    [/^warmup_(\d+)$/, (m) => `Warm-up move ${m[1]}`],
-    [/^baseline(?:_(\d+))?$/, (m) => (m[1] ? `Baseline ${m[1]}` : 'Baseline')],
-    [/^speed_margin_([\d.]+)hz$/i, (m) => `Speed gain ${n(m[1])} Hz, at the margin`],
-    [/^(?:speed|spd)_([\d.]+)hz_notched$/i, (m) => `Speed gain ${n(m[1])} Hz, with the notch`],
-    [/^(?:speed|spd)_([\d.]+)hz$/i, (m) => `Speed gain ${n(m[1])} Hz`],
-    [/^pos_margin_([\d.]+)rads$/i, (m) => `Position gain ${n(m[1])} rad/s, at the margin`],
-    [/^pos_([\d.]+)rads$/i, (m) => `Position gain ${n(m[1])} rad/s`],
-    [/^integral_([\d.]+)ms$/i, (m) => `Integral time ${n(m[1])} ms`],
-    [/^sff_filter_([\d.]+)hz$/i, (m) => `Speed feedforward filter ${n(m[1])} Hz`],
-    [/^sff_([\d.]+)pct$/i, (m) => `Speed feedforward ${n(m[1])} %`],
-    [/^ff_([\d.]+)pct$/i, (m) => `Torque feedforward ${n(m[1])} %`],
-    [/^rescue_notch_(\d+)$/, (m) => `Notch on the starting gains, try ${m[1]}`],
-    [/^rescue_soften_(\d+)$/, (m) => `Softer starting gains, try ${m[1]}`],
-    [/^verify_pos([+-][\d.]+)$/, (m) => `Final check at ${m[1].replace('-', '−')}`],
-    [/^verify_baseline$/, () => 'Final check, starting gains'],
-    [/^verify_backoff$/, () => 'Final check, backed off'],
-    [/^verify_best$/, () => 'Final check, best step'],
-    [/^verify$/, () => 'Final check'],
+  const rules: [RegExp, string][] = [
+    [/^warmup_(\d+)$/, 'warm-up $1'],
+    [/^baseline_(\d+)$/, 'baseline $1'],
+    [/^(?:speed|spd)_margin_([\d.]+)hz$/i, 'speed gain $1 Hz (margin)'],
+    [/^(?:speed|spd)_([\d.]+)hz_notched$/i, 'speed gain $1 Hz + notch'],
+    [/^(?:speed|spd)_([\d.]+)hz$/i, 'speed gain $1 Hz'],
+    [/^pos_margin_([\d.]+)rads$/i, 'Kp $1 rad/s (margin)'],
+    [/^pos_([\d.]+)rads$/i, 'Kp $1 rad/s'],
+    [/^integral_([\d.]+)ms$/i, 'Ti $1 ms'],
+    [/^sff_filter_([\d.]+)hz$/i, 'speed FF filter $1 Hz'],
+    [/^sff_([\d.]+)pct$/i, 'speed FF $1 %'],
+    [/^ff_([\d.]+)pct$/i, 'torque FF $1 %'],
+    [/^rescue_notch_(\d+)$/, 'original gains + notch $1'],
+    [/^rescue_soften_(\d+)$/, 'reduced gains $1'],
+    [/^verify_pos([+-][\d.]+)$/, 'verify at $1'],
+    [/^verify_baseline$/, 'verify, original gains'],
+    [/^verify_backoff$/, 'verify, backed off'],
+    [/^verify_best$/, 'verify, best step'],
   ];
-  for (const [re, say] of rules) { const m = label.match(re); if (m) return say(m); }
-  const t = label.replace(/_/g, ' ');
-  return t.charAt(0).toUpperCase() + t.slice(1);
+  for (const [re, text] of rules) if (re.test(label)) return label.replace(re, text);
+  return label.replace(/_/g, ' ');
 }
 
-export function clock(wall: number): string {
+/** The engine's progress text without its "step 3: " prefix: the phase row has the count. */
+export const progressText = (message: string) => message.replace(/^step \d+:\s*/, '');
+
+/** Event log line -> axis column and the rest. The fields are two spaces apart. */
+export function logFields(message: string, axes: string[]): [string, string] {
+  const i = message.indexOf('  ');
+  const head = i < 0 ? '' : message.slice(0, i);
+  return axes.includes(head) ? [head, message.slice(i + 2)] : ['', message];
+}
+
+export function clock(wall: number, ms = false): string {
   const d = new Date(wall);
   const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}` + (ms ? `.${String(d.getMilliseconds()).padStart(3, '0')}` : '');
 }
 
 export function dateTime(iso: string | undefined): string {
@@ -185,12 +175,12 @@ export function nice(raw: number): number {
   return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * e;
 }
 
-/** What a drive alarm is: "EtherCAT sync lost, code 0x8700, A6 code 0x0C11". */
+/** What a drive alarm is: "0x8700 EtherCAT sync lost, A6 code 0x0C11". */
 export function alarmWhat(a: DriveAlarm): string {
-  if (!a.read) return 'reading the fault code';
+  if (!a.read) return 'fault code pending';
   if (a.code === null) return "fault code unreadable, see the drive's display";
   const extra = a.vendor_code ? `, ${a.vendor_label || 'drive code'} ${a.vendor_code_hex}` : '';
-  return `${a.name || 'unknown fault'}, code ${a.code_hex}${extra}`;
+  return `${a.code_hex} ${a.name || 'unknown fault'}${extra}`;
 }
 
 /** Drives in alarm with the same fault, one line each: who ("Drives 0 (axis X), 1 (axis Y)") and what. */
@@ -207,20 +197,20 @@ export function alarmGroups(list: DriveAlarm[]): { who: string; what: string; hi
   }));
 }
 
-/** A stop reason from the core ("limit X neg", "user stop") in plain words. */
+/** A stop reason from the core ("limit X neg", "user stop") as a stop cause. */
 export function stopReason(r: string | undefined, alarms: DriveAlarm[] = []): string {
   const d = (r ?? '').match(/^drive fault slave (\d+)/);
   if (d) {
     // only an alarm the service tags as this stop's cause (not old codes of the same drive)
     const a = alarms.find((x) => x.slave === Number(d[1]) && x.stop);
-    return a ? `drive ${a.slave} (${a.label}): ${alarmWhat(a)}` : `drive ${d[1]} reported a fault`;
+    return a ? `drive ${a.slave} (${a.label}): ${alarmWhat(a)}` : `drive ${d[1]} fault`;
   }
   const m = (r ?? '').match(/^limit (\S+) (neg|pos)$/);
-  if (m) return `${m[1]} ${m[2] === 'neg' ? 'negative' : 'positive'} limit input tripped`;
-  if (/^user/.test(r ?? '')) return 'Stop pressed: every axis halted and its drive switched off';
+  if (m) return `${m[1]} ${m[2] === 'neg' ? 'negative' : 'positive'} limit input active`;
+  if (/^user/.test(r ?? '')) return 'STOP pressed, all axes halted, drives off';
   const o = (r ?? '').match(/^obstruction slave (\d+)/);
-  if (o) return `the drive at position ${o[1]} ran into something and was switched off. Check its travel window against the real end stops`;
-  return r || 'no reason given';
+  if (o) return `drive ${o[1]} obstructed and switched off. Check the travel window against the real end stops`;
+  return r || 'no reason reported';
 }
 
 /** Name of a drive input: the profile's own label when the service sends one. */

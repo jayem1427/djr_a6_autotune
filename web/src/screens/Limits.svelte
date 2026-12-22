@@ -41,11 +41,11 @@
 <div class="page">
   <div class="page-head">
     <h1>Limits</h1>
-    <p>Watch the end-stop inputs without moving anything. Press each switch by hand and check the right lamp lights.</p>
+    <p>Limit input test, no motion. Press each switch by hand: its lamp must light.</p>
   </div>
 
   {#if !live.connected}
-    <div class="empty"><p>No bus connected, so no inputs to watch.</p><a class="btn primary" href="#/connect">Go to Connect</a></div>
+    <div class="empty"><p>Not connected</p><a class="btn primary" href="#/connect">Open Connect</a></div>
   {:else}
     <div class="cols">
       <section class="section">
@@ -76,12 +76,12 @@
             {/each}
           </tbody>
         </table>
-        <p class="small muted">Red lamps are inputs assigned as limits in Machine setup. Amber lamps are other inputs that are on.</p>
+        <p class="small muted">Red: limit input. Amber: other input, on.</p>
 
         {#if live.status?.demo}
           <div class="demo">
             <h3>Simulated switches</h3>
-            <p class="small muted">This is synthetic data, so there is no switch to press. These stand in for a finger on the switch.</p>
+            <p class="small muted">Simulator only.</p>
             <div class="row">
               {#each live.axes as a}
                 {#each setupOf(a.name)?.limit_inputs ?? [] as li}
@@ -105,7 +105,7 @@
           {#if live.trips.length}<button class="btn sm quiet" onclick={() => (live.trips = [])}>Clear list</button>{/if}
         </div>
         {#if !live.trips.length}
-          <p class="muted">Nothing has tripped since this page was opened.</p>
+          <p class="muted">None since page load.</p>
         {:else}
           <div class="scroll">
             <table class="data">
@@ -127,15 +127,15 @@
             <span class="kv">cycle <b class="num">{trim(bus.cycle_us, 0)}</b><span class="unit">&micro;s</span></span>
             {@const lvl = jitterLevel(bus.jitter_us_max, bus.cycle_us)}
             <span class="kv">worst jitter <b class="num">{num(bus.jitter_us_max, 1)}</b><span class="unit">&micro;s</span></span>
-            {#if lvl !== 'ok'}<span class="tag {lvl}">{lvl === 'warn' ? 'over a quarter of the cycle' : 'over half the cycle'}</span>{/if}
+            {#if lvl !== 'ok'}<span class="tag {lvl}">{lvl === 'warn' ? '> 25 % of cycle' : '> 50 % of cycle'}</span>{/if}
             {#if bus.realtime === false}<span class="tag warn">not real-time</span>{/if}
             <span class="kv">RMS <b class="num">{num(bus.jitter_us_rms, 1)}</b><span class="unit">&micro;s</span></span>
-            <span class="tag {bus.wkc_ok ? 'ok' : 'bad'}">working counter {bus.wkc_ok ? 'OK' : 'wrong'}</span>
+            <span class="tag {bus.wkc_ok ? 'ok' : 'bad'}">working counter {bus.wkc_ok ? 'OK' : 'mismatch'}</span>
             <span class="tag {bus.in_op ? 'ok' : 'bad'}">{bus.in_op ? 'all drives in OP' : 'not in OP'}</span>
           {/if}
         </div>
         <div class="screen strip"><StripPlot lanes={scaled} seconds={60} label="Cycle jitter over the last minute" /></div>
-        <p class="small muted">Jitter is how far each cycle lands from its slot. Tens of microseconds on a 1000 &micro;s cycle is healthy. Hundreds mean the PC is not keeping real time.</p>
+        <p class="small muted">Deviation of each cycle from its nominal start. Normal: tens of &micro;s at a 1000 &micro;s cycle.</p>
       </section>
       </div>
     </div>

@@ -3,7 +3,7 @@
   import { live } from '../lib/live.svelte';
   import { compareState, tuneCfg as cfg } from '../lib/draft.svelte';
   import { retune } from '../lib/feedback.svelte';
-  import { PHASES, PHASE_SHORT, PHASE_TEXT, STATUS_TEXT, clock, duration, errUnit, num, say, splitSide, trim, unitLabel } from '../lib/fmt';
+  import { PHASES, PHASE_SHORT, PHASE_TEXT, STATUS_TEXT, clock, duration, errUnit, logFields, num, progressText, splitSide, trim, unitLabel } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
   import RunCharts from '../components/RunCharts.svelte';
   import SummaryTable from '../components/SummaryTable.svelte';
@@ -13,21 +13,21 @@
   const _props: { arg?: string } = $props();
 
   const PROFILES = [
-    { id: 'conservative', name: 'Conservative', say: 'Most margin. Start here.', speed: 120, pos: 250, step: 1.15, margin: 0.5, db: '6 dB' },
-    { id: 'balanced', name: 'Balanced', say: 'Stiffer. Listen afterwards.', speed: 200, pos: 400, step: 1.25, margin: 0.55, db: '5 dB' },
-    { id: 'aggressive', name: 'Aggressive', say: 'Closest to the edge.', speed: 400, pos: 800, step: 1.4, margin: 0.65, db: '3.7 dB' },
+    { id: 'conservative', name: 'Conservative', speed: 120, pos: 250, step: 1.15, margin: 0.5, db: '6 dB' },
+    { id: 'balanced', name: 'Balanced', speed: 200, pos: 400, step: 1.25, margin: 0.55, db: '5 dB' },
+    { id: 'aggressive', name: 'Aggressive', speed: 400, pos: 800, step: 1.4, margin: 0.65, db: '3.7 dB' },
   ] as const;
 
   const STEPS: [string, string][] = [
-    ['Preflight', 'Checks the drive mode and that the stroke fits. Saves a backup of every parameter.'],
-    ['Baseline', 'One warm-up move, then three scored moves with the gains as they are.'],
-    ['Speed feedforward', 'Brings speed feedforward up until the axis no longer trails the command at steady speed. Switches it on if the drive has it off.'],
-    ['Speed gain', 'Raises the speed loop gain step by step until the axis rings, then settles at the margin below that.'],
-    ['Notch', 'If the ringing step shows a clear resonance, puts a notch filter on it and tries again.'],
-    ['Position gain', 'Same ladder for the position loop.'],
-    ['Integral', 'Tightens the speed integral while it helps.'],
-    ['Feedforward', 'Trims speed feedforward and its filter against the final gains, so the axis does not run past the target. Adjusts torque feedforward only if the drive already has it switched on.'],
-    ['Verify', 'Measures the final gains and one second at standstill. Backs off or reverts if it is not clean.'],
+    ['Preflight', 'Drive mode and stroke check. Backup of every parameter.'],
+    ['Baseline', 'One warm-up move, then three scored moves on the original gains.'],
+    ['Speed feedforward', 'Raised until the lag at constant speed is zero. Switched on if off on the drive.'],
+    ['Speed gain', 'Raised step by step until ringing, then set to the margin below it.'],
+    ['Notch', 'Placed on a clear resonance of the ringing step, then the step is repeated.'],
+    ['Position gain', 'Same ladder on the position loop.'],
+    ['Integral', 'Integral time reduced while the score improves.'],
+    ['Feedforward', 'Speed feedforward and its filter trimmed on the final gains, overshoot limited. Torque feedforward only if already on.'],
+    ['Verify', 'Final gains, one move and 1 s at rest. Reduced or reverted if unstable.'],
   ];
 
   let algos = $state<{ id: string; name: string; summary: string }[]>([]);
@@ -118,7 +118,7 @@
     restoring = true; propError = ''; restored = '';
     try {
       await api.acceptProposal(id, atRestore);
-      restored = `${axis}: backup ${label || backup_id} restored.`;
+      restored = `${axis}  backup restored  ${label || backup_id}`;
       await live.loadProposal();
     } catch (e) { const m = msg(e); await live.loadProposal(); propError = m; } finally { restoring = false; atRestore = false; }
   }
@@ -130,20 +130,22 @@
     catch (e) { armError = { ...armError, [name]: msg(e) }; } finally { armBusy = { ...armBusy, [name]: false }; }
   }
 
-  // The finished run in plain words, one headline per axis.
+  // The finished run, one headline per axis: the measurement, then what it is.
+  const rms = (v: number) => v >= 10 ? v.toFixed(1) : v.toPrecision(2);
   function headline(axis: string, sm: any, dry: boolean): { big: string; line: string; cls: string } {
     const b = splitSide(sm.before).metrics.ferr_rms, a = splitSide(sm.after).metrics.ferr_rms;
     const eu = errUnit(live.unitOf(axis));
-    const ratio = b && a ? b / a : NaN;
-    const span = b !== undefined && a !== undefined ? `Following error ${trim(b * 1000, 1)} to ${trim(a * 1000, 1)} ${eu} RMS` : '';
-    const times = Number.isFinite(ratio) && ratio >= 1.05 ? `${trim(ratio, ratio >= 10 ? 0 : 1)}× closer` : '';
+    const both = b !== undefined && a !== undefined;
+    const big = both ? `${rms(b * 1000)} → ${rms(a * 1000)} ${eu} RMS` : STATUS_TEXT[sm.status ?? ''] ?? 'Finished';
+    const ratio = both && a > 0 ? b / a : NaN;
+    const span = !both ? '' : `Following error${ratio >= 1.05 ? `, ÷${trim(ratio, ratio >= 10 ? 0 : 1)}` : ratio <= 0.95 ? `, ×${trim(1 / ratio, 1)}` : ', unchanged'}. `;
     switch (sm.status) {
-      case 'improved': return { big: times || 'Improved', line: dry ? `${span}, if these gains were written` : span, cls: 'ok' };
-      case 'margin_limited': return { big: 'Set to a safe margin', line: 'It was already near its limit, so the gains were moved back to the margin. ' + span, cls: 'warn' };
-      case 'no_change': return { big: 'Already well tuned', line: 'No step was clearly better, so the gains were left as they were.', cls: 'info' };
-      case 'failed': return { big: 'Put back as it was', line: 'The final check was not clean, so the original gains were restored.', cls: 'bad' };
-      case 'cancelled': return { big: 'Cancelled', line: 'The original gains were restored.', cls: 'warn' };
-      default: return { big: STATUS_TEXT[sm.status ?? ''] ?? (times || 'Finished'), line: span, cls: 'info' };
+      case 'improved': return { big, line: `${span}${dry ? 'Not written to the drive.' : ''}`, cls: 'ok' };
+      case 'margin_limited': return { big, line: `${span}Gains set to the stability margin.`, cls: 'warn' };
+      case 'no_change': return { big, line: 'Following error. No step above the improvement limit, gains unchanged.', cls: 'info' };
+      case 'failed': return { big: 'Failed', line: 'Final check not passed. Original gains restored.', cls: 'bad' };
+      case 'cancelled': return { big: 'Cancelled', line: 'Original gains restored.', cls: 'warn' };
+      default: return { big, line: span, cls: 'info' };
     }
   }
   const undoable = $derived.by(() => {
@@ -192,10 +194,10 @@
 
   const showDrive = $derived.by(() => { live.axisNames; return live.axes.some((a) => a.profile_name); });
   const blocker = $derived(
-    !live.connected ? 'Connect to a bus first.'
-      : live.stopLatched ? 'A stop is latched. Clear it first.'
-      : !live.axes.some((a) => a.tunable !== false) ? 'None of these drives has a gain map, so there is nothing to tune. They can still be jogged and monitored.'
-      : !cfg.axes.length ? 'Choose the axes to tune.'
+    !live.connected ? 'Not connected.'
+      : live.stopLatched ? 'Stop latched. Clear only after checking the machine.'
+      : !live.axes.some((a) => a.tunable !== false) ? 'No drive with a gain map. Jog and monitor only.'
+      : !cfg.axes.length ? 'No axis selected.'
       : together && cPlanError ? cPlanError
       : '',
   );
@@ -267,26 +269,35 @@
   const statusClass = (s?: string) => (s === 'improved' ? 'ok' : s === 'failed' ? 'bad' : s === 'margin_limited' || s === 'cancelled' ? 'warn' : 'info');
 </script>
 
+{#snippet logLines()}
+  {#each lines as l}
+    {@const [ax, text] = logFields(l.message, runAxes.concat(pairKey))}
+    <div class="ln num {l.level}"><span class="t">{clock(l.wall, true)}</span><strong>{ax}</strong><span class="tx">{text}</span></div>
+  {:else}
+    <p class="muted small">No events.</p>
+  {/each}
+{/snippet}
+
 {#if run}
   <div class="page run">
     <div class="runhead">
       <div class="title">
         {#if running}
-          <h1>{runContour ? `Measuring ${runAxes.join(' and ')} together` : `Tuning ${runAxes.join(', ')}`}</h1>
+          <h1>{runContour ? `Measuring ${runAxes.join(' + ')}` : `Tuning ${runAxes.join(', ')}`}</h1>
           <p class="now">
             {#if runContour && run.progress[pairKey]}
-              <strong>{pairKey}{run.progress[pairKey].of ? `, move ${run.progress[pairKey].step} of ${run.progress[pairKey].of}` : ''}.</strong> {say(run.progress[pairKey].message)}
+              <strong>{pairKey}{run.progress[pairKey].of ? `, move ${run.progress[pairKey].step} of ${run.progress[pairKey].of}` : ''}</strong>&ensp;{progressText(run.progress[pairKey].message)}
             {:else if active && run.progress[active]}
-              <strong>{active}, {PHASE_TEXT[run.progress[active].phase]?.toLowerCase() ?? run.progress[active].phase}.</strong> {say(run.progress[active].message)}
-            {:else if run.history === 'loading'}Reading the run so far.{:else}Starting.{/if}
+              <strong>{active}&ensp;{PHASE_TEXT[run.progress[active].phase] ?? run.progress[active].phase}</strong>&ensp;{progressText(run.progress[active].message)}
+            {:else if run.history === 'loading'}Reading run record{:else}Starting{/if}
           </p>
         {:else}
-          <h1>Run finished <span class="tag big {statusClass(run.finished?.status)}">{STATUS_TEXT[run.finished?.status ?? ''] ?? run.finished?.status}</span></h1>
+          <h1>Run {run.finished?.status === 'cancelled' || run.finished?.status === 'failed' ? 'ended' : 'complete'} <span class="tag big {statusClass(run.finished?.status)}">{STATUS_TEXT[run.finished?.status ?? ''] ?? run.finished?.status}</span></h1>
           <p class="now">
-            {#if undone === run.runId}The gains from before the run are back on the drives.
-            {:else if run.finished?.status === 'dry_run' || runContour}Nothing was written to the drives.
-            {:else if run.finished?.status === 'cancelled' || run.finished?.status === 'failed'}The gains from before the run are back on the drives.
-            {:else}The new gains are stored on the drives.{/if}
+            {#if undone === run.runId}Previous gains on the drives.
+            {:else if run.finished?.status === 'dry_run' || runContour}Nothing written to the drives.
+            {:else if run.finished?.status === 'cancelled' || run.finished?.status === 'failed'}Original gains on the drives.
+            {:else}New gains stored on the drives.{/if}
             {#if run.finished?.error}<br />{run.finished.error}{/if}
           </p>
         {/if}
@@ -300,42 +311,36 @@
       {#if running}
         <button class="cancel" onclick={cancel} disabled={cancelling}>
           <span>Cancel run</span>
-          <small>{runContour ? 'stops the move, both axes hold' : 'stops the move, restores the gains'}</small>
+          <small>{runContour ? 'motion stops, both axes hold' : 'stop, restore original gains'}</small>
         </button>
       {:else}
         <div class="done-acts">
           {#if undoable.length && undone !== run.runId}
-            <button class="btn" onclick={() => { undoError = ''; undoOpen = true; }}>Undo</button>
+            <button class="btn" onclick={() => { undoError = ''; undoOpen = true; }}>Restore previous gains</button>
             <a class="btn" href="#/compare" onclick={() => compareState.preset(undoable[0][0], [undoable[0][1], 'current'])}
-              title="Play the same move on the old gains and the new ones, back to back">Compare with before</a>
+              title="Same move on the previous and the new gains, back to back">Compare with previous</a>
           {/if}
-          <a class="btn" href="#/runs/{encodeURIComponent(run.runId)}">Open the run record</a>
-          <button class="btn primary" onclick={() => live.dismissTune()}>Done</button>
+          <a class="btn" href="#/runs/{encodeURIComponent(run.runId)}">Open run record</a>
+          <button class="btn primary" onclick={() => live.dismissTune()}>New run</button>
         </div>
       {/if}
     </div>
     {#if cancelError}<p class="note error">{cancelError}</p>{/if}
     {#if prop && !running}
-      <p class="note">Proposed via MCP: {prop.kind === 'restore' ? `restore a backup on ${prop.axis}` : `re-tune ${prop.axis} below step ${prop.limits?.step}`}. <button class="btn sm" onclick={() => live.dismissTune()}>Show</button></p>
+      <p class="note">MCP proposal pending: {prop.kind === 'restore' ? `restore a backup on ${prop.axis}` : `re-tune ${prop.axis} below step ${prop.limits?.step}`}. <button class="btn sm" onclick={() => live.dismissTune()}>Show</button></p>
     {/if}
     {#if run.history === 'partial' && running}
-      <p class="note">Earlier steps of this run could not be read back. The whole run will be under History when it finishes.</p>
+      <p class="note">Earlier steps of this run not available here. Complete record in History after the run.</p>
     {/if}
 
     {#if runContour}
       <section class="section">
-        <div class="section-head"><h2>Path from above</h2><span class="muted small">measure only, nothing is written</span></div>
+        <div class="section-head"><h2>Path, top view</h2><span class="muted small">measure only, nothing written</span></div>
         <ContourView results={run.contour} report={run.finished?.summary?.[pairKey]?.contour ?? null} axes={runAxes} unit={live.unitOf(runAxes[0] ?? '')} />
       </section>
       <section class="section">
         <h2>Event log</h2>
-        <div class="log short" bind:this={logEl} role="log" aria-label="Run events">
-          {#each lines as l}
-            <div class="ln {l.level}"><span class="num t">{clock(l.wall)}</span><span>{say(l.message)}</span></div>
-          {:else}
-            <p class="muted small">Waiting for the first event.</p>
-          {/each}
-        </div>
+        <div class="log short" bind:this={logEl} role="log" aria-label="Run events">{@render logLines()}</div>
       </section>
     {:else}
     <div class="timeline" aria-label="Phases">
@@ -370,20 +375,14 @@
         {/each}
       </div>
       <details class="section summary">
-        <summary><h2>Every gain and measurement, before and after</h2></summary>
+        <summary><h2>Gains and measurements, before / after</h2></summary>
         <SummaryTable summary={run.finished.summary} unitOf={(a) => live.unitOf(a)} order={runAxes} />
       </details>
     {/if}
 
     <RunCharts measurements={run.measurements} axes={runAxes} unitOf={(a) => live.unitOf(a)} bind:picked asideTitle="Event log" runId={run.history !== 'loading' ? run.runId : ''} liveAxis={running ? (active || runAxes[0] || '') : ''}>
       {#snippet aside()}
-        <div class="log" bind:this={logEl} role="log" aria-label="Run events">
-          {#each lines as l}
-            <div class="ln {l.level}"><span class="num t">{clock(l.wall)}</span><span>{say(l.message)}</span></div>
-          {:else}
-            <p class="muted small">Waiting for the first event.</p>
-          {/each}
-        </div>
+        <div class="log" bind:this={logEl} role="log" aria-label="Run events">{@render logLines()}</div>
       {/snippet}
     </RunCharts>
     {/if}
@@ -394,15 +393,15 @@
       <h1>Tune</h1>
     </div>
     {#if !live.connected}
-      <div class="empty"><p>Connect to the drives first.</p><a class="btn primary" href="#/connect">Go to Connect</a></div>
+      <div class="empty"><p>Not connected</p><a class="btn primary" href="#/connect">Open Connect</a></div>
     {:else}
     <div class="cfg">
       <div class="stack">
         {#if prop?.kind === 'restore'}
           <section class="section retune">
             <div class="section-head">
-              <h2>Proposed: restore a backup on {prop.axis}</h2>
-              <span class="muted small">via MCP, expires <span class="num">{clock(prop.until ?? 0)}</span></span>
+              <h2>MCP proposal: restore a backup on {prop.axis}</h2>
+              <span class="muted small">expires <span class="num">{clock(prop.until ?? 0)}</span></span>
             </div>
             <p>Backup {prop.label || prop.backup_id}</p>
             <table class="data" aria-label="What is written">
@@ -413,7 +412,7 @@
                 {/each}
               </tbody>
             </table>
-            <label class="check"><input type="checkbox" bind:checked={atRestore} disabled={restoring} /> I am at the machine, and I can reach the E&#8209;stop.</label>
+            <label class="check"><input type="checkbox" bind:checked={atRestore} disabled={restoring} /> At the machine, E&#8209;stop within reach.</label>
             <button class="btn primary sm" onclick={restoreProposed} disabled={!atRestore || restoring}>{restoring ? 'Restoring…' : 'Restore'}</button>
             <button class="btn sm quiet" onclick={refuse} disabled={restoring}>Refuse</button>
           </section>
@@ -423,11 +422,11 @@
         {#if rt}
           <section class="section retune">
             <div class="section-head">
-              <h2>{rtProp ? 'Proposed: re-tune' : 'Re-tune'} {rt.axis} below step {rt.limits.step}</h2>
-              <span class="muted small">of run <a class="num" href="#/runs/{encodeURIComponent(rt.runId)}">{rt.runId}</a>{#if rtProp}, via MCP, expires <span class="num">{clock(rtProp.until ?? 0)}</span>{/if}</span>
+              <h2>{rtProp ? 'MCP proposal: re-tune' : 'Re-tune'} {rt.axis} below step {rt.limits.step}</h2>
+              <span class="muted small">run <a class="num" href="#/runs/{encodeURIComponent(rt.runId)}">{rt.runId}</a>{#if rtProp}, expires <span class="num">{clock(rtProp.until ?? 0)}</span>{/if}</span>
             </div>
             {#if rtOn}
-              <p>This run keeps to these limits. Everything else is an ordinary tune.</p>
+              <p>Limits for this run:</p>
               <ul>
                 {#each rt.limits.reasons as r}<li>{r.text}</li>{/each}
                 {#each rt.limits.notes as n}<li>{n}</li>{/each}
@@ -435,16 +434,16 @@
                 {#if rt.limits.preview}<li>{rt.limits.preview.text}</li>{/if}
               </ul>
             {:else if rtAxis}
-              <p>The limits are for the {rt.limits.profile} profile. With another profile they are not used.</p>
+              <p>Limits apply to the {rt.limits.profile} profile only. Not used with the selected profile.</p>
             {:else}
-              <p>The limits are for {rt.axis} tuned alone. With the axes chosen now they are not used.</p>
+              <p>Limits apply to {rt.axis} alone. Not used with the selected axes.</p>
             {/if}
             {#if rtProp}<button class="btn sm quiet" onclick={refuse}>Refuse</button>
-            {:else}<button class="btn sm quiet" onclick={() => (retune.pending = null)}>Drop the limits</button>{/if}
+            {:else}<button class="btn sm quiet" onclick={() => (retune.pending = null)}>Remove limits</button>{/if}
           </section>
         {/if}
         <section class="section">
-          <h2>Which axes</h2>
+          <h2>Axes</h2>
           <div class="axl">
             {#each live.axes as a (a.name)}
               {@const s = setupOf(a.name)}
@@ -456,7 +455,7 @@
                 <span class="nm">{a.name}</span>
                 <div class="what">
                   {#if fixed}
-                    <span>This drive has no gain map, so there is nothing to tune. It can still be jogged and watched.</span>
+                    <span>No gain map: jog and monitor only.</span>
                   {:else}
                     <span class="num">{s?.stimulus?.stroke ? `${trim(s.stimulus.stroke, 3)} ${u} test move` : 'automatic test move'}</span>
                     {#if showDrive && a.profile_name}<span class="drv">{a.profile_name}</span>{/if}
@@ -469,19 +468,19 @@
                   <span class="tag ok">armed</span>
                   <button class="btn sm quiet" onclick={() => disarm(a.name)} disabled={armBusy[a.name] || a.busy}>Disarm</button>
                 {:else if on}
-                  <span class="tag">armed at start</span>
+                  <span class="tag">arms at start</span>
                 {/if}
               </div>
             {/each}
           </div>
-          <p class="small muted">Where an axis sits at Start is its zero. <a href="#/jog">Jog it</a> first if it sits near an end.</p>
+          <p class="small muted">Zero = axis position at Start. Near an end stop: <a href="#/jog">jog</a> clear first.</p>
           {#if cfg.axes.length > 1}
             <div class="how">
               <div class="seg" role="group" aria-label="Several axes">
-                <button aria-pressed={cfg.mode === 'sequential'} onclick={() => (cfg.mode = 'sequential')} title="Each axis is tuned in turn while the others hold still">One at a time</button>
-                <button aria-pressed={cfg.mode === 'simultaneous'} onclick={() => (cfg.mode = 'simultaneous')} title="All move in the same step, so a change on one that upsets another shows up">All together</button>
+                <button aria-pressed={cfg.mode === 'sequential'} onclick={() => (cfg.mode = 'sequential')} title="One axis tuned at a time, the others hold position">One at a time</button>
+                <button aria-pressed={cfg.mode === 'simultaneous'} onclick={() => (cfg.mode = 'simultaneous')} title="All axes move in the same step. Coupling between axes is measured.">All together</button>
                 {#if pairable}
-                  <button aria-pressed={cfg.mode === 'interpolation'} onclick={() => (cfg.mode = 'interpolation')} title="Both axes trace lines and circles at once and the path error is measured. No gain is changed.">Two axes together (measure only)</button>
+                  <button aria-pressed={cfg.mode === 'interpolation'} onclick={() => (cfg.mode = 'interpolation')} title="Both axes trace lines and circles together, path error measured. No gain changed.">Two-axis path (measure only)</button>
                 {/if}
               </div>
             </div>
@@ -490,28 +489,29 @@
 
         {#if together}
         <section class="section">
-          <h2>What this run does</h2>
-          <p>Both axes trace diagonals and circles at once, slow creep passes first, then three feeds. It measures how far the tool strays from the commanded path and which axis trails the other. It changes no gain and writes nothing to the drives.</p>
-          <p class="small muted">Run it only after each axis has had a tune on its own.</p>
+          <h2>Two-axis path check</h2>
+          <p>Diagonals and circles with both axes moving: creep passes, then three feeds. Measures path error and the lag difference between the axes. No gain changed, nothing written to the drives.</p>
+          <p class="small muted">Tune each axis on its own first.</p>
         </section>
         {:else}
         <section class="section">
-          <h2>How far to push</h2>
+          <h2>Profile</h2>
           <div class="profs" role="radiogroup" aria-label="Profile">
             {#each PROFILES as p}
               <label class="prof" class:on={cfg.profile === p.id}>
                 <input type="radio" name="profile" value={p.id} bind:group={cfg.profile} disabled={rtAxis && rt?.limits.profile !== p.id} />
-                <strong>{p.name}{#if p.id === 'conservative'}<span class="rec">recommended</span>{/if}</strong>
-                <span>{p.say}</span>
+                <strong>{p.name}</strong>
+                <span class="num">margin {p.margin} ({p.db})</span>
+                <span class="num">cap {p.speed} Hz, {p.pos} rad/s</span>
               </label>
             {/each}
           </div>
-          <label class="check"><input type="checkbox" bind:checked={cfg.dryRun} disabled={propOn} /> Dry run: move and measure, but change nothing on the drives</label>
+          <label class="check"><input type="checkbox" bind:checked={cfg.dryRun} disabled={propOn} /> Dry run: moves and measures, nothing written to the drives</label>
           {#if !propOn}
           <details class="adv">
             <summary>Advanced</summary>
-            <table class="data prof-nums" aria-label="What each profile means">
-              <thead><tr><th>Profile</th><th class="r">Speed gain cap</th><th class="r">Position gain cap</th><th class="r">Step</th><th class="r">Settles at</th></tr></thead>
+            <table class="data prof-nums" aria-label="Profile limits">
+              <thead><tr><th>Profile</th><th class="r">Speed gain cap</th><th class="r">Position gain cap</th><th class="r">Step</th><th class="r">Margin</th></tr></thead>
               <tbody>
                 {#each PROFILES as p}
                   <tr aria-selected={cfg.profile === p.id}>
@@ -519,7 +519,7 @@
                     <td class="r num">{p.speed}<span class="unit">Hz</span></td>
                     <td class="r num">{p.pos}<span class="unit">rad/s</span></td>
                     <td class="r num">&times;{p.step}</td>
-                    <td class="r"><span class="num">{p.margin}</span> &times; the ringing gain <span class="muted">({p.db})</span></td>
+                    <td class="r"><span class="num">{p.margin}</span> &times; ringing gain <span class="muted">({p.db})</span></td>
                   </tr>
                 {/each}
               </tbody>
@@ -531,14 +531,14 @@
                 </select>
               </label>
               <p class="small muted">{(algos.find((a) => a.id === cfg.algorithm) ?? algos[0]).summary}
-                {#if algos.length < 2}It is the only one so far. Results from different algorithms are judged on the Compare screen.{/if}</p>
+                </p>
             {/if}
             <div class="advgrid">
               <label class="field"><span>Margin override</span><input class="input num" type="number" step="0.05" min="0.2" max="0.9" bind:value={cfg.margin} placeholder="profile" /></label>
               <label class="field"><span>Baseline repeats</span><input class="input num" type="number" min="1" max="10" bind:value={cfg.repeats} placeholder="3" /></label>
-              <label class="field"><span>Reject steps with Ms above</span><input class="input num" type="number" step="0.1" min="1.1" max="5" bind:value={cfg.msMax} placeholder="report only" /></label>
-              <label class="check"><input type="checkbox" bind:checked={cfg.noNotch} /> Never place a notch</label>
-              <label class="check"><input type="checkbox" bind:checked={cfg.noFf} /> Leave feedforward alone</label>
+              <label class="field"><span>Ms limit</span><input class="input num" type="number" step="0.1" min="1.1" max="5" bind:value={cfg.msMax} placeholder="report only" /></label>
+              <label class="check"><input type="checkbox" bind:checked={cfg.noNotch} /> No notch</label>
+              <label class="check"><input type="checkbox" bind:checked={cfg.noFf} /> No feedforward changes</label>
             </div>
           </details>
           {/if}
@@ -547,13 +547,13 @@
       </div>
 
       <section class="ready">
-        <h2>{blocker ? 'Not ready yet' : together ? `Ready to measure ${cfg.axes.join(' and ')} together` : cfg.axes.length === 1 ? `Ready to tune ${cfg.axes[0]}` : `Ready to tune ${cfg.axes.join(', ')}`}</h2>
+        <h2>Run plan{cfg.axes.length ? `: ${cfg.axes.join(together ? ' + ' : ', ')}` : ''}</h2>
         {#if blocker}
           <p>{blocker}</p>
         {:else if together}
           {#if cPlan}
-            <table class="data moves" aria-label="The area each axis sweeps">
-              <thead><tr><th>Axis</th><th class="r">Sweeps from the start point</th></tr></thead>
+            <table class="data moves" aria-label="Swept area">
+              <thead><tr><th>Axis</th><th class="r">Sweep from start</th></tr></thead>
               <tbody>
                 {#each cPlan.axes as name}
                   {@const bx = cPlan.box[name]}
@@ -564,26 +564,26 @@
                 {/each}
               </tbody>
             </table>
-            <p class="note warn"><strong>Both axes move at once, so the tool sweeps an area, not a line.</strong> Clear the whole box above.</p>
+            <p class="note warn"><strong>Both axes move together: the tool sweeps an area, not a line.</strong> The whole box above must be clear.</p>
             <ul class="facts">
-              <li>Measure only: nothing is written to the drives.</li>
+              <li>Measure only, nothing written to the drives.</li>
               <li>{cPlan.scored_moves ?? ''} scored moves at up to <span class="num">{num(cPlan.feed * Math.max(...cPlan.feed_factors), 1)}</span> {cPlan.unit}/s, about {duration(cPlan.duration_s)} of motion.</li>
             </ul>
             {#if cPlan.notes.length}
               <details class="steps-d">
-                <summary>Moves made smaller or slower to fit ({cPlan.notes.length})</summary>
+                <summary>Moves reduced to fit ({cPlan.notes.length})</summary>
                 <ul class="facts">{#each cPlan.notes as n}<li>{n}</li>{/each}</ul>
               </details>
             {/if}
           {:else}
-            <p class="muted">Working out the area the two axes sweep.</p>
+            <p class="muted">Calculating swept area</p>
           {/if}
-          <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> I am at the machine, the whole box is clear, and I can reach the E&#8209;stop.</label>
+          <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> At the machine, whole box clear, E&#8209;stop within reach.</label>
           {#if armWarn}<p class="note warn">{armWarn}</p>{/if}
           {#if startError}<p class="note error">{startError}</p>{/if}
         {:else}
-          <table class="data moves" aria-label="The moves of this run">
-            <thead><tr><th>Axis</th><th class="r">Test move</th><th class="r">Feed</th><th class="r">Never leaves</th></tr></thead>
+          <table class="data moves" aria-label="Moves of this run">
+            <thead><tr><th>Axis</th><th class="r">Test move</th><th class="r">Feed</th><th class="r">Travel limits</th></tr></thead>
             <tbody>
               {#each plan as p}
                 <tr>
@@ -596,20 +596,21 @@
             </tbody>
           </table>
           <ul class="facts">
-            <li>{cfg.dryRun ? 'Dry run: nothing is written to the drives.' : 'New gains are written to the drives. A backup is saved first.'}</li>
-            {#each plan.filter((p) => p.vertical) as p}<li><strong>{p.name} is vertical.</strong> Make sure nothing is under the tool.</li>{/each}
-            {#each plan.filter((p) => p.short) as p}<li><strong>{p.name}: the stroke is longer than its positive travel.</strong> The engine shortens it or refuses.</li>{/each}
-            {#each plan.filter((p) => p.noLimit) as p}<li><strong>{p.name} has no limit input.</strong> Only the travel window protects it.</li>{/each}
+            <li>{cfg.dryRun ? 'Dry run, nothing written to the drives.' : 'New gains are written to the drives. Backup saved first.'}</li>
+            {#each plan.filter((p) => p.vertical) as p}<li><strong>{p.name} is vertical.</strong> Clear the space under the tool.</li>{/each}
+            {#each plan.filter((p) => p.short) as p}<li><strong>{p.name}: stroke longer than the positive travel.</strong> Shortened or refused at Start.</li>{/each}
+            {#each plan.filter((p) => p.noLimit) as p}<li><strong>{p.name} has no limit input.</strong> The travel window is the only protection.</li>{/each}
           </ul>
-          <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> I am at the machine, the path is clear, and I can reach the E&#8209;stop.</label>
+          <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> At the machine, path clear, E&#8209;stop within reach.</label>
           {#if armWarn}<p class="note warn">{armWarn}</p>{/if}
           {#if startError}<p class="note error">{startError}</p>{/if}
         {/if}
         <button class="btn primary big" onclick={start} disabled={!!blocker || !atMachine || starting || (together && !cPlan)}>
-          {starting ? 'Starting…' : together ? 'Start: both axes move together now' : cfg.axes.length > 1 ? 'Start: the axes move now' : cfg.axes.length ? `Start: ${cfg.axes[0]} moves now` : 'Start'}
+          {starting ? 'Starting…' : 'Start run'}
         </button>
+        {#if !blocker}<p class="small muted">Motion starts immediately: {together ? `${cfg.axes.join(' + ')} together` : cfg.axes.join(', ')}.</p>{/if}
         <details class="steps-d">
-          <summary>What happens during a run</summary>
+          <summary>Run sequence</summary>
           <ol class="steps">
             {#each STEPS as [name, text]}<li><strong>{name}.</strong> {text}</li>{/each}
           </ol>
@@ -620,12 +621,12 @@
   </div>
 {/if}
 
-<Dialog bind:open={undoOpen} title="Put the old gains back?">
-  <p>The gains from before this run are written back to {undoable.map(([a]) => a).join(', ')}. The tuned gains stay in the run record.</p>
+<Dialog bind:open={undoOpen} title="Restore previous gains">
+  <p>Writes the gains from before this run to {undoable.map(([a]) => a).join(', ')}. The tuned gains stay in the run record.</p>
   {#if undoError}<p class="note error">{undoError}</p>{/if}
   {#snippet footer()}
     <button class="btn" onclick={() => (undoOpen = false)} disabled={undoing}>Back</button>
-    <button class="btn primary" onclick={undo} disabled={undoing}>{undoing ? 'Restoring…' : 'Put the old gains back'}</button>
+    <button class="btn primary" onclick={undo} disabled={undoing}>{undoing ? 'Restoring…' : 'Restore'}</button>
   {/snippet}
 </Dialog>
 
@@ -660,7 +661,6 @@
   .prof input { position: absolute; opacity: 0; pointer-events: none; }
   .prof:has(input:focus-visible) { box-shadow: var(--focus); }
   .prof strong { font-size: 18px; font-weight: 600; display: flex; align-items: baseline; gap: 8px; }
-  .prof .rec { font-size: 12.5px; font-weight: 600; color: var(--green); text-transform: uppercase; letter-spacing: 0.04em; }
   .prof span { font-size: 15px; color: var(--ink-2); line-height: 1.3; }
   .adv { margin-top: 8px; border-top: 1px solid var(--rule); padding-top: 8px; }
   .adv summary { cursor: pointer; font-weight: 500; width: max-content; padding: 2px 4px; color: var(--ink-2); }
@@ -750,10 +750,10 @@
   .summary { margin-top: 2px; }
   .log.short { height: 220px; }
   .log { height: 100%; overflow: auto; background: var(--well); border: 1px solid var(--edge); border-radius: var(--r); padding: 6px 10px; font-size: 14.5px; }
-  .ln { display: grid; grid-template-columns: 62px 1fr; gap: 8px; padding: 1px 0; line-height: 1.3; }
-  .ln .t { font-size: 12px; color: var(--ink-3); padding-top: 2px; }
-  .ln.step { color: var(--ink); }
-  .ln.info, .ln.meas { color: var(--ink-2); }
+  .ln { display: grid; grid-template-columns: 80px minmax(12px, auto) 1fr; gap: 8px; padding: 1px 0; line-height: 1.35; font-size: 12.5px; color: var(--ink-2); }
+  .ln .t { color: var(--ink-3); }
+  .ln strong { font-weight: 600; color: var(--ink); }
+  .ln .tx { white-space: pre-wrap; }
   .ln.warn { color: var(--amber); font-weight: 500; }
   .ln.error { color: var(--stop-deep); font-weight: 600; }
 

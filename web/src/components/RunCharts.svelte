@@ -161,9 +161,9 @@
     <div class="legend" aria-label="Verdicts">
       <span><i class="mk stable"></i>stable</span>
       <span><i class="mk ringing"></i>ringing</span>
-      <span><i class="mk hf"></i>high-frequency noise</span>
+      <span><i class="mk hf"></i>HF noise</span>
       <span><i class="mk fault"></i>fault</span>
-      <span class="muted">Lower is better. Click a step to see its move.</span>
+      <span class="muted">Click a step for its move.</span>
     </div>
 {/snippet}
 
@@ -171,13 +171,13 @@
   {#if canMark && current && typeof current.step === 'number'}
     <div class="marks">
       <span class="stepno">Step <b class="num">{current.step}</b></span>
-      <div class="seg" role="group" aria-label="How step {current.step} sounded">
-        <button aria-pressed={!!mark && mark.kind !== 'fine'} disabled={marking} onclick={() => setMark('ringing', mark && mark.kind !== 'fine' ? mark.severity : 'slight')}>This rang</button>
-        <button aria-pressed={mark?.kind === 'fine'} disabled={marking} onclick={() => setMark('fine')}>Sounded fine</button>
+      <div class="seg" role="group" aria-label="Mark step {current.step}">
+        <button aria-pressed={!!mark && mark.kind !== 'fine'} disabled={marking} onclick={() => setMark('ringing', mark && mark.kind !== 'fine' ? mark.severity : 'slight')}>Ringing</button>
+        <button aria-pressed={mark?.kind === 'fine'} disabled={marking} onclick={() => setMark('fine')}>Clean</button>
       </div>
       {#if mark && mark.kind !== 'fine'}
         <label class="check bad"><input type="checkbox" checked={mark.severity === 'bad'} disabled={marking}
-          onchange={(e) => setMark('ringing', e.currentTarget.checked ? 'bad' : 'slight')} /> It was bad</label>
+          onchange={(e) => setMark('ringing', e.currentTarget.checked ? 'bad' : 'slight')} /> Severe</label>
       {/if}
       {#if mark}<button class="btn sm quiet" disabled={marking} onclick={unmark}>Unmark</button>{/if}
       <span class="spacer"></span>
@@ -194,35 +194,35 @@
         {#if limits.preview}<li>{limits.preview.text}</li>{/if}
       </ul>
     {:else if !marks.length}
-      <p class="small muted">Run a cut or a jog on these gains. If it sounds wrong, pick the step where it started and mark it.</p>
+      <p class="small muted">Ringing or noise in a cut or a jog: select the step where it starts and mark it.</p>
     {/if}
   {/if}
 {/snippet}
 
 {#snippet liveMarkRow()}
   <div class="marks">
-    <span class="stepno">Rang</span>
-    <div class="seg" role="group" aria-label="The step that rang">
+    <span class="stepno">Mark ringing</span>
+    <div class="seg" role="group" aria-label="Mark step as ringing">
       {#if picked && typeof current?.step === 'number' && current.step !== played}
         <button aria-pressed={markedSteps.includes(current.step)} disabled={marking} onclick={() => rangAt(current!.step!)}>Step {current.step}</button>
       {/if}
       {#if typeof played === 'number'}
-        <button aria-pressed={markedSteps.includes(played)} disabled={marking} onclick={() => rangAt(played!)}>Step {played}, played</button>
+        <button aria-pressed={markedSteps.includes(played)} disabled={marking} onclick={() => rangAt(played!)}>Step {played}, last</button>
       {/if}
       {#if playing !== null}
-        <button aria-pressed={waiting?.step === playing && waiting.axis === axis} aria-keyshortcuts="R" title="Key R" onclick={rangNow}>Step {playing}, playing</button>
+        <button aria-pressed={waiting?.step === playing && waiting.axis === axis} aria-keyshortcuts="R" title="Key R" onclick={rangNow}>Step {playing}, moving</button>
       {/if}
     </div>
     {#if markedSteps.length}<span class="muted small">Marked: <span class="num">{markedSteps.join(', ')}</span></span>{/if}
     <span class="spacer"></span>
-    <span class="muted small">Holds the gain below the marked step for the rest of the run.</span>
+    <span class="muted small">Gain held below the marked step until the end of the run.</span>
   </div>
   {#if markError}<p class="note error">{markError}</p>{/if}
 {/snippet}
 
 {#snippet moveStats()}
   {#if current}
-    <span class="lbl">{current.axis}, {stepName(current.label).toLowerCase()}</span>
+    <span class="lbl">{current.axis}&ensp;{stepName(current.label)}</span>
     <span class="verdict {current.verdict}" title={current.why || undefined}>{VERDICT_TEXT[current.verdict] ?? current.verdict}</span>
     <span class="spacer"></span>
     {#if !liveAxis}<span class="m">score <b class="num">{num((current.metrics.score ?? NaN) * 1000, 1)}</b></span>{/if}
@@ -233,7 +233,7 @@
       <span class="m">Ms <b class="num">{num(current.metrics.ms, 2)}</b></span>
     {/if}
     {#if current.metrics.racking_peak != null}
-      <span class="m" title="Largest gap between the two drives during this move">racking <b class="num">{num(current.metrics.racking_peak * 1000, 1)}</b><span class="unit">{errUnit(u)}</span></span>
+      <span class="m" title="Largest position difference between the two drives">racking <b class="num">{num(current.metrics.racking_peak * 1000, 1)}</b><span class="unit">{errUnit(u)}</span></span>
     {/if}
   {/if}
 {/snippet}
@@ -242,9 +242,9 @@
       {#if current?.resonance && judged}
         <span class="m">resonance <b class="num">{num(current.resonance.freq_hz, 1)}</b><span class="unit">Hz</span></span>
       {:else if current?.resonance}
-        <span class="m" title="The move was judged stable, so this peak is not treated as a resonance. It is often the test move itself.">no resonance; largest peak <b class="num">{num(current.resonance.freq_hz, 1)}</b><span class="unit">Hz</span></span>
+        <span class="m" title="Stable move: the peak is not a resonance. Often the test move itself.">largest peak <b class="num">{num(current.resonance.freq_hz, 1)}</b><span class="unit">Hz</span></span>
       {:else if current}
-        <span class="m muted">no resonance found</span>
+        <span class="m muted">no peak</span>
       {/if}
 {/snippet}
 
@@ -256,10 +256,10 @@
     <section class="cell hero">
       <div class="head">
         <h2>Live</h2>
-        <span class="lbl">{liveAxis}, commanded and actual position, following error</span>
+        <span class="lbl">{liveAxis}&ensp;commanded and actual position, following error</span>
         <span class="spacer"></span>
         <div class="seg" role="group" aria-label="Live plot options">
-          <button aria-pressed={magnify} onclick={() => (magnify = !magnify)} title="The two position lines are micrometres apart. This draws the distance between them larger, by the factor shown on the plot.">Magnify gap</button>
+          <button aria-pressed={magnify} onclick={() => (magnify = !magnify)} title="Draws the actual line with its distance from the commanded line multiplied by the factor on the plot">Magnify error</button>
           <button aria-pressed={torque} onclick={() => (torque = !torque)}>Torque</button>
         </div>
       </div>
@@ -272,7 +272,7 @@
 
     <section class="cell">
       <div class="head">
-        <div class="seg" role="group" aria-label="Measured move or its spectrum">
+        <div class="seg" role="group" aria-label="Move or spectrum">
           <button aria-pressed={detail === 'move'} onclick={() => (detail = 'move')}>Move</button>
           <button aria-pressed={detail === 'spectrum'} onclick={() => (detail = 'spectrum')}>Spectrum</button>
         </div>
@@ -303,7 +303,7 @@
     </section>
 
     <section class="cell">
-      <div class="head"><h2>Spectrum of the following error</h2><span class="spacer"></span>{@render specNote()}</div>
+      <div class="head"><h2>Following error spectrum</h2><span class="spacer"></span>{@render specNote()}</div>
       {@render specPlot()}
     </section>
   </div>

@@ -96,7 +96,7 @@
         ['max velocity', a.max_vel], ['max acceleration', a.max_accel], ['max jerk', a.max_jerk],
         ['following error trip', a.ferr_trip],
       ];
-      for (const [what, v] of nums) if (typeof v !== 'number' || !Number.isFinite(v)) return `${a.name || 'Axis'}: ${what} needs a number.`;
+      for (const [what, v] of nums) if (typeof v !== 'number' || !Number.isFinite(v)) return `${a.name || 'Axis'}: ${what} number missing.`;
     }
     return '';
   }
@@ -117,14 +117,14 @@
     if (!draft || !sd.saved) return [];
     const old: MachineSetup = JSON.parse(sd.saved);
     const out: string[] = [];
-    if (old.interface !== draft.interface) out.push('the network interface');
-    if (old.cycle_us !== draft.cycle_us) out.push(`the bus cycle (${old.cycle_us} to ${draft.cycle_us} µs)`);
+    if (old.interface !== draft.interface) out.push('interface');
+    if (old.cycle_us !== draft.cycle_us) out.push(`bus cycle ${old.cycle_us} → ${draft.cycle_us} µs`);
     const sig = (a: AxisSetup) => `${a.name}\u0000${a.slave}`;
-    if (old.axes.map(sig).join('|') !== draft.axes.map(sig).join('|')) out.push('which drive is which axis');
+    if (old.axes.map(sig).join('|') !== draft.axes.map(sig).join('|')) out.push('drive assignment');
     const gang = (s: MachineSetup) => JSON.stringify(s.axes.map((a) => [(a.followers ?? []).map((f) => [f.slave, f.direction, f.limit_inputs.length]), a.followers?.length ? a.racking_limit : null]));
-    if (gang(old) !== gang(draft)) out.push('the second drive of a gantry');
+    if (gang(old) !== gang(draft)) out.push('second drive');
     const lim = (s: MachineSetup) => JSON.stringify(s.axes.map((a) => a.limit_inputs.map((l) => [l.bit, l.active_high, l.side, l.label, l.source_slave ?? a.slave])));
-    if (lim(old) !== lim(draft)) out.push('the limit inputs');
+    if (lim(old) !== lim(draft)) out.push('limit inputs');
     return out;
   });
   const armedNames = $derived.by(() => { live.status; return live.axes.filter((a) => a.armed).map((a) => a.name); });
@@ -136,7 +136,7 @@
     sd.warnings = out.warnings;
     sd.error = '';
     progress.markSetupSaved();
-    sd.savedNote = note + (out.warnings.length ? ` ${out.warnings.length} to check.` : '');
+    sd.savedNote = note + (out.warnings.length ? ` ${out.warnings.length} ${out.warnings.length === 1 ? 'warning' : 'warnings'}.` : '');
     live.loadSetup();
   }
 
@@ -155,7 +155,7 @@
     sd.savedNote = '';
     const problem = localProblems();
     if (problem) { sd.error = problem; return; }
-    if (live.tuning) { sd.error = 'A tune run is in progress. The setup can be saved when it has finished.'; return; }
+    if (live.tuning) { sd.error = 'Tune run in progress. The setup is locked until it ends.'; return; }
     if (needsReconnect || needsDisarm) {
       plan = { reconnect: needsReconnect, changed: structural, armed: armedNames, from: live.status?.interface ?? '', to: draft.interface };
       reconnectError = ''; reconnecting = ''; reconnectOpen = true;
@@ -163,7 +163,7 @@
     }
     saving = true;
     try {
-      finishSave(await api.putSetup(body()), live.connected ? 'Saved. Applies at the next arm.' : 'Saved.');
+      finishSave(await api.putSetup(body()), live.connected ? 'Saved. Active from the next arm.' : 'Saved.');
       onward();
     } catch (e) { sd.error = msg(e); } finally { saving = false; }
   }
@@ -181,7 +181,7 @@
       const out = await api.putSetup(body());
       if (again) {
         finishSave(out, 'Saved.');
-        step = reconnecting = 'Connecting again';
+        step = reconnecting = 'Reconnecting';
         await api.connect();
         sd.savedNote = sd.savedNote.replace('Saved.', 'Saved, bus reconnected.');
       } else {
@@ -190,9 +190,9 @@
       reconnectOpen = false;
       onward();
     } catch (e) {
-      const where = step === 'Connecting again'
-        ? 'The setup was saved, but the bus did not come back'
-        : step === 'Saving' && again ? 'The bus is disconnected and the setup was not saved'
+      const where = step === 'Reconnecting'
+        ? 'Setup saved, bus NOT reconnected'
+        : step === 'Saving' && again ? 'Bus disconnected, setup NOT saved'
         : `${step} failed`;
       reconnectError = `${where}: ${msg(e)}`;
     } finally { reconnecting = ''; }
@@ -216,7 +216,7 @@
       sd.warnings = []; sd.savedNote = '';
       // The importer reports what it could not carry over as log lines.
       const i = from ? live.log.indexOf(from) : -1;
-      sd.importNotes = live.log.slice(i + 1).filter((l) => l.level !== 'info').map((l) => l.message.replace(/^Import:\s*/, ''));
+      sd.importNotes = live.log.slice(i + 1).filter((l) => l.level !== 'info').map((l) => l.message.replace(/^import\s*:?\s*/i, ''));
       importOpen = false;
     } catch (e) { importError = msg(e); } finally { importing = false; }
   }
@@ -274,19 +274,19 @@
     {/if}
     <span class="spacer"></span>
     {#if sd.dirty}
-      <span class="tag warn">{needsReconnect ? 'Unsaved changes, need a reconnect' : 'Unsaved changes'}</span>
+      <span class="tag warn">{needsReconnect ? 'Unsaved, reconnect required' : 'Unsaved'}</span>
     {:else if sd.savedNote}
-      <span class="saved" class:warn={sd.warnings.length > 0} role="status" title={sd.savedNote.includes('next arm') ? 'Travel, limit inputs and the following-error trip are sent to a drive when its axis is armed.' : undefined}>{sd.savedNote}</span>
+      <span class="saved" class:warn={sd.warnings.length > 0} role="status" title={sd.savedNote.includes('next arm') ? 'Travel, limit inputs and following error trip are sent to the drive on arming' : undefined}>{sd.savedNote}</span>
     {:else if draft?.source && draft.source !== 'manual'}
       <span class="saved src" title={draft.source}>Imported from {draft.source.split(/[\\/]/).pop()}</span>
     {/if}
     {#if !fresh}<button class="btn" onclick={() => { importError = ''; importOpen = true; }}>Import LinuxCNC config</button>{/if}
-    {#if sd.dirty}<button class="btn" onclick={discard} disabled={saving}>Discard changes</button>{/if}
+    {#if sd.dirty}<button class="btn" onclick={discard} disabled={saving}>Discard</button>{/if}
     {#if !sd.dirty && progress.setupSaved && live.connected}
-      <a class="btn primary" href="#/tune">Continue to tune</a>
+      <a class="btn primary" href="#/tune">Open Tune</a>
     {:else if live.connected}
       <button class="btn" onclick={save} disabled={!draft || saving}>Save</button>
-      <button class="btn primary" onclick={(e) => save(e, true)} disabled={!draft || saving}>{saving ? 'Saving…' : 'Save and continue'}</button>
+      <button class="btn primary" onclick={(e) => save(e, true)} disabled={!draft || saving}>{saving ? 'Saving…' : 'Save and open Tune'}</button>
     {:else}
       <button class="btn primary" onclick={save} disabled={!draft || saving}>{saving ? 'Saving…' : 'Save'}</button>
     {/if}
@@ -295,13 +295,13 @@
   {#if fresh}
     <div class="import">
       <div class="txt">
-        <strong>Already run this machine with LinuxCNC?</strong>
-        <span>Import its config to fill in axes, scale, speeds and limit switches.</span>
+        <strong>LinuxCNC config</strong>
+        <span>Import sets axes, scale, speeds and limit switches.</span>
       </div>
       {#each candidates.slice(0, 2) as c}
         <button class="btn" onclick={() => importFrom(c.path)} disabled={importing} title={c.path}>Import {c.name}</button>
       {/each}
-      <button class="btn" class:primary={!candidates.length} onclick={() => { importError = ''; importOpen = true; }}>{candidates.length ? 'Another file…' : 'Import a config…'}</button>
+      <button class="btn" class:primary={!candidates.length} onclick={() => { importError = ''; importOpen = true; }}>{candidates.length ? 'Other file…' : 'Import config…'}</button>
     </div>
     {#if importError && !importOpen}<p class="note error gap">{importError}</p>{/if}
   {/if}
@@ -311,11 +311,11 @@
     <div class="note warn gap"><ul>{#each generalWarnings as w}<li>{w}</li>{/each}</ul></div>
   {/if}
   {#if sd.importNotes.length}
-    <div class="note warn gap"><div><strong>The import left these for you to check</strong><ul>{#each sd.importNotes as n}<li>{n}</li>{/each}</ul></div></div>
+    <div class="note warn gap"><div><strong>Import: not verified</strong><ul>{#each sd.importNotes as n}<li>{n}</li>{/each}</ul></div></div>
   {/if}
 
   {#if loading && !draft}
-    <p class="empty">Reading the saved setup.</p>
+    <p class="empty">Reading setup</p>
   {:else if draft}
     <div class="body">
       <div class="axes">
@@ -332,12 +332,12 @@
         <button class="btn sm" onclick={addAxis}>Add axis</button>
         {#if axis}<button class="btn sm quiet" onclick={removeAxis}>Remove {axis.name}</button>{/if}
         {#if live.connected && draft.axes.length > 1}
-          <p class="small muted which"><strong>Which drive is which?</strong> Turn a motor by hand. Its row here says "moving".</p>
+          <p class="small muted which"><strong>Identify:</strong> turn a motor by hand. Its row reads "moving".</p>
         {/if}
       </div>
 
       {#if !axis}
-        <p class="empty">No axes yet. Add one, or connect first so the drives that are found become axes.</p>
+        <p class="empty">No axes. Add an axis, or connect to create one per drive.</p>
       {:else}
         <div class="form" role="tabpanel">
           {#if warningsFor(axis.name).length}
@@ -345,7 +345,7 @@
           {/if}
 
           <section class="section">
-            <h2 class="with-side">The axis{#if driveName(axis.slave)}<span class="side">{driveName(axis.slave)}</span>{/if}</h2>
+            <h2 class="with-side">Axis{#if driveName(axis.slave)}<span class="side">{driveName(axis.slave)}</span>{/if}</h2>
             <div class="g2">
               <label class="field"><span>Name</span><input class="input" bind:value={axis.name} maxlength="8" /></label>
               <label class="field"><span>Drive</span>
@@ -354,22 +354,22 @@
                 </select>
               </label>
             </div>
-            <div class="field"><span>Moves</span>
+            <div class="field"><span>Type</span>
               <div class="seg">
-                <button aria-pressed={axis.unit === 'mm'} onclick={() => (axis.unit = 'mm')}>In a line, mm</button>
-                <button aria-pressed={axis.unit === 'deg'} onclick={() => (axis.unit = 'deg')}>Around, degrees</button>
+                <button aria-pressed={axis.unit === 'mm'} onclick={() => (axis.unit = 'mm')}>Linear, mm</button>
+                <button aria-pressed={axis.unit === 'deg'} onclick={() => (axis.unit = 'deg')}>Rotary, deg</button>
               </div>
             </div>
-            {#if fixedGains}<p class="small muted">This drive can be jogged and watched, not tuned.</p>{/if}
-            <label class="check"><input type="checkbox" bind:checked={axis.vertical} /> Vertical axis, loaded by gravity</label>
-            {#if axis.vertical}<p class="small muted">Test moves start upward, and holding torque is not counted as noise.</p>{/if}
+            {#if fixedGains}<p class="small muted">No gain map: jog and monitor only.</p>{/if}
+            <label class="check"><input type="checkbox" bind:checked={axis.vertical} /> Vertical axis, gravity-loaded</label>
+            {#if axis.vertical}<p class="small muted">Test moves start upward. Holding torque is excluded from the noise value.</p>{/if}
 
             <h2 class="sub-h">Scale</h2>
             <label class="field"><span>Encoder counts per {axis.unit === 'mm' ? 'mm' : 'degree'}</span>
               <div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.counts_per_unit} /><span class="unit">counts/{u}</span></div>
             </label>
             <details class="calc">
-              <summary>Work it out from the {axis.unit === 'mm' ? 'screw' : 'gearing'}</summary>
+              <summary>Calculate from {axis.unit === 'mm' ? 'screw pitch' : 'gear ratio'}</summary>
               <div class="g3">
                 <label class="field"><span>Counts per motor rev</span><input class="input num" type="number" min="1" bind:value={encCounts} /></label>
                 {#if axis.unit === 'mm'}
@@ -382,23 +382,23 @@
               <div class="row">
                 <span class="num res">{Number.isFinite(computed) ? trim(computed, 4) : '--'}<span class="unit">counts/{u}</span></span>
                 <span class="grow"></span>
-                <button class="btn sm" disabled={!Number.isFinite(computed)} onclick={() => (axis.counts_per_unit = Number(computed.toFixed(6)))}>Use this scale</button>
+                <button class="btn sm" disabled={!Number.isFinite(computed)} onclick={() => (axis.counts_per_unit = Number(computed.toFixed(6)))}>Apply</button>
               </div>
             </details>
           </section>
 
           <section class="section">
-            <h2>How far it may move</h2>
-            <p class="small muted lead">No homing: where the axis sits at Start is zero. Moves stay inside this window.</p>
+            <h2>Travel</h2>
+            <p class="small muted lead">Zero = axis position when armed (no homing). All moves stay inside this window.</p>
             <div class="g2">
-              <label class="field"><span>Toward negative</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.travel_neg} /><span class="unit">{u}</span></div></label>
-              <label class="field"><span>Toward positive</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.travel_pos} /><span class="unit">{u}</span></div></label>
+              <label class="field"><span>Negative limit</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.travel_neg} /><span class="unit">{u}</span></div></label>
+              <label class="field"><span>Positive limit</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.travel_pos} /><span class="unit">{u}</span></div></label>
             </div>
             <TravelBar travel={[-(axis.travel_neg || 0), axis.travel_pos || 0]} rel={0} unit={axis.unit} live={false} />
 
             <h2 class="sub-h">Limit switches</h2>
             <p class="small muted lead">
-              {#if liveAxis}Press a switch by hand and watch which input lights.{:else}Connect to see the drive's inputs live.{/if}
+              {#if liveAxis}Drive inputs, live. Press a switch by hand to identify its input.{:else}Drive inputs are live when connected.{/if}
             </p>
             <div class="di" class:dead={!liveAxis} aria-label="Drive digital inputs, live">
               {#each Array(diCount) as _, bit}
@@ -426,23 +426,23 @@
                     <option value="neg">Negative end</option><option value="pos">Positive end</option><option value="both">Both ends</option>
                   </select>
                 </label>
-                <label class="field"><span>Tripped when</span>
+                <label class="field"><span>Active when</span>
                   <select class="input" bind:value={li.active_high}><option value={true}>Input on</option><option value={false}>Input off</option></select>
                 </label>
                 <label class="field lbl"><span>Label</span><input class="input" bind:value={li.label} placeholder="e.g. X end stops" /></label>
                 <div class="limfoot">
                   {#if live.connected}
                     <span class="lamp red" class:on={inputOn(li) === li.active_high}></span>
-                    <span class="small">{inputOn(li) === undefined ? 'not on the bus' : inputOn(li) === li.active_high ? 'tripped now' : 'clear'}</span>
+                    <span class="small">{inputOn(li) === undefined ? 'not on the bus' : inputOn(li) === li.active_high ? 'active' : 'clear'}</span>
                   {/if}
                   <button class="btn sm quiet" onclick={() => axis.limit_inputs.splice(i, 1)} aria-label="Remove this limit input">Remove</button>
                 </div>
               </div>
             {/each}
             {#if !axis.limit_inputs.length}
-              <p class="note warn">No limit switch. Only the travel window protects this axis.</p>
+              <p class="note warn">No limit switch. The travel window is the only protection on this axis.</p>
             {/if}
-            <div><button class="btn sm" onclick={addLimit}>Add a limit switch</button></div>
+            <div><button class="btn sm" onclick={addLimit}>Add limit switch</button></div>
           </section>
 
           <section class="section more">
@@ -455,28 +455,28 @@
                 <label class="field"><span>Jerk <span class="unit">{u}/s&sup3;</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.max_jerk} /></label>
               </div>
               {#if axis.unit === 'mm' && axis.max_vel > 0}
-                <p class="small muted">Velocity is {trim(axis.max_vel * 0.06, 2)} m/min. Acceleration is {trim(axis.max_accel / 9806.65, 2)} g.</p>
+                <p class="small muted">{trim(axis.max_vel * 0.06, 2)} m/min, {trim(axis.max_accel / 9806.65, 2)} g</p>
               {/if}
             </details>
             <details class="set">
-              <summary><span>Test move for tuning</span><span class="val num">{axis.stimulus.stroke ? `${fmtv(axis.stimulus.stroke)} ${u} at ${fmtv(axis.stimulus.feed, 0)} ${u}/min` : 'automatic'}</span></summary>
+              <summary><span>Test move</span><span class="val num">{axis.stimulus.stroke ? `${fmtv(axis.stimulus.stroke)} ${u} at ${fmtv(axis.stimulus.feed, 0)} ${u}/min` : 'automatic'}</span></summary>
               <div class="g3">
                 <label class="field"><span>Stroke <span class="unit">{u}</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.stroke} placeholder="auto" /></label>
                 <label class="field"><span>Feed <span class="unit">{u}/min</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.feed} placeholder="auto" /></label>
                 <label class="field"><span>Cycles</span><input class="input num" type="number" min="1" max="20" bind:value={axis.stimulus.cycles} placeholder="auto" /></label>
               </div>
-              <p class="small muted">Leave a box empty and the app picks a value.</p>
+              <p class="small muted">Empty = automatic.</p>
             </details>
             <details class="set">
               <summary><span>Following error trip</span><span class="val num">{fmtv(axis.ferr_trip)} {u}</span></summary>
-              <label class="field"><span>Stop when the error exceeds</span>
+              <label class="field"><span>Stop above</span>
                 <div class="with-unit" style="max-width: 190px"><input class="input num" type="number" step="any" min="0" bind:value={axis.ferr_trip} /><span class="unit">{u}</span></div>
               </label>
-              <p class="small muted">Checked by this PC every cycle, on top of the drive's own (0x6065).</p>
+              <p class="small muted">Checked by the PC every bus cycle, in addition to the drive's own window (0x6065).</p>
             </details>
             <details class="set" open={!!follower}>
-              <summary><span>Second drive (gantry)</span><span class="val">{follower ? `drive ${follower.slave}, ${follower.direction < 0 ? 'other way' : 'same way'}` : 'none'}</span></summary>
-              <label class="field"><span>Second drive on this axis</span>
+              <summary><span>Second drive (gantry)</span><span class="val">{follower ? `drive ${follower.slave}, ${follower.direction < 0 ? 'reversed' : 'same direction'}` : 'none'}</span></summary>
+              <label class="field"><span>Second drive</span>
                 <select class="input num" style="width: 190px" value={follower ? String(follower.slave) : ''} aria-label="Second drive"
                   onchange={(e) => setFollower((e.currentTarget as HTMLSelectElement).value)}>
                   <option value="">None</option>
@@ -484,22 +484,22 @@
                 </select>
               </label>
               {#if follower}
-                <div class="field"><span>Drive {follower.slave} turns</span>
+                <div class="field"><span>Direction of drive {follower.slave}</span>
                   <div class="seg">
-                    <button aria-pressed={follower.direction === 1} onclick={() => (follower.direction = 1)}>Same way as drive {axis.slave}</button>
-                    <button aria-pressed={follower.direction === -1} onclick={() => (follower.direction = -1)}>The other way</button>
+                    <button aria-pressed={follower.direction === 1} onclick={() => (follower.direction = 1)}>Same as drive {axis.slave}</button>
+                    <button aria-pressed={follower.direction === -1} onclick={() => (follower.direction = -1)}>Reversed</button>
                   </div>
                 </div>
-                <label class="field"><span>Stop when the two sides are apart by</span>
+                <label class="field"><span>Racking limit</span>
                   <div class="with-unit" style="max-width: 190px"><input class="input num" type="number" step="any" min="0" bind:value={axis.racking_limit} /><span class="unit">{u}</span></div>
                 </label>
                 {#if follower.limit_inputs.length}
-                  <p class="small muted">{follower.limit_inputs.length} limit switch{follower.limit_inputs.length > 1 ? 'es' : ''} on drive {follower.slave}, from the import. They stop the whole axis.</p>
+                  <p class="small muted">{follower.limit_inputs.length} limit switch{follower.limit_inputs.length > 1 ? 'es' : ''} on drive {follower.slave}, imported. Each stops the whole axis.</p>
                 {/if}
-                <p class="small muted">Both drives move as one. They are armed, jogged, tuned and stopped together, and always get the same gains. Squaring is left to LinuxCNC's homing.</p>
-                <p class="note warn">Check the direction with a tiny jog before anything fast. The wrong one twists the beam.</p>
+                <p class="small muted">Both drives are armed, jogged, tuned and stopped together, with the same gains. Squaring is done by LinuxCNC's homing.</p>
+                <p class="note warn">Verify the direction with a 0.1 mm jog before faster moves. A wrong direction twists the beam.</p>
               {:else}
-                <p class="small muted">For a gantry with a motor at each end of the beam.</p>
+                <p class="small muted">Gantry with one motor at each end of the beam.</p>
               {/if}
             </details>
             <details class="set">
@@ -508,7 +508,7 @@
                 <button aria-pressed={axis.direction === 1} onclick={() => (axis.direction = 1)}>Normal</button>
                 <button aria-pressed={axis.direction === -1} onclick={() => (axis.direction = -1)}>Reversed</button>
               </div>
-              <p class="small muted">Reverse it if positive jogs move the axis the wrong way.</p>
+              <p class="small muted">Reversed: positive jog turns the motor the other way.</p>
             </details>
             <details class="set">
               <summary><span>Bus cycle <em>all axes</em></span><span class="val num">{draft.cycle_us} &micro;s</span></summary>
@@ -517,7 +517,7 @@
                   {#each [500, 1000, 2000, 4000] as c}<option value={c}>{c} &micro;s</option>{/each}
                 </select>
               </label>
-              <p class="small muted">1000 &micro;s suits most PCs. Changing it reconnects the bus.</p>
+              <p class="small muted">Default 1000 &micro;s. A change reconnects the bus.</p>
             </details>
           </section>
         </div>
@@ -526,8 +526,8 @@
   {/if}
 </div>
 
-<Dialog bind:open={importOpen} title="Start from a LinuxCNC config">
-  <p>Reads axes, scale, travel and limits from a LinuxCNC INI file. The file is not changed.</p>
+<Dialog bind:open={importOpen} title="Import LinuxCNC config">
+  <p>Reads axes, scale, travel and limits from the INI file. Read only.</p>
   {#if candidates.length}
     <div class="cands" role="listbox" aria-label="Configs found on this PC">
       {#each candidates as c}
@@ -537,11 +537,11 @@
       {/each}
     </div>
   {/if}
-  <label class="field"><span>{candidates.length ? 'Or the path to another INI file' : 'Path to the INI file'}</span>
-    <input class="input num" style="text-align:left" bind:value={iniPath} placeholder="/home/you/linuxcnc/configs/mill/mill.ini" spellcheck="false"
+  <label class="field"><span>{candidates.length ? 'Other INI file' : 'INI file'}</span>
+    <input class="input num" style="text-align:left" bind:value={iniPath} placeholder="/home/user/linuxcnc/configs/mill/mill.ini" spellcheck="false"
       onkeydown={(e) => { if (e.key === 'Enter' && iniPath.trim()) importIni(); }} />
   </label>
-  {#if sd.dirty}<p class="note warn">The unsaved changes on this screen will be replaced.</p>{/if}
+  {#if sd.dirty}<p class="note warn">Unsaved changes on this screen are replaced.</p>{/if}
   {#if importError}<p class="note error">{importError}</p>{/if}
   {#snippet footer()}
     <button class="btn" onclick={() => (importOpen = false)}>Back</button>
@@ -549,21 +549,20 @@
   {/snippet}
 </Dialog>
 
-<Dialog bind:open={reconnectOpen} title={plan.reconnect ? 'Saving this needs a reconnect' : 'Saving this disarms the axes'}>
+<Dialog bind:open={reconnectOpen} title={plan.reconnect ? 'Save and reconnect' : 'Disarm and save'}>
   {#if plan.reconnect}
-    <p>You changed {plan.changed.length === 1 ? plan.changed[0] : plan.changed.slice(0, -1).join(', ') + ' and ' + plan.changed[plan.changed.length - 1]}.
-      {plan.changed.length === 1 ? 'That is' : 'Those are'} fixed when the bus is opened, so the bus has to be closed and opened again.</p>
+    <p>Changed: {plan.changed.join(', ')}. Takes effect only when the bus is reopened.</p>
   {:else}
-    <p>The setup cannot change under an armed axis.</p>
+    <p>The setup is locked while an axis is armed.</p>
   {/if}
   <ol class="plan">
-    {#if plan.armed.length}<li><strong>{plan.armed.join(', ')}</strong> {plan.armed.length === 1 ? 'is' : 'are'} disarmed. {plan.armed.length === 1 ? 'Its origin is' : 'Their origins are'} lost: where each axis sits when you arm it again becomes its new zero.</li>{/if}
-    {#if plan.reconnect}<li>The bus on <span class="num">{plan.from}</span> is disconnected. The drives drop out of OP for a moment.</li>{/if}
+    {#if plan.armed.length}<li><strong>{plan.armed.join(', ')}</strong> {plan.armed.length === 1 ? 'is' : 'are'} disarmed. {plan.armed.length === 1 ? 'Its origin is' : 'Their origins are'} lost: the position at the next arm is the new zero.</li>{/if}
+    {#if plan.reconnect}<li>The bus on <span class="num">{plan.from}</span> is disconnected. The drives leave OP.</li>{/if}
     <li>The setup is saved.</li>
-    {#if plan.reconnect}<li>The bus is connected again{#if plan.to && plan.to !== plan.from}, on <span class="num">{plan.to}</span>{/if}. Nothing is armed and nothing moves.</li>{/if}
+    {#if plan.reconnect}<li>The bus is reconnected{#if plan.to && plan.to !== plan.from}, on <span class="num">{plan.to}</span>{/if}. No axis armed, no motion.</li>{/if}
   </ol>
   {#if reconnectError}
-    <p class="note error">{reconnectError}{#if !live.connected} You can connect by hand on the <a href="#/connect">Connect</a> screen.{/if}</p>
+    <p class="note error">{reconnectError}{#if !live.connected} Reconnect on the <a href="#/connect">Connect</a> screen.{/if}</p>
   {/if}
   {#snippet footer()}
     <button class="btn" onclick={() => (reconnectOpen = false)} disabled={!!reconnecting}>Back</button>

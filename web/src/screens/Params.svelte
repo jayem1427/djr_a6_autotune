@@ -73,10 +73,10 @@
   });
 
   function check(s: ParamSchema, raw: string): string {
-    if (raw.trim() === '') return 'Enter a number';
+    if (raw.trim() === '') return 'Value missing';
     const v = Number(raw);
     if (!Number.isFinite(v)) return 'Not a number';
-    if (v < s.min || v > s.max) return `Allowed: ${trim(s.min, 4)} to ${trim(s.max, 4)}`;
+    if (v < s.min || v > s.max) return `Range ${trim(s.min, 4)} to ${trim(s.max, 4)}`;
     return '';
   }
 
@@ -98,7 +98,7 @@
       const out = await api.writeParams(axis, Object.fromEntries(changes.map((c) => [c.s.key, c.to])));
       params = out.params; edits = {};
       backups = await api.backups(axis);
-      note = `Written to ${axis}. The values from before are in backup ${out.backup_id}.`;
+      note = `${axis}  written  previous values in backup ${out.backup_id}`;
       writeOpen = false;
     } catch (e) { writeError = msg(e); } finally { writing = false; }
   }
@@ -108,7 +108,7 @@
     writing = true; restoreError = '';
     try {
       await api.restore(axis, restoreTarget.id);
-      note = `Restored "${restoreTarget.label}" to ${axis}.`;
+      note = `${axis}  backup restored  ${restoreTarget.label}`;
       restoreOpen = false;
       await load(axis);
     } catch (e) { restoreError = msg(e); } finally { writing = false; }
@@ -122,7 +122,7 @@
       <div class="seg" role="group" aria-label="Axis">
         {#each names as n}<button aria-pressed={axis === n} onclick={() => { axis = n; note = ''; }}>{n}</button>{/each}
       </div>
-      <p>The A6-EC stores every write in its EEPROM. To undo a change, restore a backup.</p>
+      <p>Every write is stored in the drive's EEPROM. Backup saved before each write.</p>
     {/if}
   </div>
 
@@ -130,29 +130,29 @@
     <!-- before the connected check: a capture reopens the bus twice -->
     <FastCapture {axis} onclose={() => (fast = false)} />
   {:else if !live.connected}
-    <div class="empty"><p>Parameters are read from the drive, so a bus has to be connected.</p><a class="btn primary" href="#/connect">Go to Connect</a></div>
+    <div class="empty"><p>Not connected</p><a class="btn primary" href="#/connect">Open Connect</a></div>
   {:else}
     {#if loadError}<p class="note error gap">{loadError}</p>{/if}
     {#if note}<p class="note ok gap">{note}</p>{/if}
     {#if rig}
       <section class="rig">
         <div class="righead">
-          <h2>What each rigidity level sets on {rig.axis}</h2>
-          <button class="btn" onclick={() => (rig = null)}>Back to the parameters</button>
+          <h2>Rigidity presets, {rig.axis}</h2>
+          <button class="btn" onclick={() => (rig = null)}>Close</button>
         </div>
-        {#if rig.simulated}<p class="note warn gap">Simulated drive: this table is made up so the screen has something to show. Run it on the real drive for the real one.</p>{/if}
+        {#if rig.simulated}<p class="note warn gap">Simulated drive: values are not measured.</p>{/if}
         {#if !rig.restored}
-          <p class="note error gap">The drive was not put back as it was{rig.restore_error ? `: ${rig.restore_error}` : ''}.
-            {#if rig.not_restored.length}Still different: {rig.not_restored.map((n) => n.key).join(', ')}.{/if}
-            Restore the backup "Before rigidity readout" before you arm {rig.axis}.</p>
+          <p class="note error gap">Drive NOT restored{rig.restore_error ? `: ${rig.restore_error}` : ''}.
+            {#if rig.not_restored.length}Differs: {rig.not_restored.map((n) => n.key).join(', ')}.{/if}
+            Restore the backup "Before rigidity readout" before arming {rig.axis}.</p>
         {:else}
-          <p class="note ok gap">{rig.axis} is back to the values it had. Nothing moved.{#if rig.files.csv}{' '}Saved as {rig.files.csv}{/if}</p>
+          <p class="note ok gap">{rig.axis} restored, no motion.{#if rig.files.csv}{' '}File: {rig.files.csv}{/if}</p>
         {/if}
-        {#if rig.error}<p class="note error gap">Stopped early: {rig.error}</p>{/if}
+        {#if rig.error}<p class="note error gap">Stopped: {rig.error}</p>{/if}
         {#if rig.cancelled}<p class="note warn gap">Stopped before the last level.</p>{/if}
         {#if rig.manual_mode_changed.length}<p class="note warn gap">The level also changed values in manual mode: {rig.manual_mode_changed.join(', ')}.</p>{/if}
         {#if !rigCols.length}
-          <p class="empty">No parameter followed the level. This drive may only apply a preset while it is enabled, which this readout never does.</p>
+          <p class="empty">No parameter follows the level with the drive disabled.</p>
         {:else}
           <div class="rigtbl">
             <table class="data">
@@ -164,10 +164,10 @@
               <tbody>
                 {#each rigLevels as level}
                   <tr class:cur={level === rig.baseline[rig.level_key]}>
-                    <td class="num">{level}{#if level === rig.baseline[rig.level_key]}<span class="small muted"> set now</span>{/if}</td>
+                    <td class="num">{level}{#if level === rig.baseline[rig.level_key]}<span class="small muted"> active</span>{/if}</td>
                     {#each rig.modes as m}{@const row = cell(m, level)}{@const ks = rig.keys_by_mode[m] ?? []}
                       {#if ks.length}
-                        {#if !row || row.error}<td class="refused" colspan={ks.length}>{row ? 'The drive refused this level' : ''}</td>
+                        {#if !row || row.error}<td class="refused" colspan={ks.length}>{row ? 'Refused by the drive' : ''}</td>
                         {:else}{#each ks as k}<td class="r num">{trim(row.values?.[k], 4)}</td>{/each}{/if}
                       {/if}
                     {/each}
@@ -214,9 +214,9 @@
 
       <aside class="side">
         <section class="section">
-          <h2>Changes to write to {axis}</h2>
+          <h2>Pending changes, {axis}</h2>
           {#if !changes.length}
-            <p class="muted">Nothing changed. Edit a value in the table and it is listed here before anything is sent.</p>
+            <p class="muted">None</p>
           {:else}
             <table class="data diff">
               <tbody>
@@ -231,17 +231,17 @@
               </tbody>
             </table>
             <div class="row">
-              <button class="btn primary" onclick={() => { writeError = ''; writeOpen = true; }} disabled={invalid || live.tuning}>Review and write</button>
+              <button class="btn primary" onclick={() => { writeError = ''; writeOpen = true; }} disabled={invalid || live.tuning}>Write…</button>
               <button class="btn" onclick={() => (edits = {})}>Discard</button>
             </div>
-            {#if invalid}<p class="small err">Fix the values marked in the table first.</p>{/if}
+            {#if invalid}<p class="small err">Values out of range, marked in the table.</p>{/if}
           {/if}
         </section>
 
         <section class="section">
-          <h2>Backups of {axis}</h2>
+          <h2>Backups, {axis}</h2>
           {#if !backups.length}
-            <p class="muted">No backups yet. One is saved before every write and every tune run.</p>
+            <p class="muted">None. Saved before every write and tune run.</p>
           {:else}
             <ul class="bk">
               {#each backups as b (b.id)}
@@ -262,11 +262,11 @@
           <details class="section dev">
             <summary>Developer tools</summary>
             <h2>Rigidity presets</h2>
-            <p class="muted">Not needed for tuning. The A6-EC table is already measured and in docs/RIGIDITY.md. This re-reads it from the drive, for a new drive model or firmware. Nothing moves, and {axis} is put back afterwards.</p>
-            <button class="btn" onclick={() => { rigError = ''; rigOpen = true; }} disabled={live.tuning}>Read out the presets</button>
+            <p class="muted">Gain table per rigidity level, read from the drive. For a new drive model or firmware; the A6-EC table is in docs/RIGIDITY.md. No motion, {axis} restored afterwards.</p>
+            <button class="btn" onclick={() => { rigError = ''; rigOpen = true; }} disabled={live.tuning}>Read presets…</button>
             <h2 class="next">Fast capture</h2>
-            <p class="muted">Minimum bus cycle of every drive, and one test move at 500 or 250 &micro;s to see vibration above 500 Hz. Not for tuning.</p>
-            <button class="btn" onclick={() => (fast = true)} disabled={live.tuning}>Fast capture</button>
+            <p class="muted">Minimum bus cycle per drive. One test move at 500 or 250 &micro;s, vibration above 500 Hz. Not for tuning.</p>
+            <button class="btn" onclick={() => (fast = true)} disabled={live.tuning}>Open fast capture</button>
           </details>
         {/if}
       </aside>
@@ -275,39 +275,39 @@
   {/if}
 </div>
 
-<Dialog bind:open={rigOpen} title="Read out the rigidity presets of {axis}?">
-  <p>With the drive disabled, the app switches on the drive's own gain mode, steps the rigidity level through its whole range, and reads back what the drive filled in. It does this for the standard and the positioning mode.</p>
-  <p>A backup is saved first and restored at the end, then checked. Because this drive stores every write, the steps go through its EEPROM: about 70 writes.</p>
-  {#if live.axis(axis)?.armed}<p class="note warn">{axis} is armed. Disarm it first: this must not run with the motor powered.</p>{/if}
+<Dialog bind:open={rigOpen} title="Read rigidity presets, {axis}">
+  <p>Drive disabled. The rigidity level is stepped through its range in standard and positioning mode, and the resulting gains are read back.</p>
+  <p>Backup saved first, restored and verified at the end. About 70 EEPROM writes.</p>
+  {#if live.axis(axis)?.armed}<p class="note warn">{axis} is armed. Disarm first: the motor must not be powered.</p>{/if}
   {#if rigRunning && live.rigidity}<p class="num small">{live.rigidity.message} ({live.rigidity.step} of {live.rigidity.of})</p>{/if}
   {#if rigError}<p class="note error">{rigError}</p>{/if}
   {#snippet footer()}
     <button class="btn" onclick={() => (rigOpen = false)} disabled={rigRunning}>Back</button>
-    <button class="btn primary" onclick={readRigidity} disabled={rigRunning || !!live.axis(axis)?.armed}>{rigRunning ? 'Reading…' : 'Read out'}</button>
+    <button class="btn primary" onclick={readRigidity} disabled={rigRunning || !!live.axis(axis)?.armed}>{rigRunning ? 'Reading…' : 'Read presets'}</button>
   {/snippet}
 </Dialog>
 
-<Dialog bind:open={writeOpen} title="Write {changes.length} {changes.length === 1 ? 'parameter' : 'parameters'} to {axis}?">
+<Dialog bind:open={writeOpen} title="Write {changes.length} {changes.length === 1 ? 'parameter' : 'parameters'} to {axis}">
   <table class="data">
-    <thead><tr><th>Parameter</th><th class="r">Now</th><th class="r">New</th><th>Unit</th></tr></thead>
+    <thead><tr><th>Parameter</th><th class="r">Present</th><th class="r">New</th><th>Unit</th></tr></thead>
     <tbody>
       {#each changes as c}
         <tr><td><span class="num">{c.s.key}</span> {c.s.label}</td><td class="r num">{trim(c.from, 4)}</td><td class="r num"><strong>{trim(c.to, 4)}</strong></td><td>{c.s.unit}</td></tr>
       {/each}
     </tbody>
   </table>
-  <p>A backup of all parameters is saved first. The drive stores the new values in EEPROM at once, so they survive a power cycle.</p>
-  {#if live.axis(axis)?.armed}<p class="note warn">{axis} is armed. A gain change takes effect on the enabled drive immediately.</p>{/if}
+  <p>Backup of all parameters saved first. New values are stored in the drive's EEPROM.</p>
+  {#if live.axis(axis)?.armed}<p class="note warn">{axis} is armed. Gain changes act on the enabled drive immediately.</p>{/if}
   {#if writeError}<p class="note error">{writeError}</p>{/if}
   {#snippet footer()}
     <button class="btn" onclick={() => (writeOpen = false)}>Back</button>
-    <button class="btn primary" onclick={write} disabled={writing}>{writing ? 'Writing…' : 'Write to the drive'}</button>
+    <button class="btn primary" onclick={write} disabled={writing}>{writing ? 'Writing…' : 'Write to drive'}</button>
   {/snippet}
 </Dialog>
 
-<Dialog bind:open={restoreOpen} title="Restore this backup to {axis}?">
+<Dialog bind:open={restoreOpen} title="Restore backup to {axis}">
   <p><strong>{restoreTarget?.label}</strong><br /><span class="num small">{dateTime(restoreTarget?.created)}</span></p>
-  <p>Every parameter on {axis} goes back to the value in this backup. The current values are saved as a new backup first.</p>
+  <p>Writes every parameter of this backup to {axis}. Present values saved as a new backup first.</p>
   {#if restoreError}<p class="note error">{restoreError}</p>{/if}
   {#snippet footer()}
     <button class="btn" onclick={() => (restoreOpen = false)}>Back</button>

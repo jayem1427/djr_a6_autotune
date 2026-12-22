@@ -1,6 +1,6 @@
 // Everything that arrives over /ws, kept in one place.
 import { api, msg, windowId } from './api';
-import { PHASE_TEXT, VERDICT_TEXT, phaseOfLabel, say, stepName, stopReason } from './fmt';
+import { phaseOfLabel, stopReason } from './fmt';
 import type { AxisState, ContourResult, LogLine, MachineSetup, Measurement, Progress, Proposal, StateEvent, Trip, TuneRequest, Unit } from './types';
 
 const JITTER_N = 1200; // one minute at 20 Hz
@@ -116,7 +116,7 @@ class Live {
       await api.stop();
       this.stopError = '';
     } catch (e) {
-      this.stopError = `Stop was not confirmed by the server: ${msg(e)} Use the machine's E-stop.`;
+      this.stopError = `Stop NOT confirmed by the server: ${msg(e)} Use the machine's E-stop.`;
     } finally {
       this.stopping = false;
     }
@@ -134,7 +134,7 @@ class Live {
         this.stopError = '';
         this.alarmError = m;
       } else {
-        this.stopError = `Could not clear the stop: ${m}`;
+        this.stopError = `Stop not cleared: ${m}`;
       }
     }
   }
@@ -179,7 +179,7 @@ class Live {
   }
 
   private handle(ev: any) {
-    if (this.restoring && typeof ev?.type === 'string' && ev.type.startsWith('tune.')) { this.held.push(ev); return; }
+    if (this.restoring && typeof ev?.type === 'string' && (ev.type.startsWith('tune.') || (ev.type === 'log' && ev.run_id))) { this.held.push(ev); return; }
     switch (ev?.type) {
       case 'state': {
         const was = this.status;
@@ -222,7 +222,7 @@ class Live {
         break;
       }
       case 'log':
-        this.addLog(ev.level ?? 'info', ev.message ?? '', ev.t);
+        this.addLog(ev.level ?? 'info', ev.message ?? '', ev.t, ev.run_id);
         break;
       case 'limit':
         this.addTrip({ wall: Date.now(), kind: 'limit', active: !!ev.active,
@@ -258,7 +258,6 @@ class Live {
           progress: { ...t.progress, [ev.axis]: ev },
           phases: { ...t.phases, [ev.axis]: seen.includes(ev.phase) ? seen : [...seen, ev.phase] },
         };
-        this.addLog('step', `${ev.axis} ${PHASE_TEXT[ev.phase]?.toLowerCase() ?? ev.phase}: ${say(ev.message)}`, ev.t);
         break;
       }
       case 'tune.measurement': {
@@ -267,8 +266,6 @@ class Live {
         const phase = t.progress[ev.axis]?.phase ?? fromLabel;
         if (t.measurements.some((m) => m.axis === ev.axis && m.label === ev.label && m.t === ev.t)) break;
         this.tune = { ...t, measurements: [...t.measurements, { ...ev, phase }] };
-        this.addLog(ev.verdict === 'stable' ? 'meas' : 'warn',
-          `${ev.axis}, ${stepName(ev.label ?? '').toLowerCase()}: ${(VERDICT_TEXT[ev.verdict] ?? ev.verdict).toLowerCase()}, score ${((ev.metrics?.score ?? NaN) * 1000).toFixed(1)}`, ev.t);
         break;
       }
       case 'tune.contour': {
@@ -284,8 +281,8 @@ class Live {
     }
   }
 
-  private addLog(level: string, message: string, t = 0, wall = Date.now()) {
-    this.log = [...this.log.slice(-599), { t, wall, level, message }];
+  private addLog(level: string, message: string, t = 0, run?: string) {
+    this.log = [...this.log.slice(-599), { t, wall: Date.now(), level, message, run }];
   }
 
   /**
@@ -321,11 +318,10 @@ class Live {
           const seen = t.phases[ev.axis] ?? [];
           t.progress[ev.axis] = ev;
           if (!seen.includes(ev.phase)) t.phases[ev.axis] = [...seen, ev.phase];
-          lines.push({ t: ev.t ?? 0, wall, level: 'step', message: `${ev.axis} ${ev.phase}: ${ev.message}` });
         } else if (ev.type === 'tune.measurement') {
           t.measurements.push({ ...ev, phase: t.progress[ev.axis]?.phase ?? phaseOfLabel(ev.label ?? '') });
-          lines.push({ t: ev.t ?? 0, wall, level: ev.verdict === 'stable' ? 'meas' : 'warn',
-            message: `${ev.axis}, ${stepName(ev.label ?? '').toLowerCase()}: ${(VERDICT_TEXT[ev.verdict] ?? ev.verdict).toLowerCase()}, score ${((ev.metrics?.score ?? NaN) * 1000).toFixed(1)}` });
+        } else if (ev.type === 'log') {
+          lines.push({ t: ev.t ?? 0, wall, level: ev.level ?? 'info', message: ev.message ?? '', run: runId });
         } else if (ev.type === 'tune.contour') {
           if (ev.result) t.contour.push(ev.result);
         } else if (ev.type === 'tune.finished') {
@@ -333,7 +329,7 @@ class Live {
         }
       }
       // Lines from this run that are already on screen would be doubled.
-      const keep = this.log.filter((l) => l.wall < t.startedWall - 300 || (l.level !== 'step' && l.level !== 'meas' && !/^\S+ \S+: (stable|ringing|hf|fault), score/.test(l.message)));
+      const keep = this.log.filter((l) => l.run !== runId);
       this.log = [...keep, ...lines].sort((a, b) => a.wall - b.wall).slice(-600);
       this.tune = t;
       const held = this.held;

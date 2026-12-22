@@ -25,8 +25,7 @@
 <div class="screen strip {fit}" aria-label="Axis readouts">
   {#if !live.connected}
     <p class="idle">
-      {#if !live.wsUp && live.everUp}No contact with the server.{:else}No bus connected.{/if}
-      <span class="muted">Readouts appear here once a bus is connected.</span>
+      {#if !live.wsUp && live.everUp}No server connection{:else}Not connected{/if}
     </p>
   {:else}
     {#each live.axes as a (a.name)}
@@ -37,12 +36,12 @@
         <div class="pos num">
           {num(a.armed ? a.pos - a.origin : a.pos, posDigits(u), true)}<span class="unit">{unitLabel(u)}</span>
         </div>
-        <div class="state" title={!a.armed && !a.fault ? 'Not armed: this is the position the drive reports' : undefined}>{w}{#if !a.armed && !a.fault}<span class="muted more">, drive position</span>{/if}</div>
+        <div class="state" title={!a.armed && !a.fault ? 'Position reported by the drive, no origin set' : undefined}>{w}{#if !a.armed && !a.fault}<span class="muted more">, drive position</span>{/if}</div>
         <dl class="num">
           <div><dt>err</dt><dd>{a.armed ? num(a.ferr * 1000, 1, true) : '--'}<span class="unit">{errUnit(u)}</span></dd></div>
           <div><dt>trq</dt><dd>{a.armed ? num(a.torque_pct, 1, true) : '--'}<span class="unit">%</span></dd></div>
           {#if a.gang}
-            <div title="Racking: how far the second drive (drive {a.gang.slave}) is from the first. The bus stops at {num(a.gang.racking_limit * 1000, 0)} {errUnit(u)}.">
+            <div title="Racking: position difference of drive {a.gang.slave} to the first drive. Stop at {num(a.gang.racking_limit * 1000, 0)} {errUnit(u)}.">
               <dt>rck</dt><dd>{a.gang.racking != null ? num(a.gang.racking * 1000, 1, true) : '--'}<span class="unit">{errUnit(u)}</span></dd>
             </div>
           {/if}

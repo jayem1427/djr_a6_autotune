@@ -33,7 +33,7 @@
     ctx.beginPath(); ctx.moveTo(b.x + 0.5, b.y); ctx.lineTo(b.x + 0.5, b.y + b.h + 0.5); ctx.lineTo(b.x + b.w, b.y + b.h + 0.5); ctx.stroke();
     hit = [];
     if (!steps.length) {
-      text(ctx, 'No steps in this phase yet', b.x + b.w / 2, b.y + b.h / 2, C.dim, FONT(13), 'center', 'middle');
+      text(ctx, 'No steps', b.x + b.w / 2, b.y + b.h / 2, C.dim, FONT(13), 'center', 'middle');
       return;
     }
     const scores = steps.map((m) => (m.metrics?.score ?? 0) * 1000);
@@ -132,7 +132,7 @@
     const g = key_ ? `${gainLabel(key_)[0]} ${gainValue(key_, m.gains?.[key_])} ${gainLabel(key_)[1]}`.trim() : stepName(m.label);
     const no = m.step === null ? null : (m.step ?? i + 1);
     const mk = no === null ? undefined : marks?.[no];
-    const said = !mk ? '' : mk.kind === 'fine' ? ', marked: sounded fine' : `, marked: rang${mk.severity === 'bad' ? ', bad' : ''}`;
+    const said = !mk ? '' : mk.kind === 'fine' ? ', marked clean' : `, marked ringing${mk.severity === 'bad' ? ', severe' : ''}`;
     return `${no === null ? 'Unnumbered step' : `Step ${no}`}${said}, ${g}, score ${trim((m.metrics?.score ?? 0) * 1000, 1)} ${errUnit(unit)}, ${VERDICT_TEXT[m.verdict] ?? m.verdict}`;
   }
 </script>

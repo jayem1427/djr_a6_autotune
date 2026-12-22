@@ -32,7 +32,7 @@
     ctx.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
     const f = spectrum?.freq_hz ?? [], a = spectrum?.amp ?? [];
     if (f.length < 2) {
-      text(ctx, 'No spectrum yet', b.x + b.w / 2, b.y + b.h / 2, C.dim, FONT(13), 'center', 'middle');
+      text(ctx, 'No data', b.x + b.w / 2, b.y + b.h / 2, C.dim, FONT(13), 'center', 'middle');
       return;
     }
     const f0 = Math.max(1, f[0]), f1 = f[f.length - 1];
@@ -100,7 +100,7 @@
       const tx = x + (right ? -6 : 6), al = right ? 'right' : 'left';
       if (judged) {
         text(ctx, `resonance ${trim(resonance.freq_hz, 1)} Hz`, tx, b.y + 14, col, FONT(11, true), al);
-        text(ctx, `${trim(resonance.prominence, 0)}× the floor`, tx, b.y + 28, col, FONT(11), al);
+        text(ctx, `${trim(resonance.prominence, 0)}× floor`, tx, b.y + 28, col, FONT(11), al);
       } else {
         text(ctx, `${mark} ${trim(resonance.freq_hz, 1)} Hz`, tx, b.y + 14, col, FONT(11), al);
       }
@@ -109,4 +109,4 @@
   }
 </script>
 
-<Canvas {draw} label={torque ? 'Spectrum of the torque' : 'Spectrum of the following error'} />
+<Canvas {draw} label={torque ? 'Torque spectrum' : 'Following error spectrum'} />

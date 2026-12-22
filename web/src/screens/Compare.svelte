@@ -3,7 +3,7 @@
   import { api, msg } from '../lib/api';
   import { live } from '../lib/live.svelte';
   import { compareState as cs } from '../lib/draft.svelte';
-  import { METRIC_ROWS, VERDICT_TEXT, dateTime, errUnit, gainLabel, gainValue, trim, unitLabel } from '../lib/fmt';
+  import { METRIC_ROWS, PHASE_TEXT, VERDICT_TEXT, dateTime, errUnit, gainLabel, gainValue, progressText, trim, unitLabel } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
   import TracePlot from '../components/TracePlot.svelte';
   import type { Backup, CompareRow, Contender } from '../lib/types';
@@ -36,7 +36,7 @@
   const auto = (b: Backup) => /^(pre_|before )/i.test(b.label) || /^Before /.test(b.label);
   const shown = $derived(showAll ? sorted : sorted.filter((b) => !auto(b) || cs.picked.includes(b.id)));
   const hidden = $derived(sorted.length - shown.length);
-  const labelOf = (id: string) => (id === 'current' ? 'On the drive now' : backups.find((b) => b.id === id)?.label ?? id);
+  const labelOf = (id: string) => (id === 'current' ? 'On the drive' : backups.find((b) => b.id === id)?.label ?? id);
 
   function toggle(id: string) {
     cs.picked = cs.picked.includes(id) ? cs.picked.filter((x) => x !== id) : cs.picked.length < MAX ? [...cs.picked, id] : cs.picked;
@@ -50,7 +50,7 @@
     if (!axis) return;
     saving = true;
     try {
-      const b = await api.saveBackup(axis.name, saveName.trim() || 'My current tune');
+      const b = await api.saveBackup(axis.name, saveName.trim() || 'Manual copy');
       saveName = '';
       await load();
       if (!cs.picked.includes(b.id) && cs.picked.length < MAX) cs.picked = [...cs.picked.filter((x) => x !== 'current'), b.id];
@@ -86,12 +86,12 @@
   let running = $state(false);
   let runError = $state('');
   const blocker = $derived(
-    !live.connected ? 'Connect to the drives first.'
-      : !axis ? 'None of these drives can be tuned, so there is nothing to compare.'
-      : live.tuning ? 'A tune run is in progress.'
-      : live.stopLatched ? 'A stop is latched. Clear it first.'
-      : !axis.armed ? `Arm ${axis.name} first.`
-      : cs.picked.length < 2 ? 'Choose at least two gain sets.'
+    !live.connected ? 'Not connected.'
+      : !axis ? 'No tunable drive.'
+      : live.tuning ? 'Tune run in progress.'
+      : live.stopLatched ? 'Stop latched. Clear only after checking the machine.'
+      : !axis.armed ? `${axis.name} not armed.`
+      : cs.picked.length < 2 ? 'Select at least 2 gain sets.'
       : '',
   );
   // engine against engine: tune with each from the same start, then compare the results
@@ -103,8 +103,8 @@
   }
   const engineName = (id: string) => algos.find((a) => a.id === id)?.name ?? id;
   const engines = $derived(cs.mode === 'engines');
-  const blocker2 = $derived(blocker && !(engines && /^Choose at least two/.test(blocker)) ? blocker
-    : engines && cs.engines.length < 1 ? 'Choose at least one engine.' : '');
+  const blocker2 = $derived(blocker && !(engines && /^Select at least 2/.test(blocker)) ? blocker
+    : engines && cs.engines.length < 1 ? 'Select at least 1 engine.' : '');
   const moves = $derived(engines ? (cs.engines.length + 1) * 2 * (cs.repeats + 1) : cs.picked.length * 2 * (cs.repeats + 1));
   async function run() {
     if (!axis) return;
@@ -115,7 +115,7 @@
         const out = await api.headToHead(axis.name, cs.engines.map((id) => ({ algorithm: id, label: engineName(id) })), cs.repeats, confirmed);
         cs.h2h = out;
         cs.result = out.compare;
-        if (out.error && !out.compare) runError = `Head to head stopped: ${out.error}. The starting gains are back on the drive.`;
+        if (out.error && !out.compare) runError = `Engine compare stopped: ${out.error}. Original gains restored.`;
       } else {
         cs.result = await api.compare(axis.name, [...cs.picked], cs.repeats, confirmed);
       }
@@ -124,18 +124,18 @@
   }
   const tuneStep = $derived.by(() => {
     const p = axis && live.tune && !live.tune.finished ? live.tune.progress[axis.name] : undefined;
-    return p ? `${p.phase}: ${p.message}` : '';
+    return p ? `${PHASE_TEXT[p.phase] ?? p.phase}: ${progressText(p.message)}` : '';
   });
   const h2h = $derived(cs.h2h && cs.h2h.axis === axis?.name ? cs.h2h : null);
   const STATUS_TEXT: Record<string, string> = {
-    improved: 'tuned', margin_limited: 'tuned, stopped at its safety margin', no_change: 'kept the start',
+    improved: 'improved', margin_limited: 'margin limited', no_change: 'no change',
     reverted: 'gave up and went back to the start', failed: 'failed', cancelled: 'stopped', 'not run': 'not run',
   };
   const contenderOf = (c: CompareRow): Contender | undefined => h2h?.contenders.find((x) => x.backup_id === c.backup_id);
 
   const res = $derived(cs.result && cs.result.axis === axis?.name ? cs.result : null);
   // Following error cannot hear: torque noise at standstill sits next to it.
-  const ROWS = [...METRIC_ROWS.slice(0, 3), { key: 'rest_noise_pct', label: 'Noise at standstill', unit: '%', digits: 2 }, ...METRIC_ROWS.slice(3).filter((r) => r.key !== 'racking_peak')];
+  const ROWS = [...METRIC_ROWS.slice(0, 3), { key: 'rest_noise_pct', label: 'Torque noise at rest', unit: '%', digits: 2 }, ...METRIC_ROWS.slice(3).filter((r) => r.key !== 'racking_peak')];
   const first = $derived(res?.candidates[0]);
   const gainKeys = $derived.by(() => {
     if (!res) return [] as string[];
@@ -177,17 +177,17 @@
 <div class="page">
   <div class="page-head">
     <h1>Compare</h1>
-    <p>{engines ? 'Each engine tunes the axis from the same start, then every result is judged on the same test move.' : 'The same test move on each saved set of gains, back to back, scored the same way.'} The drive ends on the gains it started with.</p>
+    <p>{engines ? 'Each engine tunes from the same original gains. Results scored on the same test move.' : 'Same test move and score for each gain set, back to back.'} Original gains restored at the end.</p>
   </div>
-  <div class="seg mode" role="group" aria-label="What to compare">
-    <button aria-pressed={!engines} onclick={() => (cs.mode = 'sets')} disabled={running}>Saved gain sets</button>
-    <button aria-pressed={engines} onclick={() => (cs.mode = 'engines')} disabled={running}>Tuning engines, head to head</button>
+  <div class="seg mode" role="group" aria-label="Compare type">
+    <button aria-pressed={!engines} onclick={() => (cs.mode = 'sets')} disabled={running}>Gain sets</button>
+    <button aria-pressed={engines} onclick={() => (cs.mode = 'engines')} disabled={running}>Tuning engines</button>
   </div>
 
   {#if !live.connected}
-    <div class="empty"><p>Connect to the drives first.</p><a class="btn primary" href="#/connect">Go to Connect</a></div>
+    <div class="empty"><p>Not connected</p><a class="btn primary" href="#/connect">Open Connect</a></div>
   {:else if !axis}
-    <p class="empty">None of these drives can be tuned, so there is nothing to compare.</p>
+    <p class="empty">No tunable drive.</p>
   {:else}
     <div class="cfg">
       <section class="section">
@@ -215,16 +215,16 @@
             </label>
           {/each}
         </div>
-        <p class="small muted">Each engine runs a full normal tune of {axis.name}, starting from what is on the drive now. Then the start and every result are compared on the same test move. Choose up to {MAX_ENGINES}. Every engine's result is kept as a backup.</p>
+        <p class="small muted">One full tune run of {axis.name} per engine, from the gains on the drive. Max {MAX_ENGINES} engines. Each result is saved as a backup.</p>
         {:else}
         <div class="sets">
           <label class="set" class:on={cs.picked.includes('current')}>
             <input type="checkbox" class="ck" checked={cs.picked.includes('current')} onchange={() => toggle('current')} disabled={running} />
-            <span class="lb"><strong>On the drive now</strong><span>What {axis.name} is running with at this moment</span></span>
+            <span class="lb"><strong>On the drive</strong><span>Present gains of {axis.name}</span></span>
             <span class="save">
-              <input class="input" bind:value={saveName} placeholder="Name it, e.g. My current tune" aria-label="Name for the gains on the drive now"
+              <input class="input" bind:value={saveName} placeholder="Name" aria-label="Name for the gains on the drive"
                 onkeydown={(e) => { if (e.key === 'Enter') saveCurrent(); }} />
-              <button class="btn sm" onclick={saveCurrent} disabled={saving}>{saving ? 'Saving…' : 'Save a copy'}</button>
+              <button class="btn sm" onclick={saveCurrent} disabled={saving}>{saving ? 'Saving…' : 'Save copy'}</button>
             </span>
           </label>
           {#each shown as b (b.id)}
@@ -233,40 +233,40 @@
                 disabled={running || (!cs.picked.includes(b.id) && cs.picked.length >= MAX)} />
               <span class="lb"><strong>{b.label || b.id}</strong><span>{dateTime(b.created)}</span></span>
               <a class="dl" href={api.presetUrl(axis.name, b.id)} download="{axis.name}_{(b.label || b.id).replace(/[^A-Za-z0-9._-]+/g, '_')}.json"
-                title="Download in the file format of the LinuxCNC servo tuning tab's presets">Export</a>
+                title="LinuxCNC servo tuning tab preset format">Export</a>
             </label>
           {/each}
         </div>
         <div class="row under">
           {#if hidden > 0}<button class="link" onclick={() => (showAll = true)}>Show {hidden} automatic {hidden === 1 ? 'backup' : 'backups'}</button>{/if}
-          <button class="link" onclick={() => { importError = ''; importOpen = true; }}>Import presets from a LinuxCNC tuning tab…</button>
+          <button class="link" onclick={() => { importError = ''; importOpen = true; }}>Import LinuxCNC presets…</button>
         </div>
-        <p class="small muted">Every tune run saves the gains from before it and the gains it found, so both turn up here. Choose up to {MAX}.</p>
+        <p class="small muted">Each tune run saves its previous and its result gains here. Max {MAX} sets.</p>
         {/if}
       </section>
 
       <section class="ready">
         {#if running && engines}
-          <h2>Head to head on {axis.name}</h2>
-          <p>{live.compare?.message || live.h2h?.message || 'Starting.'}</p>
+          <h2>Engine compare: {axis.name}</h2>
+          <p>{live.compare?.message || live.h2h?.message || 'Starting'}</p>
           {#if !live.compare && tuneStep}<p class="small muted">{tuneStep}</p>{/if}
           <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={live.h2h?.of ?? 1} aria-valuenow={live.h2h?.step ?? 0}>
             <i style="width: {live.h2h?.of ? (100 * live.h2h.step) / live.h2h.of : 0}%"></i>
           </div>
-          <p class="small muted">Stop or Esc halts the move and ends the head to head. The starting gains are put back either way.</p>
+          <p class="small muted">STOP or Esc halts the move and ends the compare. Original gains restored in every case.</p>
         {:else if running}
-          <h2>Comparing on {axis.name}</h2>
-          <p>{live.compare?.message || 'Starting.'}</p>
+          <h2>Compare: {axis.name}</h2>
+          <p>{live.compare?.message || 'Starting'}</p>
           <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={live.compare?.of ?? 1} aria-valuenow={live.compare?.step ?? 0}>
             <i style="width: {live.compare?.of ? (100 * live.compare.step) / live.compare.of : 0}%"></i>
           </div>
-          <p class="small muted">Stop or Esc halts the move. The starting gains are put back either way.</p>
+          <p class="small muted">STOP or Esc halts the move. Original gains restored in every case.</p>
         {:else}
-          <h2>{blocker2 ? 'Not ready yet' : engines ? `Ready: ${cs.engines.length} ${cs.engines.length === 1 ? 'engine' : 'engines'} on ${axis.name}` : `Ready to compare ${cs.picked.length} on ${axis.name}`}</h2>
+          <h2>Compare plan: {axis.name}{blocker2 ? '' : engines ? `, ${cs.engines.length} ${cs.engines.length === 1 ? 'engine' : 'engines'}` : `, ${cs.picked.length} sets`}</h2>
           {#if blocker2}<p>{blocker2}</p>
           {:else if engines}
             <ul>
-              <li><strong>A</strong> The start (on the drive now)</li>
+              <li><strong>A</strong> Original gains</li>
               {#each cs.engines as id, i}<li><strong>{String.fromCharCode(66 + i)}</strong> {engineName(id)}</li>{/each}
             </ul>
           {:else}
@@ -274,11 +274,11 @@
               {#each cs.picked as id, i}<li><strong>{String.fromCharCode(65 + i)}</strong> {labelOf(id)}</li>{/each}
             </ul>
           {/if}
-          <label class="field rep"><span>Scored moves for each, per pass</span>
+          <label class="field rep"><span>Scored moves per set and pass</span>
             <select class="input num" bind:value={cs.repeats}>{#each [1, 2, 3, 5, 8] as n}<option value={n}>{n}</option>{/each}</select>
           </label>
-          <button class="btn primary big" onclick={() => { atMachine = false; confirmOpen = true; }} disabled={!!blocker2}>{engines ? 'Run head to head' : 'Run comparison'}</button>
-          <p class="small muted">{engines ? `${cs.engines.length} full ${cs.engines.length === 1 ? 'tune' : 'tunes'}, then two` : 'Two'} passes, in opposite order, so a warming machine does not favour whichever went first. {blocker2 ? '' : `${moves} judging moves${engines ? ' after the tunes' : ''}.`}</p>
+          <button class="btn primary big" onclick={() => { atMachine = false; confirmOpen = true; }} disabled={!!blocker2}>{engines ? 'Run engine compare' : 'Run compare'}</button>
+          <p class="small muted">{engines ? `${cs.engines.length} full tune ${cs.engines.length === 1 ? 'run' : 'runs'}, then two` : 'Two'} passes in opposite order (cancels thermal drift). {blocker2 ? '' : `${moves} test moves.`}</p>
         {/if}
         {#if runError}<p class="note error">{runError}</p>{/if}
       </section>
@@ -288,19 +288,19 @@
       <section class="section result">
         <div class="section-head">
           <h2>
-            {#if res.winner && res.clear}{res.candidates.find((c) => c.id === res.winner)?.label} follows closest
-            {:else if res.winner}Too close to call
+            {#if res.winner && res.clear}{res.candidates.find((c) => c.id === res.winner)?.label}: lowest score
+            {:else if res.winner}No clear winner
             {:else}No winner{/if}
           </h2>
           <span class="muted">{res.reason}</span>
         </div>
         {#if h2h}
-          <p class="note">Each engine tuned {res.axis} from the same start:
+          <p class="note">Tune runs on {res.axis}, same original gains:
             {#each h2h.contenders as k, i}{i ? '; ' : ' '}<strong>{k.label}</strong> {STATUS_TEXT[k.status] ?? k.status}{#if k.status === 'failed' && k.message} ({k.message}){/if}{/each}.
-            Each tune's full run is in History.</p>
+            Run records in History.</p>
           {#if h2h.error}<p class="note warn">{h2h.error}</p>{/if}
         {/if}
-        {#if res.error}<p class="note warn">The comparison stopped early: {res.error} The starting gains are back on the drive.</p>{/if}
+        {#if res.error}<p class="note warn">Compare stopped: {res.error} Original gains on the drive.</p>{/if}
         <div class="cards" style="--n: {res.candidates.length}">
           {#each res.candidates as c, i (c.id)}
             <article class="card" class:win={res.clear && res.winner === c.id} class:bad={c.verdict !== 'stable' || !!c.too_loud}>
@@ -310,15 +310,15 @@
                   <strong>{c.label}</strong>{#if contenderOf(c)}<span class="small muted">{contenderOf(c)?.profile}, {STATUS_TEXT[contenderOf(c)?.status ?? ''] ?? contenderOf(c)?.status}</span>{/if}
                   <span>
                     {#if isOnDrive(c)}<span class="tag info">on the drive</span>{/if}
-                    {#if res.clear && res.winner === c.id}<span class="tag ok">best</span>{/if}
+                    {#if res.clear && res.winner === c.id}<span class="tag ok">lowest score</span>{/if}
                     {#if c.verdict !== 'stable'}<span class="tag bad" title={c.why}>{VERDICT_TEXT[c.verdict] ?? c.verdict}</span>{/if}
-                    {#if c.too_loud}<span class="tag bad" title={c.too_loud}>too loud</span>{/if}
+                    {#if c.too_loud}<span class="tag bad" title={c.too_loud}>over noise limit</span>{/if}
                   </span>
                 </div>
                 {#if isOnDrive(c)}
-                  <span class="small muted">nothing to do</span>
+                  <span></span>
                 {:else}
-                  <button class="btn" class:primary={res.clear && res.winner === c.id} onclick={() => { keep = c; keepError = ''; keepOpen = true; }} disabled={live.tuning}>Keep this one</button>
+                  <button class="btn" class:primary={res.clear && res.winner === c.id} onclick={() => { keep = c; keepError = ''; keepOpen = true; }} disabled={live.tuning}>Write to drive</button>
                 {/if}
               </header>
               <table class="data">
@@ -339,48 +339,47 @@
                   {/each}
                 </tbody>
               </table>
-              <div class="screen trace"><TracePlot trace={c.trace ?? null} ghost={i ? first?.trace ?? null : null} {unit} caption={i ? `faint line: ${first?.label}` : ''} /></div>
+              <div class="screen trace"><TracePlot trace={c.trace ?? null} ghost={i ? first?.trace ?? null : null} {unit} ghostName="A" /></div>
             </article>
           {/each}
         </div>
-        <p class="small muted">Lower is better for score and following error. Means of {res.candidates[0].n} scored moves each; ± is the move-to-move scatter of the score. Percentages are against A.{#if res.noise_limit_pct != null} A set noisier at standstill than {trim(res.noise_limit_pct, 2)} % cannot win (the quietest set had {trim(res.reference_noise_pct ?? 0, 2)} %).{/if} Nothing above a few hundred hertz is heard, so listen to the winner before you trust it.{#if res.files} Moves saved in <code>{res.files}</code>.{/if}</p>
+        <p class="small muted">Mean of {res.candidates[0].n} scored moves. ± = move-to-move scatter of the score. Percentages relative to A.{#if res.noise_limit_pct != null} Torque noise limit at rest {trim(res.noise_limit_pct, 2)} %, reference {trim(res.reference_noise_pct ?? 0, 2)} %.{/if} Noise above 500 Hz is not measured: check by ear before keeping a set.{#if res.files} Captures: <code>{res.files}</code>.{/if}</p>
       </section>
     {/if}
   {/if}
 </div>
 
-<Dialog bind:open={confirmOpen} title="{axis?.name} is about to move">
+<Dialog bind:open={confirmOpen} title="Run compare: {axis?.name} moves">
   {#if engines}
-  <p>{axis?.name} is tuned {cs.engines.length} {cs.engines.length === 1 ? 'time' : 'times'}, once by each engine, each time starting from the gains on the drive now. Each tune moves the axis like a normal tune run and writes gains as it goes.</p>
-  <p>Then:</p>
+  <p>{cs.engines.length} full tune {cs.engines.length === 1 ? 'run' : 'runs'} on {axis?.name}, one per engine, each from the gains on the drive. Each run moves the axis and writes gains.</p>
   {/if}
-  <p>{axis?.name} makes its test move{#if stim?.stroke} (+{trim(stim.stroke, 3)} {unitLabel(unit)} and back){/if} {moves} times, from where it is armed now, staying within its travel window.</p>
+  <p>{engines ? 'Then the' : 'The'} test move of {axis?.name}{#if stim?.stroke} (+{trim(stim.stroke, 3)} {unitLabel(unit)} and back){/if} runs {moves} times from the armed position, inside the travel window.</p>
   <ul class="facts">
-    <li>Each gain set is written to the drive in turn, measured, and replaced by the next.</li>
-    <li>At the end, or on Stop, or on an error, the gains the drive has now are put back.</li>
-    <li>A set that rings or trips the following-error limit stops the comparison.</li>
+    <li>Each gain set is written to the drive in turn and measured.</li>
+    <li>The present gains are restored at the end, on STOP and on an error.</li>
+    <li>Ringing or a following error trip ends the compare.</li>
   </ul>
-  <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> I am at the machine, the path is clear, and I can reach the E-stop.</label>
+  <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> At the machine, path clear, E-stop within reach.</label>
   {#snippet footer()}
     <button class="btn" onclick={() => (confirmOpen = false)}>Back</button>
-    <button class="btn primary big" onclick={run} disabled={!atMachine}>Start: {axis?.name} moves now</button>
+    <button class="btn primary big" onclick={run} disabled={!atMachine}>Start motion</button>
   {/snippet}
 </Dialog>
 
-<Dialog bind:open={keepOpen} title="Keep “{keep?.label}” on {axis?.name}?">
-  <p>These gains are written to the drive, which stores them. What is on the drive now is backed up first, so you can come back to it from this list.</p>
+<Dialog bind:open={keepOpen} title="Write “{keep?.label}” to {axis?.name}">
+  <p>Stored in the drive's EEPROM. Backup of the present gains saved first and added to this list.</p>
   {#if keepError}<p class="note error">{keepError}</p>{/if}
   {#snippet footer()}
     <button class="btn" onclick={() => (keepOpen = false)} disabled={keeping}>Back</button>
-    <button class="btn primary" onclick={doKeep} disabled={keeping}>{keeping ? 'Writing…' : 'Keep this one'}</button>
+    <button class="btn primary" onclick={doKeep} disabled={keeping}>{keeping ? 'Writing…' : 'Write to drive'}</button>
   {/snippet}
 </Dialog>
 
-<Dialog bind:open={importOpen} title="Import tuning-tab presets for {axis?.name}">
-  <p>Reads presets saved by the LinuxCNC servo tuning tab so they can be compared here. Give one preset file, or the folder for this axis. The files are only read.</p>
+<Dialog bind:open={importOpen} title="Import LinuxCNC presets for {axis?.name}">
+  <p>Preset file, or folder of this axis, from the LinuxCNC servo tuning tab. Read only.</p>
   <label class="field"><span>Path on this PC</span>
     <input class="input num" style="text-align:left" bind:value={importPath} spellcheck="false"
-      placeholder="/home/you/linuxcnc/configs/mill/config/tuning/presets/{axis?.name}"
+      placeholder="/home/user/linuxcnc/configs/mill/config/tuning/presets/{axis?.name}"
       onkeydown={(e) => { if (e.key === 'Enter' && importPath.trim()) importPresets(); }} />
   </label>
   {#if importError}<p class="note error">{importError}</p>{/if}
@@ -437,7 +436,7 @@
   .card .v { font-size: 15px; }
   .card tr.top .v { font-weight: 700; color: var(--green); }
   .card tr.loud .v { font-weight: 700; color: var(--stop, #cc2a1e); }
-  .card .d { width: 64px; color: var(--ink-3); font-size: 12.5px; }
+  .card .d { width: 64px; white-space: nowrap; color: var(--ink-3); font-size: 12.5px; }
   .card .pm { color: var(--ink-3); font-size: 12px; font-weight: 400; margin-left: 4px; }
   .card tr.gain td { color: var(--ink-2); }
   .trace { height: 190px; }

@@ -26,7 +26,7 @@ const { chromium } = require('playwright');
   await p.waitForTimeout(25000); await p.screenshot({ path: 'tune-running.png' });
   for (let i=0;i<60;i++){ const s = JSON.parse((await api('GET','/api/status'))[1]); if(!s.tune.running) break; await p.waitForTimeout(5000);}
   await p.waitForTimeout(1500); await p.screenshot({ path: 'tune-done.png', fullPage:true });
-  await p.click('nav >> text=Runs'); await p.waitForTimeout(1500); await p.screenshot({ path: 'runs.png' });
+  await p.click('nav >> text=History'); await p.waitForTimeout(1500); await p.screenshot({ path: 'runs.png' });
   await p.click('nav >> text=Limits'); await p.waitForTimeout(1000); await p.screenshot({ path: 'limits.png' });
   console.log('status', (await api('GET','/api/status'))[1].slice(0,400));
   console.log('ERRS', errs.slice(0,20));

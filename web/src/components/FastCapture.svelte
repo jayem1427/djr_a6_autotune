@@ -26,11 +26,11 @@
   const min = $derived(Math.max(0, ...drives.map((d) => d.min_cycle_us ?? 0)));
   const allowed = (c: number) => c >= min && c < normal;
   const blocker = $derived(
-    !live.connected ? 'Not connected.'
-      : live.tuning ? 'A tune run is in progress.'
-      : live.stopLatched ? 'Stop is latched.'
-      : live.axes.some((a) => a.armed || a.enabled) ? 'Disarm every axis first.'
-      : !allowed(cycle) ? `${cycle} µs is not available.` : '',
+    !live.connected ? 'Not connected'
+      : live.tuning ? 'Tune run in progress'
+      : live.stopLatched ? 'Stop latched'
+      : live.axes.some((a) => a.armed || a.enabled) ? 'All axes must be disarmed'
+      : !allowed(cycle) ? `${cycle} µs not available` : '',
   );
   $effect(() => { if (live.stopLatched) atMachine = false; });
 
@@ -51,7 +51,7 @@
 <section class="fast">
   <div class="fhead">
     <h2>Fast capture, {axis}</h2>
-    <button class="btn" onclick={onclose} disabled={running}>Back to the parameters</button>
+    <button class="btn" onclick={onclose} disabled={running}>Close</button>
   </div>
   <div class="cols">
     <div class="set">
@@ -72,13 +72,14 @@
         <div class="seg" role="group" aria-labelledby="fc-cycle">
           {#each [500, 250] as c}<button class="num" aria-pressed={cycle === c} disabled={running || !allowed(c)} onclick={() => (cycle = c)}>{c} &micro;s</button>{/each}
         </div>
-        <span class="small muted">shows up to {trim(500 / cycle, 0)} kHz</span>
+        <span class="small muted">range to {trim(500 / cycle, 0)} kHz</span>
       </div>
-      <p>The bus reopens at {cycle} &micro;s for the travel check and one test move on {axis}. No gains are written.</p>
+      <p>Bus reopened at {cycle} &micro;s. Travel check and one test move on {axis}. No gains written.</p>
       <p>Diagnosis only: gains may not transfer to {trim(normal, 0)} &micro;s.</p>
-      {#if vertical}<p class="note warn">{axis} is vertical and is switched off at the end: its brake has to hold it.</p>{/if}
-      <label class="check"><input type="checkbox" bind:checked={atMachine} disabled={running} /> I am at the machine, the path is clear, and I can reach the E-stop.</label>
-      <button class="btn primary big" onclick={start} disabled={running || !atMachine || !!blocker}>{running ? 'Running' : `Start: ${axis} moves now`}</button>
+      {#if vertical}<p class="note warn">{axis} is vertical and is switched off at the end: the brake must hold it.</p>{/if}
+      <label class="check"><input type="checkbox" bind:checked={atMachine} disabled={running} /> At the machine, path clear, E-stop within reach.</label>
+      <button class="btn primary big" onclick={start} disabled={running || !atMachine || !!blocker}>{running ? 'Running…' : 'Start capture'}</button>
+      {#if !running}<p class="small">Motion starts immediately: {axis}.</p>{/if}
       {#if running && live.fastCapture}<p class="small"><span class="num">{live.fastCapture.step}/{live.fastCapture.of}</span> {live.fastCapture.message.replace(' us', ' µs')}</p>
       {:else if !running && blocker}<p class="small muted">{blocker}</p>{/if}
       {#if error}<p class="note error">{error}</p>{/if}
@@ -101,7 +102,7 @@
             <div class="chead">
               <strong>{g.label}</strong>
               <span class="small">
-                {#if s.peak}above {trim(r.normal_nyquist_hz, 0)} Hz: <b class="num">{trim(s.peak.freq_hz, 0)}</b> Hz, <b class="num">{trim(s.peak.amp * (torque ? 1 : 1000), 3)}</b> {torque ? '%' : errUnit(r.unit)}, <b class="num">{trim(s.peak.prominence, 0)}</b>&times; the floor
+                {#if s.peak}above {trim(r.normal_nyquist_hz, 0)} Hz: <b class="num">{trim(s.peak.freq_hz, 0)}</b> Hz, <b class="num">{trim(s.peak.amp * (torque ? 1 : 1000), 3)}</b> {torque ? '%' : errUnit(r.unit)}, <b class="num">{trim(s.peak.prominence, 0)}</b>&times; floor
                 {:else}no peak above {trim(r.normal_nyquist_hz, 0)} Hz{/if}
               </span>
             </div>

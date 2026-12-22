@@ -6,8 +6,8 @@
   import { errUnit, trim, unitLabel } from '../lib/fmt';
   import type { Trace, Unit } from '../lib/types';
 
-  let { trace, ghost = null, unit = 'mm', caption = '' }: {
-    trace: Trace | null; ghost?: Trace | null; unit?: Unit; caption?: string;
+  let { trace, ghost = null, unit = 'mm', caption = '', ghostName = 'baseline' }: {
+    trace: Trace | null; ghost?: Trace | null; unit?: Unit; caption?: string; ghostName?: string;
   } = $props();
 
   const NX = 10, NY = 8;
@@ -16,7 +16,7 @@
     const b = { x: 10, y: 28, w: w - 20, h: h - 28 - 24 };
     graticule(ctx, b, NX, NY);
     if (!trace || !trace.ferr?.length) {
-      text(ctx, 'No trace yet', b.x + b.w / 2, b.y + b.h / 2, C.dim, FONT(13), 'center', 'middle');
+      text(ctx, 'No data', b.x + b.w / 2, b.y + b.h / 2, C.dim, FONT(13), 'center', 'middle');
       return;
     }
     const div = b.h / NY;
@@ -67,7 +67,7 @@
     const total = n * trace.dt;
     text(ctx, '0 s', b.x, h - 7, C.dim, FONT(11));
     text(ctx, `${trim(total, 2)} s`, b.x + b.w, h - 7, C.dim, FONT(11), 'right');
-    if (ghost) text(ctx, 'faint line: baseline error', b.x + b.w / 2, h - 7, C.dim, FONT(11), 'center');
+    if (ghost) text(ctx, `faint: ${ghostName} error`, b.x + b.w / 2, h - 7, C.dim, FONT(11), 'center');
   }
 </script>
 

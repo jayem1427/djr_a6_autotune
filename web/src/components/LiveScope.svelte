@@ -62,9 +62,9 @@
       line(ctx, box, n, (i) => at(buf.cmd, i), Y, C.ch1, 1.4);
       line(ctx, box, n, (i) => { const c = at(buf.cmd, i); return c - (c - at(buf.pos, i)) * M; }, Y, C.ch4, 1.4);
       lx += chLabel(ctx, lx, 17, 'CMD', `${trim(s, 6)} ${unit}/div`, C.ch1);
-      lx += chLabel(ctx, lx, 17, 'ACT', M > 1 ? `gap ×${trim(M, 0)}` : 'true scale', C.ch4);
+      lx += chLabel(ctx, lx, 17, 'ACT', M > 1 ? `error ×${trim(M, 0)}` : 'true scale', C.ch4);
     } else {
-      text(ctx, buf && !buf.hasCmd ? 'This service does not send position' : 'Waiting for the axis', posBox.x + posBox.w / 2, posBox.y + posBox.h / 2, C.dim, FONT(13), 'center', 'middle');
+      text(ctx, buf && !buf.hasCmd ? 'Position not available' : 'No data', posBox.x + posBox.w / 2, posBox.y + posBox.h / 2, C.dim, FONT(13), 'center', 'middle');
     }
 
     const strip = (box: typeof errBox, ring: { n: number; at(i: number): number } | undefined, k: number, name: string, u: string, color: string) => {

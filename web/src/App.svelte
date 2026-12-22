@@ -12,8 +12,7 @@
   import Runs from './screens/Runs.svelte';
   import Compare from './screens/Compare.svelte';
 
-  // The three steps are the whole first-time path, in order. The tools are
-  // there when you want them and never in the way.
+  // The three steps are the first-time path, in order. The tools stand apart.
   const ROUTES = [
     { id: 'connect', label: 'Connect', view: Connect, step: 1 },
     { id: 'setup', label: 'Set up', view: Setup, step: 2 },
@@ -40,7 +39,7 @@
 
   const bus = $derived(live.status?.bus);
   const jit = $derived(bus ? jitterLevel(bus.jitter_us_max, bus.cycle_us) : 'ok');
-  const fallback = $derived(live.status?.fallback ? live.status.fallback_reason || 'The real-time core is not loaded.' : '');
+  const fallback = $derived(live.status?.fallback ? live.status.fallback_reason || 'Real-time core not loaded.' : '');
   let fallbackSeen = $state('');
   const alarms = $derived(live.status?.alarms ?? []);
   // Drives in alarm, except the one the stop bar already names: none can be switched on until reset.
@@ -88,7 +87,7 @@
         <a href="#/{r.id}" aria-current={r.id === route.id ? 'page' : undefined} class:done={done(r.id)}>
           <span class="n num" aria-hidden="true">{#if done(r.id)}<svg viewBox="0 0 12 12" width="12" height="12"><path d="M2 6.5 5 9.5 10 3" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>{:else}{r.step}{/if}</span>
           {r.label}
-          {#if r.id === 'tune' && live.tuning}<span class="dot" title="A run is in progress"></span>{/if}
+          {#if r.id === 'tune' && live.tuning}<span class="dot" title="Run in progress"></span>{/if}
         </a>
       {/each}
     </nav>
@@ -99,26 +98,26 @@
     </nav>
     <div class="bus">
       {#if !live.wsUp}
-        <span class="tag bad">Server not answering</span>
+        <span class="tag bad">No server</span>
       {:else if live.connected && bus}
         <details class="chip" bind:this={chip} class:trouble={!bus.in_op || !bus.wkc_ok || jit === 'bad'}>
           <summary title="Connection details">
             <span class="lamp green" class:on={bus.in_op && bus.wkc_ok}></span>
             <span>{live.axes.length} {live.axes.length === 1 ? 'drive' : 'drives'}</span>
-            {#if live.status?.replay}<span class="tag" title="Tuning runs recorded on a real mill. Nothing moves.">replay</span>
-            {:else if live.status?.sim}<span class="tag" title="Simulated drives. Nothing moves.">simulator</span>{/if}
+            {#if live.status?.replay}<span class="tag" title="Runs recorded on a mill. No motion.">replay</span>
+            {:else if live.status?.sim}<span class="tag" title="Simulated drives. No motion.">simulator</span>{/if}
             {#if !bus.in_op}<span class="tag bad">offline</span>{/if}
-            {#if bus.realtime === false}<span class="tag warn" title="The cycle loop is not running with real-time scheduling, so timing is not guaranteed.">not real-time</span>{/if}
-            {#if jit !== 'ok'}<span class="tag {jit}" title={jit === 'warn' ? 'The worst cycle was late by over a quarter of the cycle time.' : 'The worst cycle was late by over half the cycle time: cycles are being missed.'}>timing {trim(bus.jitter_us_max, 0)} &micro;s</span>{/if}
+            {#if bus.realtime === false}<span class="tag warn" title="Cycle loop without real-time scheduling. Timing not guaranteed.">not real-time</span>{/if}
+            {#if jit !== 'ok'}<span class="tag {jit}" title={jit === 'warn' ? 'Worst cycle late by more than 25 % of the cycle time' : 'Worst cycle late by more than 50 % of the cycle time: cycles missed'}>timing {trim(bus.jitter_us_max, 0)} &micro;s</span>{/if}
           </summary>
           <dl class="pop">
-            <dt>Network card</dt><dd class="num">{live.status?.interface}</dd>
+            <dt>Interface</dt><dd class="num">{live.status?.interface}</dd>
             <dt>State</dt><dd class:bad={!bus.in_op}>{bus.in_op ? 'OP' : 'not in OP'}</dd>
             <dt>Cycle</dt><dd class="num">{trim(bus.cycle_us, 0)} &micro;s</dd>
             <dt>Jitter, worst</dt><dd class="num {jit}">{num(bus.jitter_us_max, 1)} &micro;s</dd>
             <dt>Jitter, RMS</dt><dd class="num">{num(bus.jitter_us_rms, 1)} &micro;s</dd>
-            <dt>Working counter</dt><dd class:bad={!bus.wkc_ok}>{bus.wkc_ok ? 'OK' : 'wrong'}</dd>
-            <dt>Mode</dt><dd>{live.status?.replay ? 'Replay of recorded runs' : live.status?.sim ? (live.status?.fallback ? 'Simulator, no real-time core' : 'Simulator') : 'Hardware'}</dd>
+            <dt>Working counter</dt><dd class:bad={!bus.wkc_ok}>{bus.wkc_ok ? 'OK' : 'mismatch'}</dd>
+            <dt>Mode</dt><dd>{live.status?.replay ? 'Replay' : live.status?.sim ? (live.status?.fallback ? 'Simulator, no real-time core' : 'Simulator') : 'Hardware'}</dd>
           </dl>
         </details>
       {:else}
@@ -126,7 +125,7 @@
       {/if}
     </div>
     <button class="stop" class:idle={!live.connected && !live.capturing} onclick={() => live.stop()} aria-keyshortcuts="Escape"
-      title="Stop every axis, switch the drives off, end any run (Esc). The machine's E-stop is still the real stop.">
+      title="Halt every axis, switch the drives off, end any run (Esc). Not a replacement for the machine's E-stop.">
       <span class="stop-main">STOP</span>
       <span class="stop-sub">all axes off</span>
       <kbd>Esc</kbd>
@@ -138,27 +137,27 @@
   <!-- START test-branch banner (REVERT: delete this block when mill-test is merged into main) -->
   <div class="notice" role="status">
     <strong>Test branch.</strong>
-    <span>Untested on real drives. jonathan tests it first. Keep a hand on the E-stop.</span>
+    <span>Untested on real drives. First machine test: jonathan. E-stop within reach at all times.</span>
   </div>
   <!-- END test-branch banner -->
 
   {#if !live.wsUp && live.everUp}
     <div class="banner warn" role="status">
-      <strong>Lost contact with the DJR A6 Autotune server.</strong>
-      <span>Values on screen are stale. Trying again every few seconds. If an axis is moving, use the machine's E-stop.</span>
+      <strong>Server connection lost.</strong>
+      <span>Values on screen are stale. Reconnecting. If an axis is moving, use the machine's E-stop.</span>
     </div>
   {/if}
   {#if live.status?.replay}
     <div class="notice replay" role="status">
       <strong>Replay.</strong>
-      <span>Runs recorded on a real mill. The live readouts and scope are simulated. Nothing moves.</span>
+      <span>Runs recorded on a mill. Live readouts and scope are simulated. No motion.</span>
     </div>
   {/if}
   {#if fallback && fallbackSeen !== fallback}
     <div class="notice" role="status">
       <strong>Simulator only.</strong>
-      <span>The real-time core is not loaded, so real drives cannot be opened from this session.</span>
-      <details><summary>Why</summary><p>{fallback}</p></details>
+      <span>Real-time core not loaded. Real drives cannot be opened in this session.</span>
+      <details><summary>Cause</summary><p>{fallback}</p></details>
       <span class="spacer"></span>
       <button class="btn sm quiet" onclick={() => (fallbackSeen = fallback)}>Dismiss</button>
     </div>
@@ -174,7 +173,7 @@
     <div class="banner stopped" role="alert">
       <span class="hazard" aria-hidden="true"></span>
       <strong>Stop latched: {stopReason(bus?.stop_reason, alarms)}.</strong>
-      <span>Nothing moves until you clear it. Check the machine first. Clear stop also resets a drive in alarm.</span>
+      <span>No motion until cleared. Clear only after checking the machine. Clear stop also resets a drive in alarm.</span>
       <span class="spacer"></span>
       <button class="btn" onclick={() => live.clearStop()}>Clear stop</button>
     </div>
@@ -184,10 +183,10 @@
       <div class="alarm-text">
         {#each alarmGroups(idleAlarms) as g (g.who)}
           <span><strong>{g.who} in alarm:</strong> {g.what}.</span>
-          {#if g.hint}<details><summary>What it means</summary><p>{g.hint}</p></details>{/if}
+          {#if g.hint}<details><summary>Details</summary><p>{g.hint}</p></details>{/if}
         {/each}
         {#if live.alarmError}<span class="err">{live.alarmError}</span>{/if}
-        {#if idleAlarms.length}<span class="hint">No switching on until reset. Arming resets too.</span>{/if}
+        {#if idleAlarms.length}<span class="hint">Drive stays off until reset. Arming also resets.</span>{/if}
       </div>
       <span class="spacer"></span>
       {#if idleAlarms.length}
@@ -199,13 +198,13 @@
   {/if}
   {#if looseTiming && !timingHidden && bus}
     <div class="notice timing" role="status">
-      <strong>Timing too loose.</strong>
-      <span>A {trim(bus.cycle_us, 0)} &micro;s cycle ran up to {trim(bus.jitter_us_max, 0)} &micro;s late{bus.realtime === false ? ', without real-time scheduling' : ''}. Drives can drop out with a sync alarm.</span>
+      <strong>Cycle jitter too high.</strong>
+      <span>Cycle {trim(bus.cycle_us, 0)} &micro;s, worst jitter {trim(bus.jitter_us_max, 0)} &micro;s{bus.realtime === false ? ', no real-time scheduling' : ''}. Drives can drop out with a sync alarm.</span>
       <details>
-        <summary>How to fix</summary>
+        <summary>Remedy</summary>
         <p>
-          Give the app real-time permissions (<a href={PERMISSIONS_URL} target="_blank" rel="noreferrer">docs/PERMISSIONS.md</a>),
-          or set a 2000 &micro;s bus cycle in Set up.{bus.realtime_note ? ` The core says: ${bus.realtime_note}.` : ''}
+          Grant real-time permissions (<a href={PERMISSIONS_URL} target="_blank" rel="noreferrer">docs/PERMISSIONS.md</a>),
+          or set the bus cycle to 2000 &micro;s in Set up.{bus.realtime_note ? ` Core: ${bus.realtime_note}.` : ''}
         </p>
       </details>
       <span class="spacer"></span>

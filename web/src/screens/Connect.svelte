@@ -124,7 +124,7 @@
             return;
           }
           log.push({ name: i.name, description: i.description, error: false,
-            result: found.length ? `${found.length} EtherCAT ${found.length === 1 ? 'device' : 'devices'}, none of them a servo drive` : 'nothing answered' });
+            result: found.length ? `${found.length} EtherCAT ${found.length === 1 ? 'device' : 'devices'}, no servo drive` : 'no response' });
         } catch (e) {
           log.push({ name: i.name, description: i.description, error: true, result: msg(e) });
         }
@@ -202,78 +202,78 @@
         <path d="M100 33 H116" /><rect x="116" y="8" width="26" height="48" rx="2" /><path d="M142 33 H158" /><rect x="158" y="8" width="26" height="48" rx="2" />
         <path d="M184 33 H200" stroke-dasharray="3 4" /><text x="24" y="38" text-anchor="middle">PC</text>
       </svg>
-      <h1>Find your drives</h1>
+      <h1>Drives</h1>
       {#if blocked && handover?.holder === 'linuxcnc'}
-        <p class="lede">LinuxCNC is using the drives.</p>
-        <p class="note warn left"><strong>Close LinuxCNC first.</strong> This page notices when it is gone.</p>
+        <p class="lede">Bus in use by LinuxCNC.</p>
+        <p class="note warn left"><strong>Close LinuxCNC to continue.</strong> Detected automatically.</p>
       {:else if blocked}
-        <p class="lede">LinuxCNC's EtherCAT master still holds the drives' network port.</p>
+        <p class="lede">Network port held by LinuxCNC's EtherCAT master.</p>
         {#if handover?.installed}
           <div class="row center">
             <button class="btn primary big" onclick={takeBus} disabled={!!handing || scanning}>
-              {handing === 'take' ? 'Taking the bus…' : 'Take the bus'}
+              {handing === 'take' ? 'Taking bus…' : 'Take bus'}
             </button>
           </div>
-          <p class="small muted">Stops LinuxCNC's EtherCAT master. Nothing moves. Give it back here before you start LinuxCNC again.</p>
+          <p class="small muted">Stops LinuxCNC's EtherCAT master. No motion. Release the bus here before starting LinuxCNC.</p>
         {:else}
-          <p class="note warn left">{handover?.setup_hint} Until then, stop the master in a terminal: <span class="num">sudo systemctl stop ethercat</span></p>
+          <p class="note warn left">{handover?.setup_hint} To stop the master in a terminal: <span class="num">sudo systemctl stop ethercat</span></p>
         {/if}
       {:else}
-        <p class="lede">Plug this PC into the first drive and switch the drives on.{#if !shared}{' '}Close LinuxCNC first.{/if}</p>
+        <p class="lede">Connect this PC to the first drive's IN port and switch the drives on.{#if !shared}{' '}Close LinuxCNC first.{/if}</p>
         <div class="row center">
           <button class="btn primary big" onclick={find} disabled={scanning || working || !interfaces.length || !!handing}>
-            {scanning ? `Looking on ${looking}…` : working ? 'Connecting…' : tried.length || scanError ? 'Look again' : 'Find drives'}
+            {scanning ? `Scanning ${looking}…` : working ? 'Connecting…' : tried.length || scanError ? 'Rescan' : 'Scan for drives'}
           </button>
         </div>
       {/if}
       {#if handoverError}<p class="note error left">{handoverError}</p>{/if}
       {#if givenBack && handover?.holder !== 'free'}
-        <p class="note ok left">The bus is back with LinuxCNC's EtherCAT master. Start LinuxCNC and home before you trust positions.</p>
+        <p class="note ok left">Bus released to LinuxCNC's EtherCAT master. Home all axes in LinuxCNC: positions are not valid until homed.</p>
       {/if}
       {#if sim && real.length}
-        <button class="link" onclick={useSim} disabled={scanning}>No hardware here? Try it on the simulator</button>
+        <button class="link" onclick={useSim} disabled={scanning}>Open simulator</button>
       {/if}
       {#if shared && handover?.holder === 'free' && handover?.installed}
         <button class="link" onclick={giveBus} disabled={!!handing || scanning}>
-          {handing === 'give' ? 'Giving the bus back…' : 'Done here? Give the bus back to LinuxCNC'}
+          {handing === 'give' ? 'Releasing bus…' : 'Release bus to LinuxCNC'}
         </button>
       {/if}
 
       {#if slaves && !slaves.length && !tried.length}
-        <p class="note warn left">Nothing answered on {selected}. Check drive power, the cable to the first drive's IN port, and the network card.</p>
+        <p class="note warn left">No response on {selected}. Check drive power, the cable to the first drive's IN port, and the interface.</p>
       {/if}
       {#if scanError}<p class="note error left">{scanError}</p>{/if}
       {#if tried.length}
         <div class="note warn left">
           <div>
-            <strong>No drives found.</strong>
+            <strong>No drives found</strong>
             <ul class="tried">
               {#each tried as t}<li><span class="num">{t.name}</span> <span class="muted">{t.description}</span>: <span class:err={t.error}>{t.result}</span></li>{/each}
             </ul>
-            <p>Check drive power, the cable to the first drive's IN port, and that no other EtherCAT master is using the card.</p>
+            <p>Check drive power, the cable to the first drive's IN port, and that no other EtherCAT master is using the interface.</p>
           </div>
         </div>
       {/if}
 
       <details class="chooser" bind:open={chooserOpen}>
-        <summary>Choose the network card yourself</summary>
+        <summary>Select interface</summary>
         <div class="ifs" role="radiogroup" aria-label="Network interface">
           {#each interfaces as i (i.name)}
             <label class="if" class:on={selected === i.name}>
               <input type="radio" name="iface" value={i.name} bind:group={selected} />
               <span class="nm num">{i.name}</span>
               <span class="ds">{i.description}</span>
-              <span class="mac num">{i.is_sim ? 'no hardware, nothing moves' : i.mac}</span>
+              <span class="mac num">{i.is_sim ? 'no hardware, no motion' : i.mac}</span>
             </label>
           {/each}
         </div>
-        <button class="btn" onclick={scan} disabled={!selected || scanning}>{scanning ? 'Looking…' : 'Look on this card'}</button>
+        <button class="btn" onclick={scan} disabled={!selected || scanning}>{scanning ? 'Scanning…' : 'Scan interface'}</button>
       </details>
 
       {#if sysTodo.length}
         <details class="chooser syscheck" open={syscheck?.worst === 'fail'}>
           <summary class:bad={syscheck?.worst === 'fail'}>
-            {syscheck?.worst === 'fail' ? 'This PC is not set up for real drives' : `This PC: ${sysTodo.length} ${sysTodo.length === 1 ? 'note' : 'notes'}`}
+            {syscheck?.worst === 'fail' ? 'System check: not ready for real drives' : `System check: ${sysTodo.length} ${sysTodo.length === 1 ? 'note' : 'notes'}`}
           </summary>
           <ul class="checks">
             {#each sysTodo as c (c.id)}
@@ -286,7 +286,7 @@
               </li>
             {/each}
           </ul>
-          <button class="link" onclick={refreshSyscheck}>Check again</button>
+          <button class="link" onclick={refreshSyscheck}>Repeat check</button>
         </details>
       {/if}
     </div>
@@ -294,14 +294,14 @@
     <div class="page-head found">
       <div>
         <h1>
-          {#if live.connected}Connected to {live.axes.length} {live.axes.length === 1 ? 'drive' : 'drives'}
-          {:else}Found {drives.length} {drives.length === 1 ? 'drive' : 'drives'}{/if}
+          {#if live.connected}{live.axes.length} {live.axes.length === 1 ? 'drive' : 'drives'} connected
+          {:else}{drives.length} {drives.length === 1 ? 'drive' : 'drives'} found{/if}
         </h1>
         <p>
           {#if live.connected}
-            {#if live.status?.replay}Recorded runs. Nothing moves.{:else if live.status?.sim}Simulated drives. Nothing moves.{:else}Online and idle.{/if}
+            {#if live.status?.replay}Recorded runs. No motion.{:else if live.status?.sim}Simulated drives. No motion.{:else}Online, drives off.{/if}
           {:else}
-            On <span class="num">{selected}</span>{#if interfaces.find((i) => i.name === selected)?.description}, {interfaces.find((i) => i.name === selected)?.description}{/if}. Shown in the order the cable visits them.
+            Interface <span class="num">{selected}</span>{#if interfaces.find((i) => i.name === selected)?.description}, {interfaces.find((i) => i.name === selected)?.description}{/if}. Bus order.
           {/if}
         </p>
       </div>
@@ -309,22 +309,22 @@
       {#if live.connected}
         {#if shared && handover?.installed && !live.status?.sim}
           <button class="btn" onclick={giveBus} disabled={working || live.tuning || !!handing || live.axes.some((a) => a.armed)}
-            title={live.axes.some((a) => a.armed) ? 'Disarm every axis first' : "Disconnects, then starts LinuxCNC's EtherCAT master again"}>
-            {handing === 'give' ? 'Giving back…' : 'Give back to LinuxCNC'}
+            title={live.axes.some((a) => a.armed) ? 'Disarm all axes to release the bus' : "Disconnects and starts LinuxCNC's EtherCAT master"}>
+            {handing === 'give' ? 'Releasing bus…' : 'Release bus to LinuxCNC'}
           </button>
         {/if}
-        <button class="btn" onclick={disconnect} disabled={working || live.tuning} title="Disables every drive and lets go of the network card">Disconnect</button>
+        <button class="btn" onclick={disconnect} disabled={working || live.tuning} title="Switches every drive off and closes the interface">Disconnect</button>
         {#if setUp}
           <a class="btn" href="#/setup">Set up</a>
-          <a class="btn primary big" href="#/tune">Continue to tune</a>
+          <a class="btn primary big" href="#/tune">Open Tune</a>
         {:else}
-          <a class="btn primary big" href="#/setup">Continue to set up</a>
+          <a class="btn primary big" href="#/setup">Open Set up</a>
         {/if}
       {:else}
         {#if shared && handover?.installed && handover?.holder === 'free' && !interfaces.find((i) => i.name === selected)?.is_sim}
-          <button class="btn" onclick={giveBus} disabled={working || !!handing}>{handing === 'give' ? 'Giving back…' : 'Give back to LinuxCNC'}</button>
+          <button class="btn" onclick={giveBus} disabled={working || !!handing}>{handing === 'give' ? 'Releasing bus…' : 'Release bus to LinuxCNC'}</button>
         {/if}
-        <button class="btn" onclick={startOver} disabled={working}>Look somewhere else</button>
+        <button class="btn" onclick={startOver} disabled={working}>New scan</button>
         <button class="btn primary big" onclick={connect} disabled={working || !selected || (slaves !== null && !drives.length)}>
           {working ? 'Connecting…' : 'Connect'}
         </button>
@@ -333,7 +333,7 @@
     {#if connectError}<p class="note error gap">{connectError}</p>{/if}
     {#if handoverError}<p class="note error gap">{handoverError}</p>{/if}
     {#if !live.connected}
-      <p class="small muted gap">Connecting enables no drive and changes no setting.</p>
+      <p class="small muted gap">Connecting does not enable a drive or change a parameter.</p>
     {/if}
 
     <div class="rail">
@@ -356,11 +356,11 @@
           <div class="nm">{s.name ?? 'Drive'}</div>
           {#if s.profile_id === 'a6ec' || (s.profile_id && s.profile_id !== 'generic-cia402')}
             <div class="prof">{s.profile_name ?? s.profile_id}</div>
-            {#if s.tunable === false}<div class="prof warn">Jog and watch only.</div>{/if}
+            {#if s.tunable === false}<div class="prof warn">Jog and monitor only.</div>{/if}
           {:else if s.profile_id === 'generic-cia402'}
-            <div class="prof warn">Unknown servo drive. Jog and watch only.</div>
+            <div class="prof warn">Unknown servo drive. Jog and monitor only.</div>
           {:else if slaves}
-            <div class="prof warn">Not a servo drive. Left alone.</div>
+            <div class="prof warn">Not a servo drive, not used.</div>
           {/if}
           {#if showIds && s.vendor_id !== undefined}
             <dl class="num">
@@ -372,15 +372,15 @@
             </dl>
           {/if}
           <footer>
-            {#if ax}Axis <strong>{ax}</strong>{:else if s.profile_id}<span class="muted">No axis yet</span>{:else}<span class="muted">Not used</span>{/if}
+            {#if ax}Axis <strong>{ax}</strong>{:else if s.profile_id}<span class="muted">No axis</span>{:else}<span class="muted">Not used</span>{/if}
           </footer>
         </article>
       {/each}
     </div>
     <p class="small muted under">
-      {#if !live.connected && drives.length}Axis letters are a guess. Change them in Set up.{/if}
+      {#if !live.connected && drives.length}Axis letters are provisional. Assign them in Set up.{/if}
       {#if slaves?.some((s) => s.vendor_id !== undefined)}
-        <button class="link inline" onclick={() => (showIds = !showIds)}>{showIds ? 'Hide hardware details' : 'Show hardware details'}</button>
+        <button class="link inline" onclick={() => (showIds = !showIds)}>{showIds ? 'Hide hardware IDs' : 'Show hardware IDs'}</button>
       {/if}
     </p>
 
@@ -390,8 +390,8 @@
         <div><span class="k">Cycle</span><span class="v num">{trim(bus.cycle_us, 0)}<span class="unit">&micro;s</span></span></div>
         <div><span class="k">Jitter, worst</span><span class="v num">{num(bus.jitter_us_max, 1)}<span class="unit">&micro;s</span></span></div>
         <div><span class="k">Jitter, RMS</span><span class="v num">{num(bus.jitter_us_rms, 1)}<span class="unit">&micro;s</span></span></div>
-        <div><span class="k">Working counter</span><span class="v" class:bad={!bus.wkc_ok}>{bus.wkc_ok ? 'OK' : 'wrong'}</span></div>
-        <div><span class="k">Mode</span><span class="v">{live.status?.replay ? 'Replay of recorded runs' : live.status?.sim ? (live.status?.fallback ? 'Simulator, no real-time core' : 'Simulator') : 'Hardware'}</span></div>
+        <div><span class="k">Working counter</span><span class="v" class:bad={!bus.wkc_ok}>{bus.wkc_ok ? 'OK' : 'mismatch'}</span></div>
+        <div><span class="k">Mode</span><span class="v">{live.status?.replay ? 'Replay' : live.status?.sim ? (live.status?.fallback ? 'Simulator, no real-time core' : 'Simulator') : 'Hardware'}</span></div>
       </div>
     {/if}
   {/if}

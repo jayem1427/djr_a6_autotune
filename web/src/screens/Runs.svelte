@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, msg } from '../lib/api';
   import { live } from '../lib/live.svelte';
-  import { STATUS_TEXT, VERDICT_TEXT, dateTime, num, phaseOfLabel } from '../lib/fmt';
+  import { STATUS_TEXT, VERDICT_TEXT, dateTime, num, phaseOfLabel, stepName } from '../lib/fmt';
   import RunCharts from '../components/RunCharts.svelte';
   import SummaryTable from '../components/SummaryTable.svelte';
   import ContourView from '../components/ContourView.svelte';
@@ -63,16 +63,15 @@
 
 <div class="page">
   <div class="page-head">
-    <h1>Runs</h1>
-    <p>Every tune run is kept, including failed and cancelled ones.</p>
+    <h1>History</h1>
   </div>
   {#if listError}<p class="note error">{listError}</p>{/if}
 
   <div class="cols">
     <section class="section list">
-      <h2>History</h2>
+      <h2>Runs</h2>
       {#if runs && !runs.length}
-        <div class="empty"><p>No runs yet.</p><a class="btn" href="#/tune">Set up a tune</a></div>
+        <div class="empty"><p>No runs</p><a class="btn" href="#/tune">Open Tune</a></div>
       {:else if runs}
         <table class="data">
           <thead><tr><th>Started</th><th>Axes</th><th>Result</th></tr></thead>
@@ -96,20 +95,20 @@
       {#if detailError}
         <p class="note error">{detailError}</p>
       {:else if !detail}
-        <p class="empty">{loadingId ? 'Reading the run.' : 'Pick a run to see what it measured.'}</p>
+        <p class="empty">{loadingId ? 'Reading run record' : 'No run selected'}</p>
       {:else}
         <section class="section">
           <div class="section-head">
             <h2>Run <span class="num rid">{detail.run_id}</span></h2>
             <span class="tag {statusClass(detail.status)}">{STATUS_TEXT[detail.status ?? ''] ?? detail.status}</span>
             <span class="muted small">
-              {dateTime(detail.started)}{detail.machine ? `, ${detail.machine}` : ''}{detail.profile ? `, ${detail.profile} profile` : ''}{detail.mode === 'simultaneous' ? ', axes together' : detail.mode === 'interpolation' ? ', two axes together, measure only' : ''}
+              {dateTime(detail.started)}{detail.machine ? `, ${detail.machine}` : ''}{detail.profile ? `, ${detail.profile} profile` : ''}{detail.mode === 'simultaneous' ? ', axes together' : detail.mode === 'interpolation' ? ', two-axis path, measure only' : ''}
             </span>
           </div>
-          {#if detail.proposed_by === 'mcp'}<p class="chain">Started from a proposal via MCP.</p>{/if}
+          {#if detail.proposed_by === 'mcp'}<p class="chain">Source: MCP proposal</p>{/if}
           {#if detail.parent_run || children.length}
             <p class="chain">
-              {#if detail.parent_run}Re-tune of <a class="num" href={runHref(detail.parent_run)}>{detail.parent_run}</a>, with limits from its marked steps.{/if}
+              {#if detail.parent_run}Re-tune of <a class="num" href={runHref(detail.parent_run)}>{detail.parent_run}</a>, limits from marked steps.{/if}
               {#if children.length}Re-tuned in {#each children as c, i}{i ? ', ' : ''}<a class="num" href={runHref(c.run_id)}>{c.run_id}</a>{/each}.{/if}
             </p>
           {/if}
@@ -120,7 +119,7 @@
           {:else if detail.summary && Object.keys(detail.summary).length}
             <SummaryTable summary={detail.summary} {unitOf} order={axes} />
           {:else}
-            <p class="muted">This run has no before and after summary.</p>
+            <p class="muted">No before / after summary.</p>
           {/if}
         </section>
 
@@ -136,7 +135,7 @@
                       onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); picked = { axis: m.axis, label: m.label }; } }}>
                       <td>{m.axis}</td>
                       <td class="r num">{m.step}</td>
-                      <td class="num">{m.label}</td>
+                      <td class="num">{stepName(m.label)}</td>
                       <td class="v {m.verdict}">{VERDICT_TEXT[m.verdict] ?? m.verdict}</td>
                       <td class="r num">{num((m.metrics.score ?? NaN) * 1000, 1)}</td>
                       <td class="r num">{num(m.metrics.ms, 2)}</td>
@@ -166,7 +165,7 @@
   .v.ringing, .v.hf { color: var(--amber); font-weight: 600; }
   .v.fault { color: var(--stop-deep); font-weight: 600; }
   @media (max-width: 1500px) {
-    .cols { grid-template-columns: 270px minmax(0, 1fr); gap: 18px; }
+    .cols { grid-template-columns: 292px minmax(0, 1fr); gap: 18px; }
     .detail { --plot-h: 210px; }
   }
 </style>

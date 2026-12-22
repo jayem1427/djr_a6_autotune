@@ -30,7 +30,7 @@
     graticule(ctx, b, N, N);
     const tr = result?.trace;
     if (!tr || tr.cmd_x.length < 2) {
-      text(ctx, 'No move yet', b.x + b.w / 2, b.y + b.h / 2, C.dim, FONT(13), 'center', 'middle');
+      text(ctx, 'No data', b.x + b.w / 2, b.y + b.h / 2, C.dim, FONT(13), 'center', 'middle');
       return;
     }
     const n = Math.min(tr.cmd_x.length, tr.cmd_y.length, tr.pos_x.length, tr.pos_y.length);
