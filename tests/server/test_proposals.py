@@ -192,6 +192,8 @@ def test_a_run_in_progress_is_marked_only_from_the_page():
             rid = (await h.post("/api/tune", {"axes": ["X"], "profile": "balanced"}))["run_id"]
             step = None
             for _ in range(400):
+                if not any(r["run_id"] == rid for r in await h.get("/api/runs")):
+                    continue  # the run's record is written with its first event
                 ms = (await h.get(f"/api/runs/{rid}"))["measurements"]
                 raised = [(m["step"], ms[i - 1]["gains"]["speed_gain_hz"]) for i, m in enumerate(ms)
                           if i and m["gains"]["speed_gain_hz"] > ms[i - 1]["gains"]["speed_gain_hz"]]
