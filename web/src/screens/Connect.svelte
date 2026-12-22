@@ -399,7 +399,7 @@
 </div>
 
 <style>
-  .ver { margin-top: 24px; text-align: right; }
+  .ver { position: fixed; right: 24px; bottom: 12px; margin: 0; }
   .hero { max-width: 620px; margin: 0 auto; padding: clamp(24px, 9vh, 96px) 0 24px; display: grid; gap: 14px; justify-items: center; text-align: center; }
   .hero h1 { font-size: 40px; font-weight: 700; letter-spacing: -0.005em; line-height: 1.05; }
   .hero .lede { font-size: 18.5px; color: var(--ink-2); line-height: 1.35; max-width: 52ch; }
