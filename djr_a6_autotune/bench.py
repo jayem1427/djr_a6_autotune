@@ -294,7 +294,7 @@ def winner(rows: List[Dict[str, Any]], key: str) -> Tuple[Optional[str], str]:
     gap = b[key]["score"] - a[key]["score"]
     pct = 100.0 * gap / b[key]["score"] if b[key]["score"] else 0.0
     clear = gap > a[key]["spread"] + b[key]["spread"] and pct >= 3.0
-    return a["algorithm"], (f"{pct:.0f} % better" if clear else "too close")
+    return a["algorithm"], (f"{pct:.0f} % lower score" if clear else "no clear winner")
 
 
 def run_bench(algorithms: Sequence[str], plants: Sequence[Plant], profile: str = "balanced",
