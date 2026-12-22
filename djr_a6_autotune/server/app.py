@@ -29,6 +29,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 from aiohttp import WSMsgType, web
 
+from .proposals import ProposalDesk
 from ..contracts import AxisSetup, Follower, LimitInput, MachineSetup, TuneRequest
 
 log = logging.getLogger("djr_a6_autotune.server")
@@ -45,6 +46,7 @@ _SERVICE = web.AppKey("service", object)
 _HUB = web.AppKey("hub", object)
 _POOL = web.AppKey("pool", ThreadPoolExecutor)
 _URGENT = web.AppKey("urgent", ThreadPoolExecutor)
+_DESK = web.AppKey("proposals", ProposalDesk)
 TOKEN_KEY = web.AppKey("token", str)
 
 # Who may move the machine. Every POST, PUT and DELETE under /api/ needs the
@@ -60,13 +62,37 @@ TOKEN_FREE = {
     ("POST", "/api/stop"): "stops motion and switches the drives off",
     ("POST", "/api/tune/cancel"): "stops a run",
     # The app's own record of a run. The next run still needs the token and the
-    # at-the-machine tick, so a mark can never move anything by itself.
+    # at-the-machine tick, so a mark can never move anything by itself. On the
+    # run in progress a mark lowers a gain: there it is refused without the token.
     ("POST", "/api/runs/{id}/feedback"): "adds a mark to a run record",
     ("DELETE", "/api/runs/{id}/feedback/{axis}/{step}"): "removes a mark from a run record",
+    # Asks for something and does nothing. Accepting it needs the token and the
+    # at-the-machine tick.
+    ("POST", "/api/proposals"): "adds a proposal for the person at the machine to read",
+}
+# What a request marked as coming from the MCP server may reach, token or not.
+# The MCP server never asks for the token; this holds even if it had one.
+CLIENT_HEADER = "X-DJR-Client"
+MCP_ROUTES = {
+    ("GET", "/api/status"),
+    ("GET", "/api/runs"),
+    ("GET", "/api/runs/{id}"),
+    ("GET", "/api/runs/{id}/feedback"),
+    ("GET", "/api/runs/{id}/feedback/limits"),
+    ("GET", "/api/axes/{axis}/params"),
+    ("GET", "/api/axes/{axis}/backups"),
+    ("GET", "/api/axes/{axis}/preview"),
+    ("GET", "/api/proposals/{id}"),
+    ("POST", "/api/runs/{id}/feedback"),
+    ("DELETE", "/api/runs/{id}/feedback/{axis}/{step}"),
+    ("POST", "/api/proposals"),
+    ("POST", "/api/stop"),
 }
 # Routes that start motion also need {"at_machine": true} in the body: the
 # page sends it only when "I am at the machine" is ticked.
-AT_MACHINE_ROUTES = {"/api/tune", "/api/compare", "/api/head_to_head", "/api/test_move"}
+AT_MACHINE_ROUTES = {
+    "/api/tune", "/api/compare", "/api/head_to_head", "/api/test_move", "/api/proposals/{id}/accept",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -316,6 +342,13 @@ class EventHub:
         except RuntimeError:  # loop shut down between the check and the call
             pass
 
+    def emit(self, event: Dict[str, Any]) -> None:
+        """Send an event of the server's own to every page. Any thread."""
+        self._on_event(event)
+
+    def emit_log(self, level: str, message: str) -> None:
+        self.emit({"type": "log", "level": level, "message": message, "t": 0})
+
     def _dispatch(self, event: Dict[str, Any]) -> None:
         if not self._clients:
             return
@@ -362,6 +395,27 @@ def _route_key(request: web.Request):
     return (request.method, canonical)
 
 
+def _has_token(request: web.Request) -> bool:
+    given = request.headers.get(TOKEN_HEADER, "")
+    return hmac.compare_digest(given.encode(), request.app[TOKEN_KEY].encode())
+
+
+def _from_mcp(request: web.Request) -> bool:
+    return request.headers.get(CLIENT_HEADER, "").strip().lower() == "mcp"
+
+
+def _source(request: web.Request) -> str:
+    """Who made a mark: the app's own page has the token, nothing else counts as it."""
+    return "ui" if _has_token(request) and not _from_mcp(request) else "mcp"
+
+
+# Log lines for the write routes MCP may use.
+MCP_SAID = {
+    "/api/runs/{id}/feedback": "mark a step",
+    "/api/runs/{id}/feedback/{axis}/{step}": "remove a mark",
+    "/api/proposals": "propose",
+    "/api/stop": "stop",
+}
 WILDCARD_HOSTS = {"0.0.0.0", "::", "[::]", ""}
 
 
@@ -416,10 +470,16 @@ def _make_guard(bound_host: str, allowed_hosts: Optional[Sequence[str]] = None):
         if request.path.startswith("/api/") and request.method in ("POST", "PUT") and request.can_read_body:
             if request.content_type != "application/json":
                 return _error("Send JSON (Content-Type: application/json)", 415)
+        if _from_mcp(request):
+            key = _route_key(request)
+            if key not in MCP_ROUTES:
+                return _error("Not available over MCP. Use the app.", 403)
+            log.info("via MCP: %s %s", request.method, request.path)
+            if request.method != "GET":
+                request.app[_HUB].emit_log("info", f"via MCP: {MCP_SAID.get(key[1], key[1])}")
         if request.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
             if _route_key(request) not in TOKEN_FREE:
-                given = request.headers.get(TOKEN_HEADER, "")
-                if not hmac.compare_digest(given.encode(), request.app[TOKEN_KEY].encode()):
+                if not _has_token(request):
                     return _error(
                         "Refused: this request does not come from the app's own page "
                         f"(missing or wrong {TOKEN_HEADER}). Reload the page.",
@@ -779,6 +839,7 @@ async def tune(request):
     body = await _body(request)
     _require_at_machine(body)
     req = tune_request_from_dict(_strip_at_machine(body))
+    req.proposed_by = ""  # only an accepted proposal sets it
     check_retune_tightens(req)
     run_id = await _call(request, _svc(request).start_tune, req)
     return _json({"run_id": run_id})
@@ -810,7 +871,7 @@ async def feedback_add(request):
     body = await _body(request)
     if not isinstance(body, dict):
         raise BadRequest("Body must be an object")
-    marks = await _call(request, _svc(request).add_feedback, request.match_info["id"], body, "ui")
+    marks = await _call(request, _svc(request).add_feedback, request.match_info["id"], body, _source(request))
     return _json({"marks": marks})
 
 
@@ -820,7 +881,8 @@ async def feedback_remove(request):
     except ValueError:
         raise BadRequest("step must be a whole number") from None
     marks = await _call(
-        request, _svc(request).remove_feedback, request.match_info["id"], request.match_info["axis"], step
+        request, _svc(request).remove_feedback, request.match_info["id"], request.match_info["axis"], step,
+        _source(request),
     )
     return _json({"marks": marks})
 
@@ -828,6 +890,46 @@ async def feedback_remove(request):
 async def feedback_limits(request):
     axis = request.query.get("axis") or None
     return _json(await _call(request, _svc(request).feedback_limits, request.match_info["id"], axis))
+
+
+async def preview_gains(request):
+    """What a backup, or the gains of one step, would change on the drive. Reads only."""
+    q = request.query
+    backup, run_id, step = q.get("backup", ""), q.get("run", ""), q.get("step", "")
+    if bool(backup) == bool(run_id):
+        raise BadRequest("give backup=<id>, or run=<id> and step=<number>")
+    if run_id and not step.isdigit():
+        raise BadRequest("step must be a whole number")
+    changes = await _call(request, _svc(request).preview_gains, _axis(request), backup, run_id, int(step) if run_id else None)
+    return _json({"changes": changes})
+
+
+# Proposals (server/proposals.py): asked for by an assistant, started by the
+# person at the machine or not at all.
+
+
+async def proposal_add(request):
+    body = await _body(request)
+    if not isinstance(body, dict):
+        raise BadRequest("Body must be an object")
+    return _json(await _call(request, request.app[_DESK].create, body))
+
+
+async def proposal_pending(request):
+    return _json({"proposal": await _call(request, request.app[_DESK].pending)})
+
+
+async def proposal_get(request):
+    return _json(await _call(request, request.app[_DESK].get, request.match_info["id"]))
+
+
+async def proposal_accept(request):
+    _require_at_machine(await _body(request))
+    return _json(await _call(request, request.app[_DESK].accept, request.match_info["id"]))
+
+
+async def proposal_refuse(request):
+    return _json(await _call(request, request.app[_DESK].refuse, request.match_info["id"]))
 
 
 async def contour_plan(request):
@@ -970,12 +1072,14 @@ def create_app(
     app[_HUB] = hub
     app[_POOL] = ThreadPoolExecutor(max_workers=8, thread_name_prefix="a6tune-svc")
     app[_URGENT] = ThreadPoolExecutor(max_workers=2, thread_name_prefix="a6tune-stop")
+    app[_DESK] = ProposalDesk(service, hub.emit, check_retune_tightens)
     app[TOKEN_KEY] = secrets.token_urlsafe(32)
 
     async def on_startup(app: web.Application) -> None:
         hub.start(asyncio.get_running_loop())
 
     async def on_shutdown(app: web.Application) -> None:
+        app[_DESK].close()
         hub.stop()
 
     async def on_cleanup(app: web.Application) -> None:
@@ -1027,6 +1131,12 @@ def create_app(
     r.add_post("/api/runs/{id}/feedback", feedback_add)
     r.add_get("/api/runs/{id}/feedback/limits", feedback_limits)
     r.add_delete("/api/runs/{id}/feedback/{axis}/{step}", feedback_remove)
+    r.add_get("/api/axes/{axis}/preview", preview_gains)
+    r.add_get("/api/proposals", proposal_pending)
+    r.add_post("/api/proposals", proposal_add)
+    r.add_get("/api/proposals/{id}", proposal_get)
+    r.add_post("/api/proposals/{id}/accept", proposal_accept)
+    r.add_post("/api/proposals/{id}/refuse", proposal_refuse)
     r.add_post("/api/test_move", test_move)
     r.add_get("/api/contour/plan", contour_plan)
     if callable(getattr(service, "demo_set_input", None)):

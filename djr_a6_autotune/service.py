@@ -440,6 +440,7 @@ class _TuneState:
     cancel: threading.Event = field(default_factory=threading.Event)
     thread: Optional[threading.Thread] = None
     events: List[Dict[str, Any]] = field(default_factory=list)  # tune.* events of this run
+    engines: Dict[str, OneClickTuner] = field(default_factory=dict)  # by axis, for marks during the run
 
 
 # ---------------------------------------------------------------------------
@@ -2426,6 +2427,32 @@ class AutotuneService:
             )
         return jsonable(result)
 
+    def preview_gains(self, axis: str, backup_id: str = "", run_id: str = "", step: Optional[int] = None) -> List[Dict[str, Any]]:
+        """What writing a backup, or the gains of one step of a run, would
+        change: ``[{key, label, unit, old, new}]``, changed values only. Reads only."""
+        setup, rt, _ = self._require(axis)
+        by_key = rt.profile.param_by_key
+        if backup_id:
+            data = self._backup_data(axis, backup_id)
+            if data.get("profile") and data["profile"] != rt.profile.id:
+                raise ServiceError(f"backup {backup_id} is for drive profile {data['profile']}")
+            want = dict(data.get("params") or {})
+        else:
+            roles = rt.profile.tuning.as_dict() if rt.profile.has_gain_map() else {}
+            gains = feedback.gains_at(self.get_run(run_id), axis, step)
+            want = {roles[r]: v for r, v in gains.items() if r in roles}
+        now = self.read_params(axis)["params"]
+        out = []
+        for key, value in want.items():
+            p = by_key.get(key)
+            if p is None or not p.writable or value is None:
+                continue
+            cpu = setup.counts_per_unit
+            if key in now and p.to_raw(float(value), cpu) == p.to_raw(float(now[key]), cpu):
+                continue
+            out.append({"key": key, "label": p.label, "unit": p.schema(setup.unit)["unit"], "old": now.get(key), "new": float(value)})
+        return out
+
     def restore_backup(self, axis: str, backup_id: str, _backup: bool = True,
                        _in_run: bool = False) -> Dict[str, Any]:
         setup, rt, bus = self._require(axis)
@@ -2787,6 +2814,12 @@ class AutotuneService:
         "rest_noise_max_ratio", "rest_noise_floor_pct", "rest_noise_max_pct",
     )
 
+    def check_retune(self, req: TuneRequest) -> None:
+        """Refuse a re-tune that loosens anything. Starts nothing (proposals)."""
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", str(req.parent_run or "")):
+            raise BadRequest("bad parent run id")
+        self._check_retune_tightens(req)
+
     def _check_retune_tightens(self, req: TuneRequest) -> None:
         """A re-tune (``parent_run``) may only tighten what its parent ran with.
 
@@ -2951,6 +2984,8 @@ class AutotuneService:
                 self._log("error", f"{name}: {entry['message']}")
             elif entry["kind"] == "warning":
                 self._log("warn", f"{name}: {entry['message']}")
+            elif entry["kind"] in ("hold", "step-back"):
+                self._log("info", f"{name}: {entry['message']}")
 
         from .engine.algorithms import factory_for  # noqa: PLC0415
 
@@ -2963,6 +2998,9 @@ class AutotuneService:
             journal_hook=journal_hook,
             cancel=state.cancel,
         )
+        if req.proposed_by:
+            engine.journal.event("setup", "source", f"started from a proposal via {req.proposed_by.upper()}")
+        state.engines[name] = engine
         return engine, io
 
     def _tune_worker(self, state: _TuneState, req: TuneRequest) -> None:
@@ -2986,6 +3024,7 @@ class AutotuneService:
             "interface": self._ifname,
             "backend": self.backend,
             "parent_run": req.parent_run or "",
+            "proposed_by": req.proposed_by or "",
         }
         if req.parent_run:
             # What the user marked on the parent, and the limits that gave, as they stood at Start.
@@ -3271,7 +3310,17 @@ class AutotuneService:
         return self.get_run(run_id)["feedback"]
 
     def add_feedback(self, run_id: str, mark: Dict[str, Any], source: str = "ui") -> List[Dict[str, Any]]:
-        """Mark a step. Changes only feedback.json in the run folder. Returns every mark."""
+        """Mark a step. Returns every mark.
+
+        On a finished run this changes only feedback.json in the run folder.
+        On the run in progress the marked gain also gets its ceiling at once
+        (engine ``hold_below``), which can put gains on the drive back to an
+        earlier step, so there only the app's own page may mark.
+        """
+        state = self._tune
+        live = state.running and state.run_id == run_id
+        if live and source != "ui":
+            raise ServiceError("this run is in progress: its steps can be marked only in the app")
         run = self.get_run(run_id)
         try:
             clean = feedback.clean_mark(run, mark, source)
@@ -3286,9 +3335,27 @@ class AutotuneService:
             + ("fine" if clean["kind"] == "fine" else f"{clean['kind']} ({clean['severity']})")
             + (" via MCP" if source == "mcp" else ""),
         )
+        if live and clean["kind"] != "fine":
+            self._hold_live(state, run, marks, clean)
         return marks
 
-    def remove_feedback(self, run_id: str, axis: str, step: int) -> List[Dict[str, Any]]:
+    def _hold_live(
+        self, state: "_TuneState", run: Dict[str, Any], marks: List[Dict[str, Any]], mark: Dict[str, Any]
+    ) -> None:
+        """Rule A on the run in progress. The noise limit (rule B) waits for a re-tune."""
+        name = mark["axis"]
+        found = feedback.limits_from_feedback(run, marks, name)
+        ceilings = {opt: found["options"][opt] for opt, _n, _u in feedback.LADDERS.values() if opt in found["options"]}
+        engine = state.engines.get(name)
+        if not ceilings:
+            self._log("info", f"{name}: step {mark['step']} sets no gain ceiling")
+        elif engine is None or not engine.hold_below(ceilings, mark["step"]):
+            self._log("info", f"{name}: the gain ladders are over, the mark counts for a re-tune")
+
+    def remove_feedback(self, run_id: str, axis: str, step: int, source: str = "ui") -> List[Dict[str, Any]]:
+        """Remove a mark. A ceiling it already set on the run in progress stays."""
+        if source != "ui" and self._tune.running and self._tune.run_id == run_id:
+            raise ServiceError("this run is in progress: its steps can be marked only in the app")
         run = self.get_run(run_id)
         with self._lock:
             before = feedback.load_marks(run["files"]["dir"])

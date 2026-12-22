@@ -622,6 +622,26 @@ If the rung gains are still on the drive, the app warns: the tuner never lowers
 a gain to a ceiling, so undo the rung run first. (The plan in issue #11 had the
 re-tune lower the gain itself; this version leaves that write to Undo.)
 
+### Marks during a run
+
+On the live run, **Rang** (key R) marks the step that is playing; the one just
+played, or any step picked on the ladder, can be marked too. The engine takes
+the mark when the move that is playing has been scored:
+
+- Rule A applies at once: the marked gain gets its ceiling for the rest of the run.
+- If the drive is above the ceiling, the gains go back, all together, to the
+  best stable step already played that is under it. The run goes on from the
+  phase that step was in, so the later ladders climb again under the ceiling.
+  Nothing unmeasured is written to get there.
+- After a step the engine itself judged ringing, its own back-off comes first.
+- A mark never starts a move and never raises a gain. A ceiling is not set below
+  the lowest gain this run measured as stable.
+- Rule B, the noise limit, waits for the re-tune.
+- Removing the mark afterwards does not lift the ceiling in that run.
+
+Only the app's own page can mark a run in progress. The step back is tested on
+the simulator, not on a mill.
+
 Worked example, the Y balanced run of 2026-12-09 that rang by ear while every
 step read stable. Mark slight ringing on step 12 (178.8 Hz):
 

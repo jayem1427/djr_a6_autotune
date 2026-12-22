@@ -106,6 +106,7 @@
               {dateTime(detail.started)}{detail.machine ? `, ${detail.machine}` : ''}{detail.profile ? `, ${detail.profile} profile` : ''}{detail.mode === 'simultaneous' ? ', axes together' : detail.mode === 'interpolation' ? ', two axes together, measure only' : ''}
             </span>
           </div>
+          {#if detail.proposed_by === 'mcp'}<p class="chain">Started from a proposal via MCP.</p>{/if}
           {#if detail.parent_run || children.length}
             <p class="chain">
               {#if detail.parent_run}Re-tune of <a class="num" href={runHref(detail.parent_run)}>{detail.parent_run}</a>, with limits from its marked steps.{/if}

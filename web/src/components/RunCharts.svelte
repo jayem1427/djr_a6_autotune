@@ -18,7 +18,7 @@
     picked?: { axis: string; label: string } | null; aside?: Snippet; asideTitle?: string;
     /** The axis moving now, during a run: the Move cell can then show it live. */
     liveAxis?: string;
-    /** A finished run: its steps can then be marked and re-tuned from. */
+    /** Its steps can then be marked; a finished run can also be re-tuned from. */
     runId?: string;
   } = $props();
   const measurements = $derived(withSteps(raw));
@@ -68,7 +68,7 @@
   let limits = $state.raw<FeedbackLimits | null>(null);
   let markError = $state('');
   let marking = $state(false);
-  const canMark = $derived(!!runId && !liveAxis);
+  const canMark = $derived(!!runId && raw.length > 0);
   $effect(() => {
     const id = canMark ? runId : '';
     marks = []; markError = '';
@@ -79,7 +79,7 @@
   const rang = $derived(Object.values(axisMarks).some((k) => k.kind !== 'fine'));
   $effect(() => {
     const id = runId, a = axis;
-    if (!canMark || !rang || !a) { limits = null; return; }
+    if (!canMark || liveAxis || !rang || !a) { limits = null; return; }
     marks; // asked again whenever a mark changes
     api.feedbackLimits(id, a).then((l) => { if (id === runId && a === axis) limits = l; }).catch((e) => { limits = null; markError = msg(e); });
   });
@@ -98,6 +98,33 @@
     marking = true; markError = '';
     try { marks = (await api.removeFeedback(runId, mark.axis, mark.step)).marks; } catch (e) { markError = msg(e); } finally { marking = false; }
   }
+
+  // During the run: the step picked on the ladder, the one just played, or the
+  // one playing now (its mark is sent when its move has been measured).
+  const played = $derived(liveAxis ? mine[mine.length - 1]?.step ?? null : null);
+  const playing = $derived(typeof played === 'number' && (liveAxis === axis || liveAxis.includes('+')) ? played + 1 : null);
+  let waiting = $state.raw<{ axis: string; step: number } | null>(null);
+  const markedSteps = $derived(Object.values(axisMarks).filter((k) => k.kind !== 'fine').map((k) => k.step));
+  async function rangAt(step: number, a = axis) {
+    marking = true; markError = '';
+    try { marks = (await api.addFeedback(runId, { axis: a, step, kind: 'ringing', severity: 'slight' })).marks; }
+    catch (e) { markError = msg(e); } finally { marking = false; }
+  }
+  function rangNow() {
+    if (playing === null) { if (typeof played === 'number') rangAt(played); return; }
+    waiting = waiting?.step === playing && waiting.axis === axis ? null : { axis, step: playing };
+  }
+  $effect(() => {
+    const w = waiting;
+    if (!w) return;
+    if (!liveAxis) { waiting = null; return; }
+    if (measurements.some((m) => m.axis === w.axis && m.step === w.step)) { waiting = null; rangAt(w.step, w.axis); }
+  });
+  function onKey(e: KeyboardEvent) {
+    if (!liveAxis || !canMark || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.key.toLowerCase() !== 'r') return;
+    if (e.target instanceof HTMLElement && e.target.closest('input, select, textarea')) return;
+    rangNow();
+  }
   /** Opens Tune with the limits listed. The tick and Start there are unchanged. */
   function reTune() {
     if (!limits?.usable) return;
@@ -110,6 +137,8 @@
   function pickPhase(p: string) { pinPhase = p; picked = null; }
   function follow() { pinAxis = ''; pinPhase = ''; picked = null; }
 </script>
+
+<svelte:window onkeydown={onKey} />
 
 {#snippet ladderCell()}
     <div class="head">
@@ -170,6 +199,27 @@
   {/if}
 {/snippet}
 
+{#snippet liveMarkRow()}
+  <div class="marks">
+    <span class="stepno">Rang</span>
+    <div class="seg" role="group" aria-label="The step that rang">
+      {#if picked && typeof current?.step === 'number' && current.step !== played}
+        <button aria-pressed={markedSteps.includes(current.step)} disabled={marking} onclick={() => rangAt(current!.step!)}>Step {current.step}</button>
+      {/if}
+      {#if typeof played === 'number'}
+        <button aria-pressed={markedSteps.includes(played)} disabled={marking} onclick={() => rangAt(played!)}>Step {played}, played</button>
+      {/if}
+      {#if playing !== null}
+        <button aria-pressed={waiting?.step === playing && waiting.axis === axis} aria-keyshortcuts="R" title="Key R" onclick={rangNow}>Step {playing}, playing</button>
+      {/if}
+    </div>
+    {#if markedSteps.length}<span class="muted small">Marked: <span class="num">{markedSteps.join(', ')}</span></span>{/if}
+    <span class="spacer"></span>
+    <span class="muted small">Holds the gain below the marked step for the rest of the run.</span>
+  </div>
+  {#if markError}<p class="note error">{markError}</p>{/if}
+{/snippet}
+
 {#snippet moveStats()}
   {#if current}
     <span class="lbl">{current.axis}, {stepName(current.label).toLowerCase()}</span>
@@ -215,6 +265,8 @@
       </div>
       <div class="screen plot"><LiveScope {buf} unit={unitLabel(lu)} errUnit={errUnit(lu)} {magnify} {torque} /></div>
     </section>
+
+    {#if canMark && typeof played === 'number'}<div class="markbar">{@render liveMarkRow()}</div>{/if}
 
     <section class="cell">{@render ladderCell()}</section>
 

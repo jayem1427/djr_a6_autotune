@@ -79,12 +79,17 @@
   // choice changes and after every run.
   let agreedFor = '';
   $effect(() => {
-    const key = `${cfg.axes.join(',')}|${cfg.mode}|${cfg.profile}|${cfg.dryRun}|${live.tune?.runId ?? ''}|${live.stopLatched}|${retune.pending?.runId ?? ''}`;
+    const key = `${cfg.axes.join(',')}|${cfg.mode}|${cfg.profile}|${cfg.dryRun}|${live.tune?.runId ?? ''}|${live.stopLatched}|${rt?.runId ?? ''}|${prop?.id ?? ''}`;
     if (key !== agreedFor) { agreedFor = key; atMachine = false; startError = ''; }
   });
   // A re-tune asked for on a finished run: its axis and profile are chosen
   // here, its limits are listed, and Start works as it always does.
-  const rt = $derived(retune.pending);
+  // One asked for over MCP comes the same way, and is started by its id: what
+  // runs is what the server holds, not what this page has.
+  const prop = $derived(live.proposal);
+  const rt = $derived(retune.pending ?? (prop?.kind === 'retune' && prop.limits && prop.run_id
+    ? { runId: prop.run_id, axis: prop.axis, limits: prop.limits } : null));
+  const rtProp = $derived(!retune.pending && prop?.kind === 'retune' ? prop : null);
   // The limits were worked out against the parent run's profile: keep it.
   const rtAxis = $derived(!!rt && cfg.axes.length === 1 && cfg.axes[0] === rt.axis);
   const rtOn = $derived(rtAxis && !!rt && cfg.profile === rt.limits.profile);
@@ -94,7 +99,29 @@
     rtSeen = rt;
     cfg.axes = [rt.axis];
     cfg.profile = rt.limits.profile;
+    if (rtProp) cfg.dryRun = false;
   });
+  const propOn = $derived(!!rtProp && rtOn);
+  $effect(() => { if (prop?.until && now >= prop.until) live.loadProposal(); });
+  let propError = $state('');
+  let restoring = $state(false);
+  let atRestore = $state(false);
+  let restored = $state('');
+  $effect(() => { prop?.id; live.stopLatched; atRestore = false; propError = ''; });
+  async function refuse() {
+    if (!prop) return;
+    try { await api.refuseProposal(prop.id); await live.loadProposal(); } catch (e) { propError = msg(e); }
+  }
+  async function restoreProposed() {
+    if (!prop || prop.kind !== 'restore') return;
+    const { id, axis, label, backup_id } = prop;
+    restoring = true; propError = ''; restored = '';
+    try {
+      await api.acceptProposal(id, atRestore);
+      restored = `${axis}: backup ${label || backup_id} restored.`;
+      await live.loadProposal();
+    } catch (e) { const m = msg(e); await live.loadProposal(); propError = m; } finally { restoring = false; atRestore = false; }
+  }
   let armBusy = $state<Record<string, boolean>>({});
   let armError = $state<Record<string, string>>({});
   async function disarm(name: string) {
@@ -200,9 +227,12 @@
         armedHere.push(name);
         if (r?.warning) armWarn = `${name}: ${r.warning}`;
       }
-      const req = cfg.request();
-      if (rt && rtOn) { req.options = { ...req.options, ...rt.limits.options }; req.parent_run = rt.runId; }
-      await api.tune(req, atMachine);
+      if (propOn && rtProp) await api.acceptProposal(rtProp.id, atMachine);
+      else {
+        const req = cfg.request();
+        if (rt && rtOn) { req.options = { ...req.options, ...rt.limits.options }; req.parent_run = rt.runId; }
+        await api.tune(req, atMachine);
+      }
       if (rtOn) retune.pending = null;
       atMachine = false;
     } catch (e) {
@@ -285,6 +315,9 @@
       {/if}
     </div>
     {#if cancelError}<p class="note error">{cancelError}</p>{/if}
+    {#if prop && !running}
+      <p class="note">Proposed via MCP: {prop.kind === 'restore' ? `restore a backup on ${prop.axis}` : `re-tune ${prop.axis} below step ${prop.limits?.step}`}. <button class="btn sm" onclick={() => live.dismissTune()}>Show</button></p>
+    {/if}
     {#if run.history === 'partial' && running}
       <p class="note">Earlier steps of this run could not be read back. The whole run will be under History when it finishes.</p>
     {/if}
@@ -342,7 +375,7 @@
       </details>
     {/if}
 
-    <RunCharts measurements={run.measurements} axes={runAxes} unitOf={(a) => live.unitOf(a)} bind:picked asideTitle="Event log" runId={run.finished && run.history !== 'loading' ? run.runId : ''} liveAxis={running ? (active || runAxes[0] || '') : ''}>
+    <RunCharts measurements={run.measurements} axes={runAxes} unitOf={(a) => live.unitOf(a)} bind:picked asideTitle="Event log" runId={run.history !== 'loading' ? run.runId : ''} liveAxis={running ? (active || runAxes[0] || '') : ''}>
       {#snippet aside()}
         <div class="log" bind:this={logEl} role="log" aria-label="Run events">
           {#each lines as l}
@@ -365,11 +398,33 @@
     {:else}
     <div class="cfg">
       <div class="stack">
+        {#if prop?.kind === 'restore'}
+          <section class="section retune">
+            <div class="section-head">
+              <h2>Proposed: restore a backup on {prop.axis}</h2>
+              <span class="muted small">via MCP, expires <span class="num">{clock(prop.until ?? 0)}</span></span>
+            </div>
+            <p>Backup {prop.label || prop.backup_id}</p>
+            <table class="data" aria-label="What is written">
+              <thead><tr><th>Parameter</th><th class="r">On the drive</th><th class="r">Backup</th></tr></thead>
+              <tbody>
+                {#each prop.changes ?? [] as c}
+                  <tr><td>{c.label}</td><td class="r num">{c.old === null ? '' : trim(c.old, 3)}<span class="unit">{c.unit}</span></td><td class="r num">{trim(c.new, 3)}<span class="unit">{c.unit}</span></td></tr>
+                {/each}
+              </tbody>
+            </table>
+            <label class="check"><input type="checkbox" bind:checked={atRestore} disabled={restoring} /> I am at the machine, and I can reach the E&#8209;stop.</label>
+            <button class="btn primary sm" onclick={restoreProposed} disabled={!atRestore || restoring}>{restoring ? 'Restoring…' : 'Restore'}</button>
+            <button class="btn sm quiet" onclick={refuse} disabled={restoring}>Refuse</button>
+          </section>
+        {/if}
+        {#if propError}<p class="note error">{propError}</p>{/if}
+        {#if restored}<p class="note">{restored}</p>{/if}
         {#if rt}
           <section class="section retune">
             <div class="section-head">
-              <h2>Re-tune {rt.axis} below step {rt.limits.step}</h2>
-              <span class="muted small">of run <a class="num" href="#/runs/{encodeURIComponent(rt.runId)}">{rt.runId}</a></span>
+              <h2>{rtProp ? 'Proposed: re-tune' : 'Re-tune'} {rt.axis} below step {rt.limits.step}</h2>
+              <span class="muted small">of run <a class="num" href="#/runs/{encodeURIComponent(rt.runId)}">{rt.runId}</a>{#if rtProp}, via MCP, expires <span class="num">{clock(rtProp.until ?? 0)}</span>{/if}</span>
             </div>
             {#if rtOn}
               <p>This run keeps to these limits. Everything else is an ordinary tune.</p>
@@ -384,7 +439,8 @@
             {:else}
               <p>The limits are for {rt.axis} tuned alone. With the axes chosen now they are not used.</p>
             {/if}
-            <button class="btn sm quiet" onclick={() => (retune.pending = null)}>Drop the limits</button>
+            {#if rtProp}<button class="btn sm quiet" onclick={refuse}>Refuse</button>
+            {:else}<button class="btn sm quiet" onclick={() => (retune.pending = null)}>Drop the limits</button>{/if}
           </section>
         {/if}
         <section class="section">
@@ -450,7 +506,8 @@
               </label>
             {/each}
           </div>
-          <label class="check"><input type="checkbox" bind:checked={cfg.dryRun} /> Dry run: move and measure, but change nothing on the drives</label>
+          <label class="check"><input type="checkbox" bind:checked={cfg.dryRun} disabled={propOn} /> Dry run: move and measure, but change nothing on the drives</label>
+          {#if !propOn}
           <details class="adv">
             <summary>Advanced</summary>
             <table class="data prof-nums" aria-label="What each profile means">
@@ -484,6 +541,7 @@
               <label class="check"><input type="checkbox" bind:checked={cfg.noFf} /> Leave feedforward alone</label>
             </div>
           </details>
+          {/if}
         </section>
         {/if}
       </div>

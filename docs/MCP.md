@@ -1,0 +1,94 @@
+# Claude and the app (MCP)
+
+`djr_a6_autotune mcp` lets Claude Desktop or Claude Code on the tuning PC read
+runs, mark the step that rang, and prepare a re-tune. It cannot move an axis or
+write to a drive. A person at the machine starts every run, in the app.
+
+Not yet tried on a real machine. Everything here is tested on the simulator.
+
+## Set up
+
+Install the optional MCP SDK (version 2) next to the app:
+
+```sh
+pip install "djr_a6_autotune[mcp]"     # or, from a checkout: pip install -e ".[mcp]"
+```
+
+Start the app as usual (`djr_a6_autotune`), then add the server to the client.
+
+Claude Code:
+
+```sh
+claude mcp add djr-a6-autotune -- djr_a6_autotune mcp
+```
+
+Claude Desktop, in `claude_desktop_config.json`:
+
+```json
+{"mcpServers": {"djr-a6-autotune": {"command": "djr_a6_autotune", "args": ["mcp"]}}}
+```
+
+If the app runs on another port, add `--port 8770`. The server talks over
+stdio and only to `127.0.0.1`. It opens no port of its own.
+
+## A session
+
+1. "The Y run rang from step 12 on."
+2. Claude reads the run, marks step 12 and reads the limits that mark gives.
+3. Claude makes a proposal. It appears on the **Tune** screen with every limit,
+   the reason for it, and the moves.
+4. At the machine: read it, tick "I am at the machine", press Start. Or Refuse.
+5. Claude reads the new run and compares it with the old one.
+
+## Tools
+
+| Tool | What it does | Effect on a drive |
+|---|---|---|
+| `status` | connection, axes, stop latch, run in progress | none |
+| `list_runs`, `get_run`, `get_step` | runs, steps, one step's trace (200 points at most) | none |
+| `get_params`, `list_backups` | parameters on the drive now, saved backups | none (reads) |
+| `list_feedback` | marks on a run | none |
+| `mark_step`, `remove_mark` | mark a step of a **finished** run, or remove the mark | none: changes the run's `feedback.json` |
+| `limits_from_feedback` | the limits the marks give, with reasons | none |
+| `preview_gains` | old and new value of each parameter for a backup or a step | none (reads) |
+| `propose_retune`, `propose_restore` | put a proposal on the Tune screen | none until a person starts it in the app |
+| `get_proposal` | `pending`, `accepted` with the new run id, `refused` or `expired` | none |
+| `stop` | the STOP key: ramps the axes down, switches the drives off, latches | **stops motion** |
+
+There is no tool to start a run, arm, jog, write a parameter, restore a backup,
+clear a stop, connect or change the setup.
+
+`stop` is not an E-stop. A vertical axis stays powered and holding, as with
+the STOP key.
+
+## What a proposal can and cannot do
+
+- Starting it needs the app page's session token and the at-the-machine tick.
+  The MCP server has neither. The app also refuses any MCP request outside the
+  tools' own routes, with or without a token.
+- The tick is never set for you. It clears when a proposal appears.
+- One proposal at a time. It never changes once made, and Claude cannot
+  withdraw or replace it: press Refuse.
+- It expires after 10 minutes. It is also void when the drive's gains, the
+  setup or the marks have changed, or a stop has latched, since it was made.
+- A re-tune proposal starts from the limits the marks give. Claude can ask for
+  tighter ones, never looser. It can set the gain ceilings, the noise limits
+  and the profile (the run's own, or a tighter one). Nothing else.
+- A run in progress can be marked only in the app, because there a mark lowers
+  a gain ([ALGORITHM.md](ALGORITHM.md#marks-during-a-run)).
+- A ganged axis (two drives) can be restored only in the app.
+
+Marks, proposals and `stop` appear in the app's log as "via MCP"; reads go to
+the server's own log. A run started from a proposal says so in its record.
+
+This guards against a mistaken or misled assistant. It is no defence against a
+hostile program on the same PC ([PERMISSIONS.md](PERMISSIONS.md)).
+
+## Problems
+
+| Message | Cause |
+|---|---|
+| the app is not answering on http://127.0.0.1:8765 | the app is not running, or on another port (`--port`) |
+| the MCP SDK is not installed | `pip install "djr_a6_autotune[mcp]"` in the app's Python |
+| a proposal is already pending | start or refuse it on the Tune screen, or wait 10 minutes |
+| no marked step of this run gives a limit | mark a step first. A mark on the baseline gives no limit |

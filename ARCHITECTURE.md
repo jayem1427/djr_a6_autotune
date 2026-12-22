@@ -138,6 +138,10 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | GET, POST | /api/runs/{id}/feedback | marks on a run's steps; POST `{axis, step, kind, severity?, note?}` -> `{marks}`. Changes only the run's `feedback.json` |
 | DELETE | /api/runs/{id}/feedback/{axis}/{step} | remove a mark -> `{marks}` |
 | GET | /api/runs/{id}/feedback/limits?axis= | engine options the marks give, with reasons and a preview (docs/ALGORITHM.md "Feedback from the user"). Reads only |
+| GET | /api/axes/{axis}/preview?backup= or ?run=&step= | `{changes: [{key, label, unit, old, new}]}`: what writing a backup, or a step's gains, would change. Reads only |
+| GET, POST | /api/proposals | the pending proposal, or null / make one: `{kind: "retune", axis, run_id, profile?, limits?}` or `{kind: "restore", axis, backup_id}`. Moves and writes nothing (docs/MCP.md) |
+| GET | /api/proposals/{id} | one proposal with its `status` |
+| POST | /api/proposals/{id}/accept, /refuse | the person's answer. `accept` needs `at_machine: true` and starts the run or the restore from what the server holds, after checking it is not out of date |
 | POST | /api/test_move | `{axes}` -> measurement (as in tune.measurement) |
 | WS | /ws | server -> client events below; client -> server `{"type": "ping"}` |
 | GET | /api/session | `{token, header}`: the session token below. Refused (403) to a page from another origin |
@@ -167,13 +171,20 @@ if one is neither protected nor on this list.
 | POST /api/tune/cancel | stops a run |
 | POST /api/runs/{id}/feedback | adds a mark to a run record. Writes only the run's `feedback.json`; nothing reaches a drive or the bus |
 | DELETE /api/runs/{id}/feedback/{axis}/{step} | removes such a mark |
+| POST /api/proposals | adds a proposal for the person at the machine to read. Accepting it needs the token and `at_machine` |
+
+A mark on the run in progress is different: it lowers a gain (docs/ALGORITHM.md,
+"Marks during a run"). There a request without the token is refused with 409.
+
+A request with `X-DJR-Client: mcp` may only reach the routes in `MCP_ROUTES`,
+even if it carries the token. `djr_a6_autotune/mcp_server.py` always sends it.
 
 A mark does feed a later re-tune, but that re-tune is `POST /api/tune`, which needs
 the token, the at-the-machine flag and passes the tighten check below. The Origin
 check still applies to these routes.
 
-**At the machine.** `POST /api/tune`, `/api/compare`, `/api/head_to_head` and
-`/api/test_move` also need `"at_machine": true` in the body (exactly `true`: `1` or
+**At the machine.** `POST /api/tune`, `/api/compare`, `/api/head_to_head`,
+`/api/test_move` and `/api/proposals/{id}/accept` also need `"at_machine": true` in the body (exactly `true`: `1` or
 `"true"` are refused). Without it the answer is 400 and nothing moves. The UI sends
 it from the "I am at the machine" tick on Tune and Compare. Jog's single test move
 is one click by design (docs/UI.md, "Starting motion"), so the Jog screen sends it
@@ -234,6 +245,7 @@ carry `X-Frame-Options: DENY` and `frame-ancestors 'none'`.
 // one per scored move of a two-axes-together run: engine/contour.measure_move's dict, trace thinned
 {"type": "limit", "axis": "X", "side": "neg", "active": true, "t": 12.3}
 {"type": "stop", "reason": "limit X neg", "t": 12.3}
+{"type": "proposal", "id": "9f2c...", "status": "pending|accepted|refused|expired"}  // read it with GET /api/proposals
 {"type": "log", "level": "info|warn|error", "message": "...", "t": 12.3}
 ```
 
