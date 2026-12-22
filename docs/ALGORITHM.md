@@ -145,9 +145,9 @@ These two runs are `tests/core/test_tune_speed_ff.py`.
    (`speed_ff_step_pct`) and the value to 100 % (`speed_ff_max_pct`).
 4. Keep the step if the error while moving improved by more than the noise
    bar, the axis is stable and it is not too loud at rest (the rest-noise
-   gate below). Otherwise put the previous value back and stop. The journal
-   says "error while moving 19.5% worse" or "... better"; it used to print a
-   signed number (-19.5 %) that read like less error.
+   gate below). Otherwise put the previous value back and stop. The log
+   gives the change in score while moving with its sign, so a minus is less
+   error ("score while moving -19.5 %").
 
 Yaskawa is more careful than we are about how far to go: "Too high value may
 cause the machine to vibrate. For ordinary machines, set 80% or less" [16].
@@ -421,8 +421,8 @@ and need more machines. The noise of every step is in the journal
 
 Speed feedforward steps and speed FF filter steps go through the same gate
 (since mill-test): a step that tracks better but is too loud at rest is put
-back, and the journal says "back to ..." with the noise. Compare and engine
-head to head use it too, with the conservative numbers
+back, and the log says "rejected" with the noise. Compare and Engine
+compare use it too, with the conservative numbers
 ([COMPARE.md](COMPARE.md)).
 
 ## Ganged axes: one set of gains, and the racking gate
@@ -438,7 +438,7 @@ runs.
 If the two drives start with different gains, the tuner first gives both the
 softer set: the one from the drive with the lower speed gain, and the
 tighter of the two 0x6065 windows. It takes a backup of both drives before,
-the summary says so, and Undo goes back to that backup.
+the summary says so, and Restore previous gains goes back to that backup.
 
 Each move is scored on the worse side (higher following error RMS). Rest
 noise is measured on both sides' torque and the louder one is judged,
@@ -598,8 +598,8 @@ until this measurement has been checked on the machine.
 ## Feedback from the user
 
 The tuner hears only what a 1 kHz capture holds. A person at the machine hears
-more. After a run you can mark any step: **This rang** (slight, or bad) or
-**Sounded fine**. Each step has a number on the ladder: the number of its
+more. After a run you can mark any step: **Ringing** (slight, or *Severe*) or
+**Clean**. Each step has a number on the ladder: the number of its
 capture file (`12_speed_178.8hz.csv` is step 12). A step with no capture file has
 no number and cannot be marked; the steps after it keep theirs. Marks are saved in the run
 folder as `feedback.json`. They never change what the engine recorded.
@@ -611,7 +611,7 @@ A mark becomes limits for the next run through fixed rules
 |---|---|
 | A, ceiling | The gain the marked step raised (speed gain, position gain or speed feedforward filter) gets a ceiling. Slight: the value at the last earlier step that is not marked. Bad: the profile's margin times the marked step's value, if that is lower. A step that raised no gain (verify, notch, feedforward): each gain is held below the last step that raised it to the value still in effect, and a note names those steps. A ceiling is sent even when the profile already stops there, in case the profile changes |
 | B, noise | The marked step's torque noise at rest, times 0.8, becomes a fixed limit in % (`rest_noise_max_pct`). The tuner uses the lower of it and the profile's own limit, so it only tightens and does not move with the next baseline. If a step you marked fine measured more than that, rest noise cannot tell the two apart: no noise limit, with a note |
-| Blind | If the marked step's rest noise is under 1.5 x the baseline, the tuner did not measure what you heard. Only rule A applies, and the app says "the tuner cannot see this sound" |
+| Blind | If the marked step's rest noise is under 1.5 x the baseline, the tuner did not measure what you heard. Only rule A applies, and the app says "the marked sound is not in the torque signal" |
 | D, tighten only | A ceiling is never above the profile's cap. The Tune screen keeps the parent run's profile for a re-tune; with another profile the limits are not used |
 
 **Re-tune below step N** opens Tune with these limits listed in plain words.
@@ -619,12 +619,12 @@ The at-the-machine tick and Start are the same as for any run; nothing is
 ticked for you. The new run records `parent_run` and the limits it ran under.
 
 If the rung gains are still on the drive, the app warns: the tuner never lowers
-a gain to a ceiling, so undo the rung run first. (The plan in issue #11 had the
-re-tune lower the gain itself; this version leaves that write to Undo.)
+a gain to a ceiling, so restore the gains from before that run first. (The plan in issue #11 had the
+re-tune lower the gain itself; this version leaves that write to Restore previous gains.)
 
 ### Marks during a run
 
-On the live run, **Rang** (key R) marks the step that is playing; the one just
+On the live run, **Mark ringing** (key R) marks the step that is playing; the one just
 played, or any step picked on the ladder, can be marked too. The engine takes
 the mark when the move that is playing has been scored:
 

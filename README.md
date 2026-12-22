@@ -6,7 +6,7 @@
 > **It is untested on hardware. jonathan tests it on his mill first.**
 > Do not run this branch on your machine. Use `main` instead. This branch
 > holds every new feature and fix since 2026-12-11 (ganged axes, two-axis
-> measurement, "This rang" feedback, the Debian package, the jog and arm
+> measurement, ringing marks on a step, the Debian package, the jog and arm
 > changes, review fixes). All of it has only run in the simulator and the
 > drive emulator. It may move an axis in a way nobody has seen yet.
 > What to test, in order: [Machine test on the mill-test branch](#machine-test-on-the-mill-test-branch).
@@ -60,7 +60,7 @@ stop at the first one that fails. Send back the run folder and the event log
    the A6 code (`0x203F`). Write both down with what the drive's display shows.
    Press **Reset alarm**: the bar goes and the log says what was reset. Also
    check: arm an axis, press STOP, then **Clear stop**: drives are ready
-   without a second click. If the "Timing too loose" bar shows, note the
+   without a second click. If the "Cycle jitter too high" bar shows, note the
    numbers.
 4. **Arm and jog each axis** (stages 4 to 6). New: jog starts at 2 mm/s and
    is capped at a quarter of max speed, per axis. Arm listens for 0.5 s and
@@ -69,16 +69,16 @@ stop at the first one that fails. Send back the run folder and the event log
 5. **STOP with an axis armed and one not.** **Pass:** every drive that was
    on goes off (Z keeps holding).
 6. **Tune A, then X, conservative** (stage 8; conservative is now the
-   default). The "I am at the machine" tick is now checked by the server too.
+   default). The at-the-machine tick is now checked by the server too.
    Stop one run half-way. **Pass:** gains on Drive parameters match the
    backup taken before the run, including the position gain.
-7. **Mark a step "This rang"** on a run that rang (or one you heard), then
+7. **Mark a step as Ringing** on a run that rang (or one you heard), then
    **Re-tune below step N**. **Pass:** the profile is locked, the new run
    stays under that step's gain, and its rest noise stays under the limit
    shown.
 8. **Compare and Engines on Y** (stage 9). **Pass:** a set that rings is no
    longer picked; captures are saved under the data folder (`compare/`).
-9. **Two axes together, X and Y** (stage 8b). Measure only, writes nothing.
+9. **Two-axis path, X and Y** (stage 8b). Measure only, writes nothing.
    **Pass:** diagonal shift close to the prediction at each feed.
 10. **Optional: pretend gantry** (FIRST_RUN "Optional: ganged axes"). Only
     with time to spare. Put the normal setup back afterwards.
@@ -112,16 +112,16 @@ To see real tuning runs instead of simulated ones, run
 
 | | |
 |---|---|
-| ![Start](docs/screenshots/00-start-1366.png) | **1. Connect.** One button: **Find drives** looks on each network card, stops at the one with servo drives on it, connects and opens the next step. No hardware? The simulator is one click away. |
-| ![Found drives](docs/screenshots/01-connect-scan-1366.png) | The drives appear in cable order with a first guess at their axis letters. Vendor, product and serial numbers are behind *Show hardware details*. |
+| ![Start](docs/screenshots/00-start-1366.png) | **1. Connect.** One button: **Scan for drives** looks on each network card, stops at the one with servo drives on it, connects and opens the next step. No hardware? The simulator is one click away. |
+| ![Found drives](docs/screenshots/01-connect-scan-1366.png) | The drives appear in cable order with a first guess at their axis letters. Vendor, product and serial numbers are behind *Show hardware IDs*. |
 | ![Set up, first visit](docs/screenshots/03a-setup-first-1366.png) | **2. Set up.** A LinuxCNC user imports their config in one click: the app finds the INI files on the PC and fills in axes, scale, speeds and limit switches. |
 | ![Set up](docs/screenshots/03-setup-1366.png) | By hand, only three things need an answer per axis: what it is, how far it may move, and where its limit switches are (including a switch wired to another drive). Speeds, the test move, the following-error trip, direction and bus cycle have safe starting values under *More settings*. Turn a motor by hand and its row says "moving", which settles which drive is which. |
 | ![Jog](docs/screenshots/04-jog-1366.png) | **Jog.** Arm an axis where it stands (that spot becomes zero for the session, there is no homing) and nudge it to check direction and scale before anything automatic runs. |
 | ![Limits](docs/screenshots/05-limits-1366.png) | **Limits.** Live view of every drive input and end stop, with a log of each edge. Useful on its own when wiring a machine. |
-| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **3. Tune.** Tick the axes, pick how far to push (Conservative is the default), confirm you are at the machine, and start. The motors are switched on when you press Start. On a machine that is already set up this is three clicks from launch: Find drives, the confirmation, Start. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. The numbers behind each profile are under *Advanced*. |
-| ![Tune finished](docs/screenshots/11-tune-finished-1366.png) | The result in one line per axis ("3.2× closer"), with **Undo** to put the old gains back. Every gain and measurement, before and after, is one click below. |
-| ![Compare](docs/screenshots/14-compare-result-1366.png) | **Compare.** A/B testing for a machine that is already tuned: the same test move on up to four saved gain sets (your current tune, a tune run's result, a preset from the LinuxCNC tuning tab), back to back in both orders, scored side by side. The drive ends as it started; **Keep this one** writes the winner. [docs/COMPARE.md](docs/COMPARE.md) |
-| ![Engines head to head](docs/screenshots/16-engines-result-1366.png) | **Engine against engine.** Each tuning engine tunes the axis from the same start, then all results are judged on the same moves. Plus a simulator bench (`python3 -m djr_a6_autotune.bench`) that runs every engine on eight simulated machines. [docs/ENGINES.md](docs/ENGINES.md) |
+| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **3. Tune.** Tick the axes, pick a profile (Conservative is the default), confirm you are at the machine, and start. The motors are switched on when you press Start run. On a machine that is already set up this is three clicks from launch: Scan for drives, the confirmation, Start run. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. The numbers behind each profile are under *Advanced*. |
+| ![Tune finished](docs/screenshots/11-tune-finished-1366.png) | The result in one line per axis (following error 2.1 → 0.67 µm RMS), with **Restore previous gains** to put the old gains back. Every gain and measurement, before and after, is one click below. |
+| ![Compare](docs/screenshots/14-compare-result-1366.png) | **Compare.** A/B testing for a machine that is already tuned: the same test move on up to four saved gain sets (your current tune, a tune run's result, a preset from the LinuxCNC tuning tab), back to back in both orders, scored side by side. The drive ends as it started; **Write to drive** writes the winner. [docs/COMPARE.md](docs/COMPARE.md) |
+| ![Engine compare](docs/screenshots/16-engines-result-1366.png) | **Engine against engine.** Each tuning engine tunes the axis from the same start, then all results are judged on the same moves. Plus a simulator bench (`python3 -m djr_a6_autotune.bench`) that runs every engine on eight simulated machines. [docs/ENGINES.md](docs/ENGINES.md) |
 | ![Drive parameters](docs/screenshots/06-params-1366.png) | **Drive parameters.** Read and edit the gains by hand. Every write is preceded by a full backup, and any backup can be restored. |
 | ![History](docs/screenshots/12-runs-1366.png) | **History.** Every tuning run is kept: each step, its trace and spectrum, and the verdict. |
 
@@ -179,7 +179,7 @@ branch, and the discussion is in
   but the limits are a first guess from one mill. On X (2026-12-10) the gate
   never had to fire, and a faint ring could still be heard on every set,
   including the hand-made tune. Use the **conservative** profile, listen to
-  the axis after every run, and press Undo if it whines or rings.
+  the axis after every run, and press Restore previous gains if it whines or rings.
 - **The `ladder_measured_inertia` engine is gone from the app.** On the mill
   it fitted an impossible inertia (-49 %), wrote 0 % to the drive, and the
   axis went unstable before the engine put it back. It and `serval_sweep`
@@ -255,7 +255,7 @@ other's tuning ([docs/LINUXCNC.md](docs/LINUXCNC.md)).
 
 - [docs/ALGORITHM.md](docs/ALGORITHM.md): what the tuner does in each step, the number behind it, and the book, paper or drive manual it comes from. Says plainly which numbers are rules of thumb
 - [docs/FIRST_RUN.md](docs/FIRST_RUN.md): the first run on real drives, stage by stage, and what each stage proves
-- [docs/ENGINES.md](docs/ENGINES.md): the tuning engines, the simulator bench that ranks them, and the head to head on a real axis
+- [docs/ENGINES.md](docs/ENGINES.md): the tuning engines, the simulator bench that ranks them, and Engine compare on a real axis
 - [docs/INERTIA.md](docs/INERTIA.md): why the tuner leaves the load inertia ratio (C00.06) at its default, what that costs, and when to set it by hand
 - [docs/COMPARE.md](docs/COMPARE.md): A/B testing a tuned machine, reading the result, where candidates come from, adding a tuning algorithm
 - [docs/QUESTIONS.md](docs/QUESTIONS.md): questions from the first mill sessions and the answers (handover, crash detection, ringing, engines, inertia, presets, travel)
@@ -296,7 +296,7 @@ Recorded on the Lemontart mill by the Probe Basic tuner, shown in this app's scr
 | | |
 |---|---|
 | ![X and Y details](docs/screenshots/11b-tune-finished-details-1920.png) X and Y on 2026-11-27, every gain before and after. X: speed gain 80 to 150 Hz, position gain 130 to 360 rad/s, following error 2.1 to 0.7 µm RMS | ![X run record](docs/screenshots/12b-runs-x-recorded-1920.png) The X run as filed in History: 17 moves, each with its trace and spectrum |
-| ![Z finished](docs/screenshots/11c-tune-finished-z-1920.png) Z the same night. The numbers say 1.8× closer, but the axis whined audibly at these gains, above what a 1 kHz capture can see, and Z was put back by hand. A tuner cannot hear: listen after a run | ![Z reverted](docs/screenshots/12c-runs-z-reverted-1920.png) An earlier Z attempt: the final check was not clean, so the engine restored the old gains by itself |
+| ![Z finished](docs/screenshots/11c-tune-finished-z-1920.png) Z the same night. The numbers say 1.8× less error, but the axis whined audibly at these gains, above what a 1 kHz capture can see, and Z was put back by hand. A tuner cannot hear: listen after a run | ![Z reverted](docs/screenshots/12c-runs-z-reverted-1920.png) An earlier Z attempt: the final check was not clean, so the engine restored the old gains by itself |
 | ![Y fault](docs/screenshots/12d-runs-y-fault-1920.png) A Y run that faulted on its first step. The drive dropped out mid-move, the run stopped and the gains were put back | ![X in July](docs/screenshots/12e-runs-x-july-1920.png) X in July 2026, on engine v1.0: steps judged as high-frequency noise, then reverted |
 | ![Replay bus](docs/screenshots/20-replay-connect-1920.png) The replay bus: the mill's three axes | ![Drive parameters](docs/screenshots/06-params-1920.png) The X drive's parameters as read before its November run |
 
@@ -330,7 +330,7 @@ and 20.
 
 **Simulator.** Everything the recordings say nothing about: finding drives
 (00 to 02), Set up (03), Jog (04), Limits (05), the parameter write dialog
-(07), Compare (13, 14) and the engine head to head (15, 16). No back-to-back comparison was ever recorded on
+(07), Compare (13, 14), Engine compare (15, 16), the rigidity readout (13) and Fast capture (17). No back-to-back comparison was ever recorded on
 the mill.
 
 Retake them all with `cd web && npm run build && npm run screenshots`.

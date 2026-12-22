@@ -12,13 +12,13 @@ emulator only.
 
 - Ganged (gantry) axes: set up, arm, jog, tune and stop as one axis.
 - Measure-only two-axis interpolation run.
-- "This rang" and "Sounded fine" marks on a step, and re-tune below it.
+- Ringing and Clean marks on a step, and re-tune below it.
 - Debian package with a capability launcher and a first-run system check.
 
 ### Changed
 
 - Jog is slow by default and set per axis. The default profile is conservative.
-- Compare, head to head and feedforward steps also judge standstill noise.
+- Compare, Engine compare and feedforward steps also judge standstill noise.
 - The two serval engines run on the simulator bench only.
 - A jog stops when its window closes. A tuning run keeps going.
 
@@ -26,8 +26,8 @@ emulator only.
 
 - Connect cannot wipe the setup, and IPv6 `--allowed-host` works.
 - A drive alarm at connect is no longer a latched stop.
-- Undo also restores a gain whose re-enable failed.
+- Restore previous gains also restores a gain whose re-enable failed.
 
 ### Security
 
-- Motion and writes need a session token. Runs need "I am at the machine".
+- Motion and writes need a session token. Runs need the at-the-machine confirmation.

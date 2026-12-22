@@ -35,7 +35,7 @@ tuned: your current tune is candidate A, and anything else has to beat it.
 
 The headline is cautious on purpose. A candidate wins only if it stayed
 stable on every move **and** its score is lower by more than the
-move-to-move scatter. Otherwise it says "Too close to call", which means
+move-to-move scatter. Otherwise it says "No clear winner", which means
 keep what you have. A candidate that rang or tripped the following-error
 limit cannot win.
 
@@ -44,13 +44,13 @@ the tuner's rest-noise gate with the conservative numbers: max(3 × the
 quietest noise, 0.9 %), and never above 1.5 % (a first guess from one mill).
 The quietest is taken over the start and every candidate. The start alone is
 not enough: right after a tune the set on the drive is often the one that
-rang, and it must not set its own bar. The start is "On the drive now" when it
+rang, and it must not set its own bar. The start is "On the drive" when it
 is a candidate; otherwise the gains on the drive are measured first (two
-extra moves). A refused set is tagged *too loud* and the headline says why.
+extra moves). A refused set is tagged *over noise limit* and the headline says why.
 Reason: on 2026-12-09 Compare picked the balanced Y set (0.74 µm, 2.8 % noise)
 that rang audibly; with this rule the Yaskawa-limits set (1.85 µm, 0.5 %) wins,
 also when the balanced set is the one on the drive.
-Engine head to head holds every engine against its start the same way.
+Engine compare holds every engine against its start the same way.
 
 Still listen. A whine above a few hundred hertz shows in neither number (the
 mill's Z axis taught this: a tune that scored better whined).
@@ -60,18 +60,18 @@ in `~/.local/share/djr_a6_autotune/compare/<date>_<axis>/` (the folder is
 named under the result). The first mill Compare kept only the means, so its
 verdict could not be checked afterwards.
 
-**Keep this one** writes that set to the drive, after backing up what was
+**Write to drive** writes that set to the drive, after backing up what was
 there. Nothing else on the screen writes gains.
 
 ## Where candidates come from
 
-- **On the drive now.** Always in the list. "Save a copy" gives it a name
+- **On the drive.** Always in the list. *Save copy* gives it a name
   ("My current tune") so it stays available after you change things.
 - **Every tune run** leaves two: the gains from before it and the gains it
-  found. A finished run has a **Compare with before** button that opens this
+  found. A finished run has a **Compare with previous** button that opens this
   screen with those two chosen.
 - **Hand edits** on Drive parameters each leave a backup of what was there.
-- **Presets from the LinuxCNC servo tuning tab.** "Import presets" reads one
+- **Presets from the LinuxCNC servo tuning tab.** *Import LinuxCNC presets…* reads one
   preset file or an axis folder (on the mill:
   `~/linuxcnc/configs/ethercat_mill/config/tuning/presets/X`). Only gains
   the drive profile knows are taken; the files are not changed.
@@ -81,14 +81,14 @@ there. Nothing else on the screen writes gains.
 ## A/B on a machine that is already tuned
 
 1. Connect, Set up (import your INI), arm the axis mid-travel.
-2. Compare: "Save a copy" of what is on the drive as *My current tune*.
+2. Compare: *Save copy* of what is on the drive as *My current tune*.
 3. Tune that axis, with whichever profile or algorithm you want to try.
-4. On the finished run press **Compare with before**, then **Run
-   comparison**.
-5. Keep the winner. If it is too close to call, keep your own.
+4. On the finished run press **Compare with previous**, then **Run
+   compare**.
+5. Keep the winner. If there is no clear winner, keep your own.
 
-To try several ideas, repeat step 3 from your own tune each time (Keep *My
-current tune*, tune again with other settings), then compare up to four at
+To try several ideas, repeat step 3 from your own tune each time (write *My
+current tune* back, tune again with other settings), then compare up to four at
 once.
 
 ## Trying other tuning algorithms
@@ -100,12 +100,12 @@ leaves speed feedforward alone, and one that holds the speed integral to the
 vendors' rule ([ALGORITHM.md](ALGORITHM.md) says why each is worth a look).
 A new one is a class with the same
 constructor and `run()` as `OneClickTuner`; it gets the same safety checks,
-backup, run record and Undo for free, and its result is judged here on the
+backup, run record and restore for free, and its result is judged here on the
 same moves as everything else. The three profiles and the Advanced options
 (margin, notch on or off, feedforward on or off) already give different
 candidates from the one algorithm.
 
-## Tuning engines head to head
+## Engine compare
 
 The second mode on this screen runs a full tune with each chosen engine,
 from the same starting gains, then compares the results. Method, the

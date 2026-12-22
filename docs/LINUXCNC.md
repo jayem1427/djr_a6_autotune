@@ -15,12 +15,12 @@ choose which result to keep with a backup, not by editing a config.
 | Building the LinuxCNC config and you want to know which drive is which, check scale, direction and limit switches | Yes: Connect, Set up, Jog and Limits work on their own and move nothing until you arm an axis |
 | Something changed mechanically: new ballscrew or coupling, a vise or fixture that changes the load a lot, belts re-tensioned, a motor swapped | Yes, on the axis that changed |
 | An axis started to whine, ring or throw following errors | Yes. A **dry run** measures and changes nothing, which tells you whether the gains or the mechanics moved |
-| Already tuned and cutting well, and you want to know if it could be better | Yes: this is A/B testing. Save your tune as candidate A, let the app (or another algorithm, or an old preset) produce B, and the Compare screen plays the same moves on both and says which follows closer, or that it is too close to call. Nothing is kept unless you press Keep. See [COMPARE.md](COMPARE.md) |
+| Already tuned and cutting well, and you want to know if it could be better | Yes: this is A/B testing. Save your tune as candidate A, let the app (or another algorithm, or an old preset) produce B, and the Compare screen plays the same moves on both and says which has the lowest score, or that there is no clear winner. Nothing is kept unless you press Write to drive. See [COMPARE.md](COMPARE.md) |
 | Already tuned, just checking | A dry run is a cheap health check: it measures and writes nothing |
 
 On a tuned machine the rule is: your tune stays unless something measurably
 beats it. Save a copy of it first, then experiment freely; Compare puts the
-drive back the way it found it, and Keep or Undo is always one click.
+drive back the way it found it, and Write to drive or Restore previous gains is always one click away.
 
 ## What you need first
 
@@ -62,9 +62,9 @@ One EtherCAT master per network port. The app refuses to scan or connect
 while `/dev/EtherCAT0` exists or a `linuxcnc` / `rtapi_app` process is
 running, and says so.
 
-- To use the app: close LinuxCNC, then press **Take the bus** on the Connect
+- To use the app: close LinuxCNC, then press **Take bus** on the Connect
   screen.
-- To go back: press **Give back to LinuxCNC**, start LinuxCNC, home.
+- To go back: press **Release bus to LinuxCNC**, start LinuxCNC, home.
 - Closing the app does **not** give the bus back. Until you press Give (or
   run `djr_a6_autotune bus give`), LinuxCNC will not start. A reboot gives it
   back by itself when the `ethercat` service is enabled at boot (the usual
@@ -112,7 +112,7 @@ parameters first. That gives three moves:
 
 - **Keep the app's tune.** Do nothing. Start LinuxCNC; the drives already
   have it.
-- **Go back to what you had.** Press **Undo** on the finished run, or pick
+- **Go back to what you had.** Press **Restore previous gains** on the finished run, or pick
   the "before" backup on Drive parameters and restore it. Do this before
   the first tune and you always have your known-good set one click away.
 - **Carry a tune elsewhere.** Each run folder has `apply_gains.sh`, plain

@@ -8,7 +8,7 @@ drives, 400 W motors, 10 mm ballscrews, LinuxCNC on the same PC), December
 ## Handing the bus over
 
 **Can the app do the EtherCAT start and stop itself, so nobody needs a terminal?**
-Yes. **Take the bus** and **Give back to LinuxCNC** on the Connect screen call
+Yes. **Take bus** and **Release bus to LinuxCNC** on the Connect screen call
 a small root helper through one sudo rule. Installing the helper takes two
 sudo commands, once ([PERMISSIONS.md](PERMISSIONS.md)). Take refuses while
 LinuxCNC runs, and Give refuses while an axis is armed.
@@ -114,7 +114,7 @@ controlled stop needs 20 to 40 mm, which the window must allow for. Not built.
 
 What has to be checked on a machine first, most important first:
 
-1. Give back to LinuxCNC, on the real master.
+1. Release bus to LinuxCNC, on the real master.
 2. Stop during every phase of a run, then compare the drive with its backup
    (a stop while re-enabling once left a gain changed).
 3. The obstruction detector against a real block in the stroke.

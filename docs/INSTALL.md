@@ -34,7 +34,7 @@ the same list when something is missing, with the command that fixes it.
 | The command, a menu entry and an icon | `/usr/bin/djr_a6_autotune`, `/usr/share/applications`, `/usr/share/icons` | |
 | A group, `djr-a6-autotune`, with the person who ran the install in it | `/etc/group` | Only its members may use real drives |
 | Four capabilities on the launcher (not on Python) | `/usr/lib/djr_a6_autotune/djr_a6_autotune-launch` | Open the EtherCAT port, real-time priority, locked memory |
-| The bus handover helper and its sudoers rule | `/usr/sbin/djr_a6_autotune-bus`, `/etc/sudoers.d/djr_a6_autotune-bus` | The Take the bus and Give back to LinuxCNC buttons |
+| The bus handover helper and its sudoers rule | `/usr/sbin/djr_a6_autotune-bus`, `/etc/sudoers.d/djr_a6_autotune-bus` | The Take bus and Release bus to LinuxCNC buttons |
 
 It never touches `/etc/ethercat.conf` and never stops or starts LinuxCNC's
 EtherCAT master while installing. What each of these allows is in
@@ -145,7 +145,7 @@ and marks the ones already done. `install.sh --steps` prints them again, and
 
 3. **Bus handover helper.** Only if the PC also runs LinuxCNC with the IgH
    EtherCAT master. Lets the app stop and start that master itself, with the
-   **Take the bus** and **Give back to LinuxCNC** buttons, so nobody needs a
+   **Take bus** and **Release bus to LinuxCNC** buttons, so nobody needs a
    terminal after this. Recommended; what it is and what it may do is in
    [PERMISSIONS.md](PERMISSIONS.md).
 
@@ -164,7 +164,7 @@ and marks the ones already done. `install.sh --steps` prints them again, and
 djr_a6_autotune
 ```
 
-Press Find drives on the Connect screen (it connects when it finds them) and set up the axes. Start with
+Press Scan for drives on the Connect screen (it connects when it finds them) and set up the axes. Start with
 short travel limits and a dry run.
 
 ### Updating

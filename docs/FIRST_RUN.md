@@ -41,7 +41,7 @@ DJR A6 Autotune is its own EtherCAT master. It never shares the port with LinuxC
 
 1. Close LinuxCNC.
 2. Stop the IgH master. With the handover helper installed (`INSTALL.md`,
-   step 4.3) this is one command, or the **Take the bus** button in the app:
+   step 4.3) this is one command, or the **Take bus** button in the app:
 
    ```sh
    djr_a6_autotune bus take
@@ -79,7 +79,7 @@ text, so a forgotten LinuxCNC cannot end in two masters on one wire.
 
 ![The bus after a scan](screenshots/01-connect-scan-1920.png)
 
-*The Connect screen after Find drives (simulated drives shown here).*
+*The Connect screen after Scan for drives (simulated drives shown here).*
 
 ```sh
 rd scan <if>
@@ -131,7 +131,7 @@ What a failure means:
   stop: nothing was on. "Reset alarm" (or arming the axis) resets it. Most often
   it is `0x8700`, EtherCAT sync lost, kept from LinuxCNC or the handover. If it
   comes straight back, read the code on the drive's display, and check the bus
-  timing (the "Timing too loose" bar) and the cable.
+  timing (the "Cycle jitter too high" bar) and the cable.
 - **The bus did not stay operational, or bad working counters.** Cable,
   connector, or something else still sending on the port.
 
@@ -260,10 +260,10 @@ move is refused for that reason.
 Nothing here moves. Do them before the first tune: they give a record of
 what the drives hold now.
 
-1. **Save a backup of every axis** (Compare, pick the axis, "Save a copy",
+1. **Save a backup of every axis** (Compare, pick the axis, Save copy,
    name it "Before DJR"). **Pass:** four backups listed, values match the
    LinuxCNC tuning tab.
-2. **Import the tuning-tab presets** (Compare, Import presets, the folder
+2. **Import the tuning-tab presets** (Compare, Import LinuxCNC presets…, the folder
    `config/tuning/presets/<axis>`). **Pass:** each preset turns up as a gain
    set, nothing is written.
 3. **Rigidity readout: optional, done for the A6-EC.** The table is
@@ -325,7 +325,7 @@ at the E-stop. This run changes no gain and writes nothing to a drive.
 
 1. Jog X and Y to the middle of the table, clear of the vise and anything
    clamped. The run sweeps a box, not a line.
-2. Tune, tick X and Y only, choose **Two axes together (measure only)**.
+2. Tune, tick X and Y only, choose **Two-axis path (measure only)**.
    Read the box each axis will sweep on the right. Keep it small (the default
    stroke is the single-axis test stroke). If the box does not fit, the screen
    says so and Start stays off.
@@ -340,12 +340,12 @@ before running it again.
 
 ## Stage 9: engine against engine
 
-![Two engines head to head](screenshots/16-engines-result-1920.png)
+![Engine compare](screenshots/16-engines-result-1920.png)
 
-1. **Compare, saved gain sets**, on X: "Before DJR" against the tune from
+1. **Compare, Gain sets**, on X: "Before DJR" against the tune from
    stage 8. **Pass:** both measured in both orders, a verdict, and the drive
    ends on what it had before.
-2. **Head to head on X** (Compare, Tuning engines): `ladder`,
+2. **Engine compare on X** (Compare, Tuning engines): `ladder`,
    `ladder_notch_limit`, `ladder_yaskawa_limits`. About 15 to 20 minutes.
    **Pass:** three tunes in History, a verdict that lists rest noise for
    each, drive back on its start.
@@ -372,7 +372,7 @@ stays at the E-stop.
    Save; the bus reconnects.
 2. Arm X. **Pass:** both drives come on together; the X readout shows `rck`
    near 0. Disarm. **Pass:** both go off. Arm refuses a pair whose two drives
-   hold different gains: restore a backup or Undo first.
+   hold different gains: restore a backup or press Restore previous gains first.
 3. Jog X by 0.1 mm, then 1 mm, at 2 mm/s. **Pass:** the table moves on the
    diagonal, both readouts follow, racking stays a few µm.
 4. Write one gain on the Parameters page with X disarmed. **Pass:** the write goes through.
@@ -407,7 +407,7 @@ direction twists the beam on the first move.
 
 ## Giving the bus back to LinuxCNC
 
-Press **Give back to LinuxCNC** on the Connect screen, or:
+Press **Release bus to LinuxCNC** on the Connect screen, or:
 
 ```sh
 djr_a6_autotune bus give
@@ -434,7 +434,7 @@ Use stop, then start. Never `restart` (see the repo's `docs/SETUP.md`).
 ## Notes from real runs
 
 - 2026-12-08 and 2026-12-09, Lemontart mill (four A6-EC, IgH 1.6.8, native
-  `ec_e1000e` driver): tuning runs (stage 8) and engines head to head
+  `ec_e1000e` driver): tuning runs (stage 8) and Engine compare
   (stage 9) on X and Y, after taking the bus and scanning. What was found is
   in the README under [Status](../README.md#status) and in
   [issue 2](https://github.com/jayem1427/djr_a6_autotune/issues/2); the raw

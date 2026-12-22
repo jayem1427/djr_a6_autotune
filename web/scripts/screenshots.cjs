@@ -3,8 +3,9 @@
 // Two passes. The replay pass runs on ReplayService: tuning runs recorded on
 // a real mill (djr_a6_autotune/replay_data). It takes every screen those
 // recordings have data for: drive parameters, the tune run, the run history.
-// The simulator pass runs on DemoService and takes the rest: finding drives,
-// set up, jog, limits, the parameter write dialog and Compare.
+// The simulator pass runs on DemoService and takes the rest: scan, set up, jog,
+// limits, the parameter write dialog, the rigidity readout and Compare. The
+// app pass runs the real service on its simulated drives, for fast capture.
 //
 //   npm run build && npm run screenshots            -> ../docs/screenshots/
 //   node scripts/screenshots.cjs --out .shots       -> scratch folder
@@ -14,6 +15,7 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { chromium } = require('playwright');
 
 const args = process.argv.slice(2);
@@ -30,7 +32,10 @@ const FROM_REPLAY = new Set(['06-params', '08a-tune-arm', '08-tune-setup', '09-t
   '10b-tune-ladder-keyboard', '11-tune-finished', '12-runs']);
 
 async function withServer(port, fn, module = 'demo') {
-  const py = spawn('python3', ['-m', `djr_a6_autotune.server.${module}`, '--no-window', '--port', String(port), '--step', '0.3'], { cwd: ROOT, stdio: 'pipe' });
+  const argv = module === 'app' ? ['-m', 'djr_a6_autotune.cli', 'serve', '--sim', '--no-window', '--port', String(port)]
+    : ['-m', `djr_a6_autotune.server.${module}`, '--no-window', '--port', String(port), '--step', '0.3'];
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'djr-shots-'));
+  const py = spawn('python3', argv, { cwd: ROOT, stdio: 'pipe', env: { ...process.env, DJR_A6_AUTOTUNE_HOME: home } });
   let err = '';
   py.stderr.on('data', (d) => (err += d));
   try {
@@ -40,7 +45,7 @@ async function withServer(port, fn, module = 'demo') {
       if (i === 59) throw new Error('server did not start: ' + err);
     }
     await fn(`http://127.0.0.1:${port}`);
-  } finally { py.kill(); }
+  } finally { py.kill(); await sleep(300); fs.rmSync(home, { recursive: true, force: true }); }
 }
 
 async function main() {
@@ -67,37 +72,37 @@ async function main() {
 
       // 0. First open: one thing to do
       await page.goto(base + '/');
-      await page.getByRole('button', { name: 'Find drives' }).waitFor();
+      await page.getByRole('button', { name: 'Scan for drives' }).waitFor();
       await shot('00-start');
 
-      // 1. Find drives: looks on each network card, stops at the one with drives
+      // 1. Scan: tries each interface, stops at the one with drives
       // (one of them unknown) and connects to them in the same step
-      await click('Find drives');
-      await page.getByText(/Connected to \d drives/).waitFor();
+      await click('Scan for drives');
+      await page.getByText(/\d drives connected/).waitFor();
       await shot('01-connect-scan');
-      await click('Show hardware details');
+      await click('Show hardware IDs');
       await shot('01b-connect-details');
-      await click('Hide hardware details');
+      await click('Hide hardware IDs');
 
       // 2. The simulator, connected
       await click('Disconnect');
-      await click('Look somewhere else');
-      await click('No hardware here');
-      await page.getByText('Already run this machine').waitFor(); // connected, and moved on to Set up by itself
+      await click('New scan');
+      await click('Open simulator');
+      await page.getByText('Import sets axes').waitFor(); // connected, and moved on to Set up by itself
       await go('connect');
-      await page.getByText('Connected to 4 drives').waitFor();
+      await page.getByText('4 drives connected').waitFor();
       await sleep(600);
       await shot('02-connect');
 
       // 3. Set up: the import offer on a first visit, then saved so the warnings show
       await go('setup');
-      await page.getByText('Already run this machine').waitFor();
+      await page.getByText('Import sets axes').waitFor();
       await shot('03a-setup-first');
-      await page.getByLabel('Toward positive').fill('30');
+      await page.getByLabel('Positive limit').fill('30');
       await click('Save', { exact: true });
-      await page.getByText('to check').waitFor();
+      await page.getByText(/\d warnings?/).first().waitFor();
       await shot('03-setup');
-      await page.getByLabel('Toward positive').fill('60');
+      await page.getByLabel('Positive limit').fill('60');
       await click('Save', { exact: true });
       await sleep(300);
       // the advanced rows open in place
@@ -108,24 +113,26 @@ async function main() {
       await page.locator('summary', { hasText: 'Bus cycle' }).click();
       await page.getByLabel('Bus cycle').selectOption('2000');
       await click('Save', { exact: true });
-      await page.getByText('needs a reconnect').first().waitFor();
+      await page.getByText('Takes effect only when the bus is reopened').waitFor();
       await shot('03b-setup-reconnect');
       await click('Back');
-      await click('Discard changes');
+      await click('Discard');
       await sleep(300);
 
       // 4. Jog: arm all, move X, run a test move
       await go('jog');
       await click('Arm all');
       await sleep(500);
-      await page.getByRole('button', { name: '10', exact: true }).click();
-      await page.getByRole('button', { name: 'Fast' }).click();
+      const pick = (group, value) => page.getByRole('group', { name: group }).getByRole('button', { name: value, exact: true }).click();
+      await pick('X jog step', '10');
+      await pick('X jog speed', '25');
+      await pick('Y jog step', '10');
       await page.getByRole('button', { name: 'Jog X positive' }).click();
       await sleep(1500);
       await page.getByRole('button', { name: 'Jog Y positive' }).click();
-      await page.getByRole('button', { name: 'X', exact: true }).click();
-      await click('Run test move on X');
-      await page.getByText('peak').first().waitFor({ timeout: 15000 });
+      await pick('Axis to watch', 'X');
+      await click('Run test move, X');
+      await page.locator('.res').waitFor({ timeout: 15000 });
       await sleep(400);
       await shot('04-jog');
 
@@ -146,13 +153,21 @@ async function main() {
       await page.locator('#p-C01\\.01').fill('45');
       await page.locator('#p-C01\\.00').fill('110');
       await shot('06-params');
-      await click('Review and write');
+      await click('Write…');
       await shot('07-params-confirm');
       await click('Back');
+      await click('Discard');
 
       // 7. Tune: set up, confirm, run, finish
       await go('tune');
       await go('jog'); await click('Disarm all'); await sleep(400);
+      // the rigidity readout, a developer tool: the drive has to be off
+      await go('params');
+      await page.locator('summary', { hasText: 'Developer tools' }).click();
+      await click('Read presets…');
+      await page.getByRole('dialog').getByRole('button', { name: 'Read presets', exact: true }).click();
+      await page.getByRole('heading', { name: 'Rigidity presets, X' }).waitFor({ timeout: 60000 });
+      await shot('13-rigidity-readout');
       await go('tune');
       await page.getByLabel('Tune X').check();
       await sleep(300);
@@ -160,9 +175,9 @@ async function main() {
       await page.getByLabel('Tune Y').check();
       await sleep(500);
       await shot('08-tune-setup');
-      await page.getByText('I am at the machine').click();
+      await page.getByText('At the machine').click();
       await shot('09-tune-confirm');
-      await page.getByRole('button', { name: /^Start: .* now$/ }).click();
+      await click('Start run');
       await page.getByText('Notch 3', { exact: false }).first().waitFor({ timeout: 60000 }).catch(() => {});
       await page.waitForFunction(() => /notch|Position gain\s*\d/.test(document.querySelector('.timeline')?.textContent ?? '') &&
         document.querySelector('li.now')?.textContent?.includes('Position'), null, { timeout: 60000 }).catch(() => {});
@@ -172,35 +187,35 @@ async function main() {
       await page.getByRole('listbox').focus();
       await page.keyboard.press('ArrowLeft');
       await shot('10b-tune-ladder-keyboard');
-      await page.getByText('Run finished').waitFor({ timeout: 120000 });
+      await page.getByText(/^Run (complete|ended)/).waitFor({ timeout: 120000 });
       await sleep(500);
       await shot('11-tune-finished');
 
       // 7b. Compare: the old gains against the new ones, back to back
-      await page.getByRole('link', { name: 'Compare with before' }).click();
-      await page.getByText('Ready to compare 2 on X').waitFor();
-      await page.getByLabel('Name for the gains').fill('After balanced tune');
+      await page.getByRole('link', { name: 'Compare with previous' }).click();
+      await page.getByText('Compare plan: X, 2 sets').waitFor();
+      await page.getByLabel('Name for the gains').fill('Balanced tune');
       await shot('13-compare-setup');
-      await click('Run comparison');
-      await page.getByText('I am at the machine').click();
-      await click('Start: X moves now');
-      await page.getByRole('button', { name: 'Keep this one' }).first().waitFor({ timeout: 120000 });
+      await click('Run compare');
+      await page.getByText('At the machine').click();
+      await click('Start motion');
+      await page.getByRole('button', { name: 'Write to drive' }).first().waitFor({ timeout: 120000 });
       await page.locator('.result').scrollIntoViewIfNeeded();
       await page.evaluate(() => document.querySelector('.result')?.scrollIntoView({ block: 'start' }));
       await sleep(600);
       await shot('14-compare-result');
 
-      // 7c. Engines head to head: tune with each from the same start, then judge
+      // 7c. Engine compare: tune with each from the same start, then judge
       await page.evaluate(() => window.scrollTo(0, 0));
-      await click('Tuning engines, head to head');
-      await page.getByText('Gain ladder, notch kept 4 x above', { exact: false }).first().click().catch(() => {});
-      await page.getByText(/Ready: \d engines? on X/).waitFor();
+      await click('Tuning engines');
+      await page.getByText('Gain ladder, notch', { exact: false }).first().click().catch(() => {});
+      await page.getByText(/Compare plan: X, \d engines?/).waitFor();
       await sleep(400);
       await shot('15-engines-setup');
-      await click('Run head to head');
-      await page.getByText('I am at the machine').click();
-      await click('Start: X moves now');
-      await page.getByText('Each tune\'s full run is in History').waitFor({ timeout: 120000 });
+      await click('Run engine compare');
+      await page.getByText('At the machine').click();
+      await click('Start motion');
+      await page.getByText('Run records in History').waitFor({ timeout: 120000 });
       await page.evaluate(() => document.querySelector('.result')?.scrollIntoView({ block: 'start' }));
       await sleep(600);
       await shot('16-engines-result');
@@ -216,6 +231,7 @@ async function main() {
     });
   }
   for (const vp of VIEWPORTS) await withServer(port++, (base) => replayPass(browser, base, vp), 'replay');
+  for (const vp of VIEWPORTS) await withServer(port++, (base) => appPass(browser, base, vp), 'app');
   await browser.close();
 }
 
@@ -236,17 +252,17 @@ async function replayPass(browser, base, vp) {
   };
   const go = async (id) => { await page.goto(`${base}/#/${id}`); await sleep(250); };
   const click = (name, o = {}) => page.getByRole('button', { name, ...o }).first().click();
-  const finished = async () => { await page.getByText('Run finished').waitFor({ timeout: 120000 }); await sleep(500); };
+  const finished = async () => { await page.getByText(/^Run (complete|ended)/).waitFor({ timeout: 120000 }); await sleep(500); };
   const start = async () => {
-    await page.getByText('I am at the machine').click();
+    await page.getByText('At the machine').click();
   };
 
   // The replay bus: the three drives of the mill the runs were recorded on
   await page.goto(base + '/');
-  await click('Find drives');
+  await click('Scan for drives');
   await page.waitForURL(/#\/(setup|tune)/); // connected, and moved on by itself
   await go('connect');
-  await page.getByText('Connected to 3 drives').waitFor();
+  await page.getByText('3 drives connected').waitFor();
   await sleep(600);
   await shot('20-replay-connect');
 
@@ -265,18 +281,19 @@ async function replayPass(browser, base, vp) {
   await shot('08-tune-setup');
   await start();
   await shot('09-tune-confirm');
-  await page.getByRole('button', { name: /^Start: .* now$/ }).click();
+  await click('Start run');
   await page.waitForFunction(() => document.querySelector('li.now')?.textContent?.includes('Position'), null, { timeout: 60000 });
   await sleep(1000);
+  await page.getByRole('group', { name: 'Mark step as ringing' }).waitFor();
   await shot('10-tune-running');
   await page.getByRole('listbox').focus();
   await page.keyboard.press('ArrowLeft');
   await shot('10b-tune-ladder-keyboard');
   await finished();
   await shot('11-tune-finished');
-  await page.locator('summary', { hasText: 'Every gain and measurement' }).click();
+  await page.locator('summary', { hasText: 'Gains and measurements' }).click();
   await shot('11b-tune-finished-details');
-  await click('Done');
+  await click('New run');
 
   // Z on its own: the run whose result was later undone by ear
   await go('jog'); await click('Disarm all'); await sleep(400);
@@ -286,10 +303,10 @@ async function replayPass(browser, base, vp) {
   await page.getByLabel('Tune Z').check();
   await sleep(300);
   await start();
-  await page.getByRole('button', { name: /^Start: .* now$/ }).click();
+  await click('Start run');
   await finished();
   await shot('11c-tune-finished-z');
-  await click('Done');
+  await click('New run');
 
   // History: the runs just replayed, then the recorded ones as they were filed
   await go('runs');
@@ -310,6 +327,27 @@ async function replayPass(browser, base, vp) {
   }
 
   if (problems.length) console.log('replay console problems:', [...new Set(problems)].slice(0, 8));
+  await ctx.close();
+}
+
+// Fast capture needs the real service: the demo has no bus to reopen.
+async function appPass(browser, base, vp) {
+  const ctx = await browser.newContext({ viewport: { width: vp.w, height: vp.h }, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  if (ONLY && !'17-fast-capture'.includes(ONLY)) return ctx.close();
+  await page.goto(base + '/');
+  await page.getByRole('button', { name: /Open simulator|Scan for drives/ }).last().click();
+  await page.waitForURL(/#\/(setup|tune)/);
+  await page.goto(`${base}/#/params`);
+  await page.locator('summary', { hasText: 'Developer tools' }).click();
+  await page.getByRole('button', { name: 'Open fast capture' }).click();
+  await page.getByText('At the machine').click();
+  await page.getByRole('button', { name: 'Start capture' }).click();
+  await page.getByText('Missed frames').waitFor({ timeout: 120000 });
+  await sleep(600);
+  const file = path.join(OUT, `17-fast-capture-${vp.w}.png`);
+  await page.screenshot({ path: file });
+  console.log(path.basename(file));
   await ctx.close();
 }
 

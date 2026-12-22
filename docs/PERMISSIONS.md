@@ -54,7 +54,7 @@ and this PC's host names. Bound to every address (`--host 0.0.0.0`), it will
 not start unless you name what the other PC will type, with
 `--allowed-host mill-pc --allowed-host 192.168.1.20` (repeatable). Any other
 `Host` header gets a 403. Tune, Compare and the test move also need the
-"I am at the machine" confirmation. Stop works without the token, always.
+at-the-machine confirmation. Stop works without the token, always.
 
 The token guards against a mistaken or misled program, such as another web
 page open in the same browser or a script pointed at the wrong port. It does
@@ -83,10 +83,10 @@ After that:
 
 1. Close LinuxCNC. The app never does this for you, and it refuses to take
    the bus while LinuxCNC runs.
-2. On the Connect screen press **Take the bus** (or `djr_a6_autotune bus take`).
+2. On the Connect screen press **Take bus** (or `djr_a6_autotune bus take`).
    It stops the IgH master, waits for the network port to come back, tells
    NetworkManager to leave it alone and looks for the drives.
-3. When you are done press **Give back to LinuxCNC** (or
+3. When you are done press **Release bus to LinuxCNC** (or
    `djr_a6_autotune bus give`). It disconnects, then starts the IgH master.
    It refuses while an axis is armed or a run is going.
 4. Start LinuxCNC and home.

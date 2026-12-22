@@ -37,7 +37,7 @@ stdio and only to `127.0.0.1`. It opens no port of its own.
 2. Claude reads the run, marks step 12 and reads the limits that mark gives.
 3. Claude makes a proposal. It appears on the **Tune** screen with every limit,
    the reason for it, and the moves.
-4. At the machine: read it, tick "I am at the machine", press Start. Or Refuse.
+4. At the machine: read it, tick the at-the-machine box, press Start run. Or Refuse.
 5. Claude reads the new run and compares it with the old one.
 
 ## Tools
@@ -78,7 +78,7 @@ the STOP key.
   a gain ([ALGORITHM.md](ALGORITHM.md#marks-during-a-run)).
 - A ganged axis (two drives) can be restored only in the app.
 
-Marks, proposals and `stop` appear in the app's log as "via MCP"; reads go to
+Marks, proposals and `stop` appear in the app's log as `MCP` or "from MCP"; reads go to
 the server's own log. A run started from a proposal says so in its record.
 
 This guards against a mistaken or misled assistant. It is no defence against a

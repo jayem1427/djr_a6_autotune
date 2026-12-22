@@ -1,6 +1,6 @@
 # Engine against engine
 
-![Two engines head to head on the simulator](screenshots/16-engines-result-1366.png)
+![Engine compare on the simulator](screenshots/16-engines-result-1366.png)
 
 A tuning engine is the whole procedure that picks the gains: which loop is
 raised first, by how much, when to stop, where a notch goes. This page is
@@ -14,7 +14,7 @@ There are two tools, and they are meant to be used in this order:
    move the engines never saw and two robustness probes. Cheap, so it is
    where a new idea is tried first. But the simulator is a model, so a win
    there is a *hypothesis*.
-2. **The head to head** (the real machine, Compare screen): each engine tunes
+2. **Engine compare** (the real machine, Compare screen): each engine tunes
    one axis from the same starting gains, then the start and every result
    are played on the same test move, back to back in both orders. This is
    the test that counts.
@@ -41,7 +41,7 @@ and wins does not tell you which one helped.
 | Several scored moves, scatter reported | One move is noise | 3 per judge on the bench, 1 to 8 per pass on the machine |
 | A B C C B A order | A warming machine favours whoever goes second | machine (compare.py) |
 | A warm-up move after every gain change | The first move after a write carries a transient | both |
-| "Too close to call" unless the gap beats the scatter and is at least 3 % | Stops a winner being declared from noise | `winner()` in bench.py, `decide()` in compare.py |
+| "No clear winner" unless the gap beats the scatter and is at least 3 % | Stops a winner being declared from noise | `winner()` in bench.py, `decide()` in compare.py |
 | A held-out move | A tune can learn the test move instead of the machine | bench: a quarter of the stroke, same speed. Not yet on the machine |
 | Robustness probes | A tune can win by sitting on the edge | bench only: margin (speed gain ×1.25, ×1.5, ×2 until it rings) and load ×2 |
 
@@ -75,10 +75,10 @@ Columns: the gains each engine ended on, the judge's score on the tuned move
 much margin is left, and the score with twice the load. "RINGS" marks a
 move the judge called unstable.
 
-## The head to head (real machine)
+## Engine compare (real machine)
 
-Compare screen, **Tuning engines, head to head**. Pick the axis, tick up to
-three engines, press **Run head to head**. For each engine:
+Compare screen, **Tuning engines**. Pick the axis, tick up to
+three engines, press **Run engine compare**. For each engine:
 
 1. the gains from the start are written back,
 2. a full normal tune runs with that engine (balanced profile), with every
@@ -86,8 +86,8 @@ three engines, press **Run head to head**. For each engine:
 3. what the engine left on the drive is saved as a backup under its name.
 
 Then the start and every result are judged as a normal Compare, and the
-start is put back. Nothing changes on the drive unless you press **Keep this
-one**. Stop (or Esc) ends the head to head and puts the start back.
+start is put back. Nothing changes on the drive unless you press **Write to
+drive**. Stop (or Esc) ends the compare and puts the start back.
 
 It takes a while: one full tune per engine (a few minutes each on the mill)
 plus the judging moves. The record is saved in
@@ -102,7 +102,7 @@ Compare result and the winner.
 ## What the bench says so far (simulator only, 2026-12-08)
 
 Nothing here has been checked on the mill yet. These are the questions to
-take to the head to head.
+take to Engine compare.
 
 - **Keeping the notch 4 × above the speed gain** (`ladder_notch_limit`) is
   the one change that wins somewhere. On *tuned-before* it scores 3.9 µm
@@ -148,7 +148,7 @@ No code is copied.
 **Both are bench only since mill-test** (issue #3). On the mill
 `serval_sweep` left Y 9 × worse than its start (70 µm against 7.9 µm), and
 `ladder_measured_inertia` wrote C00.06 = 0 % from a fit of −49 %. Neither
-shows in Tune > Advanced, and `POST /api/tune` and head to head refuse them;
+shows in Tune > Advanced, and `POST /api/tune` and Engine compare refuse them;
 `python3 -m djr_a6_autotune.bench` still runs them as baselines. The
 inertia step now writes only a fit that is positive, at or above the bare
 rotor, strong against its residual and within 3 × of the drive's value;
@@ -180,7 +180,7 @@ anything else is logged and skipped.
 
 - The bench's simulator is one model with invented numbers. It does not
   whine, does not warm up, and its resonances are clean.
-- The machine head to head has no held-out move and no robustness probes
+- Engine compare on the machine has no held-out move and no robustness probes
   yet: only the axis' normal test move.
 - A score cannot hear. Listen to the winner before keeping it.
 - Each engine is judged on one profile (balanced) unless the API is asked
