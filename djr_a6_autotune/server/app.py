@@ -66,7 +66,7 @@ TOKEN_FREE = {
 }
 # Routes that start motion also need {"at_machine": true} in the body: the
 # page sends it only when "I am at the machine" is ticked.
-AT_MACHINE_ROUTES = {"/api/tune", "/api/compare", "/api/head_to_head", "/api/test_move"}
+AT_MACHINE_ROUTES = {"/api/tune", "/api/compare", "/api/head_to_head", "/api/test_move", "/api/fast_capture"}
 
 
 # ---------------------------------------------------------------------------
@@ -702,6 +702,28 @@ async def rigidity_readout(request):
     return _json(await _call(request, _svc(request).rigidity_readout, _axis(request)))
 
 
+async def drive_cycles(request):
+    fn = getattr(_svc(request), "drive_cycles", None)
+    if fn is None:  # demo and replay services have no bus
+        raise BadRequest("this server has no bus")
+    return _json(await _call(request, fn))
+
+
+async def fast_capture(request):
+    body = await _body(request)
+    if not isinstance(body, dict):
+        raise BadRequest("body must be an object")
+    _require_at_machine(body)
+    axis = body.get("axis")
+    if not isinstance(axis, str) or not axis:
+        raise BadRequest("axis is required")
+    cycle = _num(body.get("cycle_us"), "cycle_us", integer=True)
+    fn = getattr(_svc(request), "fast_capture", None)
+    if fn is None:
+        raise BadRequest("this server has no bus")
+    return _json(await _call(request, fn, axis, cycle))
+
+
 async def compare(request):
     body = await _body(request)
     if not isinstance(body, dict):
@@ -1016,6 +1038,8 @@ def create_app(
     r.add_get("/api/axes/{axis}/backups/{id}/preset", export_preset)
     r.add_post("/api/axes/{axis}/backups/{id}/restore", restore)
     r.add_post("/api/axes/{axis}/rigidity", rigidity_readout)
+    r.add_get("/api/drive_cycles", drive_cycles)
+    r.add_post("/api/fast_capture", fast_capture)
     r.add_post("/api/compare", compare)
     r.add_post("/api/head_to_head", head_to_head)
     r.add_get("/api/algorithms", algorithms)

@@ -48,7 +48,7 @@ def test_every_write_route_needs_the_token_unless_listed():
     must = {
         ("POST", "/api/axes/{axis}/arm"), ("POST", "/api/axes/{axis}/disarm"),
         ("POST", "/api/axes/{axis}/jog"), ("POST", "/api/tune"), ("POST", "/api/compare"),
-        ("POST", "/api/head_to_head"), ("POST", "/api/test_move"), ("PUT", "/api/axes/{axis}/params"),
+        ("POST", "/api/head_to_head"), ("POST", "/api/test_move"), ("POST", "/api/fast_capture"), ("PUT", "/api/axes/{axis}/params"),
         ("POST", "/api/axes/{axis}/backups/{id}/restore"), ("POST", "/api/axes/{axis}/rigidity"),
         ("POST", "/api/clear_stop"), ("POST", "/api/reset_faults"), ("POST", "/api/connect"), ("POST", "/api/disconnect"),
         ("POST", "/api/bus/take"), ("POST", "/api/bus/give"), ("PUT", "/api/setup"),
@@ -95,6 +95,7 @@ def test_wrong_token_moves_nothing():
     ("/api/compare", {"axis": "X", "candidates": ["current", "current"]}),
     ("/api/head_to_head", {"axis": "X", "contenders": [{"algorithm": "ladder"}]}),
     ("/api/test_move", {"axes": ["X"]}),
+    ("/api/fast_capture", {"axis": "X", "cycle_us": 500}),
 ])
 def test_motion_needs_at_machine(path, body):
     assert path in AT_MACHINE_ROUTES

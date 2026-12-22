@@ -79,7 +79,7 @@ These come from real incidents on the Lemontart mill (see ../CLAUDE.md).
 6. Gains are never written as startup SDOs. Every write is preceded by a backup
    of the full parameter set to the session folder. The A6-EC stores every SDO
    write in EEPROM, so "undo" = restore a backup.
-7. DC: SYNC0 every cycle, shift 300 us, master follows the reference clock
+7. DC: SYNC0 every cycle, shift 300 us (half the cycle below 500 us), master follows the reference clock
    (the slave's clock is the reference; the host adjusts its loop to it).
    Never drive the slave clocks from the host clock: on the Lemontart mill that
    made the machine vibrate on enable.
@@ -121,6 +121,8 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | GET/PUT | /api/setup | `MachineSetup` (PUT returns `{setup, warnings}`) |
 | POST | /api/import/linuxcnc | `{ini_path}` -> `MachineSetup` |
 | POST | /api/axes/{axis}/rigidity | Step the drive's rigidity level with the drive disabled, read back what it sets, restore. See docs/RIGIDITY.md |
+| GET | /api/drive_cycles | minimum cycle and sync types of every slave (0x1C32 / 0x1C33): `[{slave, label, min_cycle_us, output_min_us, input_min_us, sync_types, input_sync_types}]`. Reads only |
+| POST | /api/fast_capture | `{axis, cycle_us: 500 or 250, at_machine}` -> spectra of one test move at that cycle, then the bus is back at the normal one. Needs every axis disarmed. See docs/CORE.md "Fast capture" |
 | POST | /api/compare | A/B: same test move on 2 to 4 backups, see docs/COMPARE.md (also the backup save / import / preset routes and /api/algorithms) |
 | GET | /api/import/linuxcnc/configs | machine INI files found under `~/linuxcnc/configs`: `[{path, name, machine}]`, EtherCAT configs first |
 | POST | /api/axes/{axis}/arm, /disarm | Arm listens to the standstill torque for 0.5 s and switches a screaming drive off again. A noisy vertical axis stays on and the answer carries `"warning"`. Refused while another axis moves |
@@ -172,8 +174,8 @@ A mark does feed a later re-tune, but that re-tune is `POST /api/tune`, which ne
 the token, the at-the-machine flag and passes the tighten check below. The Origin
 check still applies to these routes.
 
-**At the machine.** `POST /api/tune`, `/api/compare`, `/api/head_to_head` and
-`/api/test_move` also need `"at_machine": true` in the body (exactly `true`: `1` or
+**At the machine.** `POST /api/tune`, `/api/compare`, `/api/head_to_head`,
+`/api/fast_capture` and `/api/test_move` also need `"at_machine": true` in the body (exactly `true`: `1` or
 `"true"` are refused). Without it the answer is 400 and nothing moves. The UI sends
 it from the "I am at the machine" tick on Tune and Compare. Jog's single test move
 is one click by design (docs/UI.md, "Starting motion"), so the Jog screen sends it
@@ -214,7 +216,9 @@ carry `X-Frame-Options: DENY` and `frame-ancestors 'none'`.
              "code": 34560, "code_hex": "0x8700", "vendor_code": 3089, "vendor_code_hex": "0x0C11",
              "name": "EtherCAT sync lost", "hint": "..."}],
  // drives in fault for 0.5 s or more (or the one behind a latched stop): djr_a6_autotune/alarms.py
- "tune": {"running": false, "run_id": "", "phase": "", "axis": ""}}
+ "tune": {"running": false, "run_id": "", "phase": "", "axis": ""},
+ "fast_capture": null}  // {"axis", "cycle_us"} while one runs; "connected" drops twice during it
+{"type": "fast_capture.progress", "axis": "X", "message": "test move", "step": 4, "of": 5}  // of 0: ended
 // ~20 Hz
 
 {"type": "scope", "t0": 12.3, "dt": 0.001, "axes": {"X": {"ferr": [...], "torque_pct": [...], "vel": [...], "cmd": [...], "pos": [...]}}}

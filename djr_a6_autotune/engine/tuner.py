@@ -405,6 +405,20 @@ class OneClickTuner:
         except StopIteration as stop:
             return stop.value
 
+    def prepare_dry_move(self) -> None:
+        """Everything a dry run checks before its first test move: drive
+        state, room for the stroke, and the travel check. Raises when one
+        fails. The caller plays the move itself (service.fast_capture)."""
+        self._preflight()
+        self._read_baseline()
+        gen = self._phase_sweep()
+        try:
+            request = next(gen)
+            while True:
+                request = gen.send(self._serve(request))
+        except StopIteration:
+            pass
+
     def _serve(self, request: Any) -> Any:
         if isinstance(request, StimulusRequest):
             return self.io.run_stimulus(

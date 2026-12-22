@@ -313,3 +313,11 @@ def test_a_retune_keeps_the_parents_limits_when_left_out(tmp_path):
     req = _retune_check(tmp_path, {"speed_gain_max_hz": 60.0, "rest_noise_max_pct": 1.0}, {})
     assert req.options["speed_gain_max_hz"] == 60.0
     assert req.options["rest_noise_max_pct"] == 1.0
+
+
+def test_drive_cycles_reads_what_the_drive_has_and_blanks_the_rest(harness):
+    h = harness().connect()
+    h.bus.set_raw(0, 0x1C32, 5, 250_000, size=4)
+    first, second = (d for d in h.svc.drive_cycles() if d["slave"] in (0, 1))
+    assert first["min_cycle_us"] == 250.0 and first["input_min_us"] is None
+    assert second["min_cycle_us"] is None and second["sync_types"] == []
