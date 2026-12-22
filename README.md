@@ -28,21 +28,20 @@ The live scope across the top is simulated: the recordings hold measured
 moves, not a live stream.
 [Where the pictures come from](#where-the-pictures-come-from).*
 
-First drive family: **StepperOnline A6-EC**. Other CiA402 drives can be
-scanned, jogged and watched today, and tuned once they have a
-[drive profile](docs/ADDING_A_DRIVE.md) (one Python file).
-
-**Not supported:** the RS485 version of the A6 (step/direction with Modbus).
-This app needs EtherCAT. Modbus is too slow to show ringing or overshoot, so
-the tuner would be working blind. The drive's USB port may be fast enough, but
-nobody has worked out its protocol yet
-([issue #8](https://github.com/jayem1427/djr_a6_autotune/issues/8)).
-
 > **This moves real machinery, and it is not ready for other people's
 > machines yet.** It is a pre-release that has run on one mill, over a few
 > evenings. Keep a hand on the E-stop, start with short travel limits, and try
 > the built-in simulator first. Read [Status](#status) before you connect it
 > to a drive.
+
+## Who it is for
+
+- People tuning a machine with StepperOnline **A6-EC** drives (EtherCAT, CiA402 CSP). No other drive has a tuning profile.
+- Other CiA402 drives can be scanned, jogged and watched. A [drive profile](docs/ADDING_A_DRIVE.md) (one Python file) adds tuning.
+- It will not work with the RS485 (step/direction, Modbus) A6: Modbus is too slow to show ringing or overshoot.
+  The drive's USB port may be fast enough, but its protocol is unknown ([issue #8](https://github.com/jayem1427/djr_a6_autotune/issues/8)).
+- It will not tune while LinuxCNC runs on the same network card.
+- A working hardware E-stop within reach is required.
 
 ## Machine test on the mill-test branch
 
