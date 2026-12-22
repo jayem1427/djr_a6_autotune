@@ -1,4 +1,4 @@
-import type { Backup, BusHandover, CompareResult, ContourPlan, FeedbackLimits, Mark, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
+import type { Backup, BusHandover, CompareResult, ContourPlan, DriveCycle, FastCaptureResult, FeedbackLimits, Mark, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -67,6 +67,8 @@ export const api = {
   importPresets: (a: string, path: string) => call<Backup[]>('POST', `${ax(a)}/backups/import`, { path }),
   presetUrl: (a: string, id: string) => `${ax(a)}/backups/${encodeURIComponent(id)}/preset`,
   rigidity: (a: string) => call<RigidityResult>('POST', `${ax(a)}/rigidity`),
+  driveCycles: () => call<DriveCycle[]>('GET', '/api/drive_cycles'),
+  fastCapture: (axis: string, cycle_us: number, at_machine: boolean) => call<FastCaptureResult>('POST', '/api/fast_capture', { axis, cycle_us, at_machine }),
   // at_machine: the caller passes true only when "I am at the machine" is ticked.
   compare: (axis: string, candidates: string[], repeats: number, at_machine: boolean) => call<CompareResult>('POST', '/api/compare', { axis, candidates, repeats, at_machine }),
   headToHead: (axis: string, contenders: { algorithm: string; profile?: string; label?: string }[], repeats: number, at_machine: boolean) =>
