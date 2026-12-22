@@ -67,6 +67,18 @@ def test_host_header_is_checked_when_bound_to_an_address():
     assert _guarded_get("0.0.0.0", ["mill-pc"], "rebound.example") == 403
 
 
+@pytest.mark.parametrize("name", ["::1", "[::1]", "[::1]:8765", "0:0:0:0:0:0:0:1"])
+def test_ipv6_allowed_host_with_or_without_brackets(name):
+    assert "[::1]" in allowed_hosts_for("0.0.0.0", [name])
+    assert "[fe80::1]" in allowed_hosts_for("fe80:0::1", [name])
+
+
+@pytest.mark.parametrize("header", ["::1", "[::1]", "[::1]:8080", "[fd00::7]:8765"])
+def test_ipv6_host_headers(header):
+    assert _guarded_get("::", ["::1", "fd00::7"], header) == 200
+    assert _guarded_get("::", ["fd00::7"], "[fd00::8]:8765") == 403
+
+
 def test_index_and_assets_refuse_to_be_framed(tmp_path):
     (tmp_path / "index.html").write_text("<html><head></head><body></body></html>")
     (tmp_path / "assets").mkdir()

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import ipaddress
 import json
 import logging
 import hmac
@@ -348,10 +349,20 @@ class EventHub:
 
 
 def _host_only(value: str) -> str:
+    """A Host value or --allowed-host name without its port. IPv6 comes back
+    bracketed and in its short form, however it was written."""
     value = value.strip().lower()
     if value.startswith("["):
-        return value.split("]")[0] + "]"
-    return value.rsplit(":", 1)[0] if ":" in value else value
+        address = value[1:].split("]")[0]
+    elif value.count(":") > 1:  # a bare IPv6 address: no port to cut off
+        address = value
+    else:
+        return value.split(":")[0]
+    try:
+        address = ipaddress.IPv6Address(address).compressed
+    except ValueError:
+        pass
+    return f"[{address}]"
 
 
 def _route_key(request: web.Request):
@@ -386,7 +397,7 @@ def allowed_hosts_for(bound_host: str, extra: Optional[Sequence[str]] = None) ->
                 "moves machines: it only answers the names it is told."
             )
         return set(LOOPBACK_HOSTS) | names
-    out = {bound if ":" not in bound or bound.startswith("[") else f"[{bound}]"} | names
+    out = {_host_only(bound)} | names
     try:
         hostname = socket.gethostname().lower()
         out |= {hostname, socket.getfqdn().lower(), hostname.split(".")[0] + ".local"}
@@ -1059,6 +1070,8 @@ def run(
     """Serve the UI and block until interrupted (or until the window closes)."""
     app = create_app(service, host=host, allowed_hosts=allowed_hosts)
     shown = "127.0.0.1" if host in WILDCARD_HOSTS else host
+    if ":" in shown and not shown.startswith("["):
+        shown = f"[{shown}]"
     url = f"http://{shown}:{port}/"
 
     webview = None
