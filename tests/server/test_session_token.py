@@ -43,8 +43,11 @@ def _concrete(path):
 def test_every_write_route_needs_the_token_unless_listed():
     routes = _write_routes()
     assert set(TOKEN_FREE) <= routes, "allow-list names a route that does not exist"
-    # The allow-list stays short and each entry says why.
-    assert len(TOKEN_FREE) <= 4 and all(TOKEN_FREE.values())
+    # The allow-list stays short and each entry says why. A new one has to be added here too.
+    assert set(TOKEN_FREE) == {
+        ("POST", "/api/stop"), ("POST", "/api/tune/cancel"), ("POST", "/api/runs/{id}/feedback"),
+        ("DELETE", "/api/runs/{id}/feedback/{axis}/{step}"), ("POST", "/api/proposals"),
+    } and all(TOKEN_FREE.values())
     must = {
         ("POST", "/api/axes/{axis}/arm"), ("POST", "/api/axes/{axis}/disarm"),
         ("POST", "/api/axes/{axis}/jog"), ("POST", "/api/tune"), ("POST", "/api/compare"),
@@ -53,6 +56,7 @@ def test_every_write_route_needs_the_token_unless_listed():
         ("POST", "/api/clear_stop"), ("POST", "/api/reset_faults"), ("POST", "/api/connect"), ("POST", "/api/disconnect"),
         ("POST", "/api/bus/take"), ("POST", "/api/bus/give"), ("PUT", "/api/setup"),
         ("POST", "/api/axes/{axis}/backups/import"), ("POST", "/api/demo/input"),
+        ("POST", "/api/proposals/{id}/accept"), ("POST", "/api/proposals/{id}/refuse"),
     }
     assert must <= routes
     assert not (must & set(TOKEN_FREE))

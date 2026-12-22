@@ -1,7 +1,7 @@
 // Everything that arrives over /ws, kept in one place.
 import { api, msg, windowId } from './api';
 import { PHASE_TEXT, VERDICT_TEXT, phaseOfLabel, say, stepName, stopReason } from './fmt';
-import type { AxisState, ContourResult, LogLine, MachineSetup, Measurement, Progress, StateEvent, Trip, TuneRequest, Unit } from './types';
+import type { AxisState, ContourResult, LogLine, MachineSetup, Measurement, Progress, Proposal, StateEvent, Trip, TuneRequest, Unit } from './types';
 
 const JITTER_N = 1200; // one minute at 20 Hz
 const SCOPE_N = 2400; // twelve seconds at 200 Hz
@@ -55,6 +55,8 @@ class Live {
   fastCapture = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
   h2h = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
   stopping = $state(false);
+  /** A re-tune or restore asked for over MCP, waiting on the Tune screen. */
+  proposal = $state.raw<Proposal | null>(null);
 
   // High-rate data stays out of the reactive graph; charts poll these.
   jitterMax = new Ring(JITTER_N);
@@ -97,6 +99,13 @@ class Live {
 
   async loadSetup() {
     try { this.setup = await api.getSetup(); } catch { /* shown by the screens that need it */ }
+  }
+
+  async loadProposal() {
+    try {
+      const p = (await api.proposal()).proposal;
+      this.proposal = p && p.status === 'pending' ? { ...p, until: Date.now() + (p.expires_in_s ?? 0) * 1000 } : null;
+    } catch { this.proposal = null; }
   }
 
   /** Stop everything. Always allowed, even when the socket is down. */
@@ -146,6 +155,7 @@ class Live {
     this.ws = ws;
     ws.onopen = () => {
       this.wsUp = true;
+      this.loadProposal();
       if (this.everUp) this.resync = true;
       this.everUp = true;
       this.retry = 0;
@@ -218,7 +228,11 @@ class Live {
         this.addTrip({ wall: Date.now(), kind: 'limit', active: !!ev.active,
           text: `${ev.axis} ${ev.side === 'neg' ? 'negative' : 'positive'} limit ${ev.active ? 'active' : 'released'}` });
         break;
+      case 'proposal':
+        this.loadProposal();
+        break;
       case 'stop':
+        if (this.proposal) this.loadProposal(); // a stop voids it
         this.addTrip({ wall: Date.now(), kind: 'stop', text: `Stop latched: ${stopReason(ev.reason)}` });
         break;
       case 'compare.progress':

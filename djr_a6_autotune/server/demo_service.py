@@ -379,6 +379,7 @@ class DemoService:
         self._tune = {"running": False, "run_id": "", "phase": "", "axis": ""}
         self._tune_thread: Optional[threading.Thread] = None
         self._cancel = threading.Event()
+        self._live_held: Dict[str, Dict[str, float]] = {}  # axis -> gain -> ceiling from marks during the run
         self._step_s = step_s
         self._tick = 1.0 / tick_hz
         self._jitter_bump = 0.0
@@ -1156,8 +1157,8 @@ class DemoService:
     def list_runs(self) -> List[Dict[str, Any]]:
         with self._lock:
             return [
-                {k: v for k, v in run.items() if k not in ("events", "measurements", "_seed")}
-                for run in reversed(self._runs)
+                {k: v for k, v in run.items() if k not in ("events", "measurements", "_seed", "_held")}
+                for run in reversed(self._runs) if run["status"] != "running"
             ]
 
     def get_run(self, run_id: str) -> Dict[str, Any]:
@@ -1170,7 +1171,7 @@ class DemoService:
             feedback.assign_steps(run.get("measurements") or [])
             run.setdefault("feedback", [])
             run.setdefault("parent_run", "")
-            return {k: copy.copy(v) for k, v in run.items() if k != "_seed"}
+            return {k: copy.copy(v) for k, v in run.items() if k not in ("_seed", "_held")}
 
     # -- feedback on a run: the same records and rules as the real service ----
 
@@ -1180,14 +1181,31 @@ class DemoService:
     def _stored_run(self, run_id: str) -> Dict[str, Any]:
         return next(r for r in self._runs if r["run_id"] == run_id)
 
+    def _live_guard(self, run_id: str, source: str) -> bool:
+        live = self._tune["running"] and self._tune["run_id"] == run_id
+        if live and source != "ui":
+            raise RuntimeError("this run is in progress: its steps can be marked only in the app")
+        return live
+
     def add_feedback(self, run_id: str, mark: Dict[str, Any], source: str = "ui") -> List[Dict[str, Any]]:
+        live = self._live_guard(run_id, source)
         clean = feedback.clean_mark(self.get_run(run_id), mark, source)
         with self._lock:
             run = self._stored_run(run_id)
+            if live and clean["kind"] != "fine":
+                marks = feedback.put_mark(run.get("feedback") or [], clean)
+                found = feedback.limits_from_feedback(run, marks, clean["axis"])
+                held = run["_held"].setdefault(clean["axis"], {})
+                for key, (option, name, unit) in feedback.LADDERS.items():
+                    cap = found["options"].get(option)
+                    if cap is not None and cap < held.get(key, math.inf):
+                        held[key] = cap
+                        self._log("info", f"{clean['axis']}: step {clean['step']} marked: {name.lower()} held at {cap:.4g} {unit} or less")
             run["feedback"] = feedback.put_mark(run.get("feedback") or [], clean)
             return list(run["feedback"])
 
-    def remove_feedback(self, run_id: str, axis: str, step: int) -> List[Dict[str, Any]]:
+    def remove_feedback(self, run_id: str, axis: str, step: int, source: str = "ui") -> List[Dict[str, Any]]:
+        self._live_guard(run_id, source)
         self.get_run(run_id)
         with self._lock:
             run = self._stored_run(run_id)
@@ -1204,6 +1222,26 @@ class DemoService:
         result = feedback.limits_from_feedback(run, run["feedback"], axis)
         result["warnings"] = []
         return result
+
+    def preview_gains(self, axis: str, backup_id: str = "", run_id: str = "", step: Optional[int] = None) -> List[Dict[str, Any]]:
+        if backup_id:
+            with self._lock:
+                self._axis(axis)
+                found = next((b for b in self._backups.get(axis, []) if b["id"] == backup_id), None)
+            if found is None:
+                raise KeyError(f"No backup {backup_id} for {axis}")
+            want = found["params"]
+        else:
+            gains = feedback.gains_at(self.get_run(run_id), axis, step)
+            want = {GAIN_KEYS[k]: v for k, v in gains.items() if k in GAIN_KEYS}
+        with self._lock:
+            now = dict(self._params[self._axis(axis).setup.name])
+        schema = {s["key"]: s for s in self._schema()}
+        return [
+            {"key": k, "label": schema[k]["label"], "unit": schema[k]["unit"], "old": now.get(k), "new": float(v)}
+            for k, v in want.items()
+            if k in schema and schema[k]["writable"] and now.get(k) != v
+        ]
 
     def test_move(self, axes: List[str]) -> Dict[str, Any]:
         if not axes:
@@ -1292,6 +1330,13 @@ class DemoService:
 
         counters: Dict[str, int] = {}
 
+        held = self._live_held.get(axis, {})  # ceilings from marks during the run
+
+        def keep_held():
+            for k, cap in held.items():
+                if gains.get(k, 0.0) > cap:
+                    gains[k] = max(cap, start_gains[k])
+
         def ladder(phase, key, factor, cap, max_steps=8, lower=False):
             """Step one gain until it rings, stops helping, or hits the cap."""
             nonlocal best_score
@@ -1301,6 +1346,7 @@ class DemoService:
             ring_meas = None
             stale = 0
             for i in range(1, max_steps + 1):
+                cap = cap if lower else min(cap, held.get(key, math.inf))
                 cand = gains[key] * factor
                 if (not lower and cand > cap) or (lower and cand < cap):
                     yield log("info", f"{phase}: profile cap {cap:g} reached")
@@ -1326,6 +1372,8 @@ class DemoService:
                         break
             if ring_at is None:
                 gains[key] = best
+            keep_held()
+            best = gains[key] if ring_at is None else best
             return best, ring_at, ring_meas
 
         # speed feedforward: the demo drive is modelled with it already at 100 %
@@ -1386,6 +1434,7 @@ class DemoService:
             yield from ladder("feedforward", "torque_ff_pct", 1.15, 200.0, 3)
 
         # verify
+        keep_held()
         yield progress("verify", "Measuring the final gains, then 1 s at standstill", 1, 1)
         final = measure("verify")
         yield final
@@ -1424,6 +1473,7 @@ class DemoService:
     def _run_tune(self, run_id: str, req: TuneRequest) -> None:
         started = datetime.now().replace(microsecond=0)
         journal: List[Dict[str, Any]] = []
+        measured: List[Dict[str, Any]] = []
         summary: Dict[str, Any] = {}
         status = "failed"
         error = ""
@@ -1433,6 +1483,8 @@ class DemoService:
             ev["run_id"] = run_id
             ev.setdefault("t", self._now())
             journal.append(ev)
+            if ev["type"] == "tune.measurement":
+                measured.append(ev)
             self._emit(ev)
 
         request = asdict(req)
@@ -1442,6 +1494,15 @@ class DemoService:
         try:
             with self._lock:
                 self._run_backups = {name: self._add_backup(name, f"Before tune run {run_id}") for name in req.axes}
+                # The run is on the list from its first move, so its steps can be marked while it goes on.
+                self._live_held = {name: {} for name in req.axes}
+                self._runs.append({
+                    "run_id": run_id, "started": started.isoformat(), "status": "running", "axes": list(req.axes),
+                    "mode": req.mode, "profile": req.profile, "dry_run": req.dry_run, "request": request,
+                    "summary": {}, "parent_run": req.parent_run or "", "machine": self._setup.name,
+                    "interface": self._interface, "events": journal, "measurements": measured,
+                    "_held": self._live_held,
+                })
             plans = {name: self._axis_plan(name, req, summary) for name in req.axes}
             order = list(req.axes)
             cancelled = False
@@ -1534,19 +1595,24 @@ class DemoService:
                 "finished": datetime.now().replace(microsecond=0).isoformat(),
                 "status": status, "axes": list(req.axes), "mode": req.mode, "profile": req.profile,
                 "dry_run": req.dry_run, "request": request, "summary": summary,
-                "parent_run": req.parent_run or "",
+                "parent_run": req.parent_run or "", "proposed_by": req.proposed_by or "",
                 "machine": self._setup.name, "interface": self._interface,
             }
-            with self._lock:
-                for ax in self._axes.values():
-                    ax.stroke_until = 0.0
-                self._tune = {"running": False, "run_id": "", "phase": "", "axis": ""}
             # the record is there before the page hears the run is over, so
             # a step can be marked straight away
             run["measurements"] = [e for e in journal if e["type"] == "tune.measurement"]
             run["events"] = journal
             with self._lock:
-                self._runs.append(run)
+                for ax in self._axes.values():
+                    ax.stroke_until = 0.0
+                for i, r in enumerate(self._runs):
+                    if r["run_id"] == run_id:  # the live entry, with any marks made on it
+                        run["feedback"] = r.get("feedback") or []
+                        self._runs[i] = run
+                        break
+                else:
+                    self._runs.append(run)
+                self._tune = {"running": False, "run_id": "", "phase": "", "axis": ""}
             emit(finished)
 
     # -- seeded history ----------------------------------------------------

@@ -275,6 +275,7 @@ class TuneRequest:
     dry_run: bool = False
     options: Dict[str, Any] = field(default_factory=dict)  # OneClickConfig overrides
     parent_run: str = ""  # the run whose feedback marks gave this run its limits (feedback.py)
+    proposed_by: str = ""  # "mcp" when the run was started from a proposal; set by the server only
 
 
 Event = Dict[str, Any]  # {"type": "...", ...}; see ARCHITECTURE.md "Events"

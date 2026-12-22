@@ -116,6 +116,16 @@ export interface FeedbackLimits {
   step: number | null; usable: boolean;
 }
 
+/** Asked for over MCP (server/proposals.py). Only the page can start it, with the at-the-machine tick. */
+export interface Proposal {
+  id: string; kind: 'retune' | 'restore'; axis: string; source: string; made: string; expires_in_s?: number;
+  status: 'pending' | 'starting' | 'accepted' | 'refused' | 'expired'; reason: string; new_run_id: string | null;
+  run_id?: string; limits?: FeedbackLimits;
+  backup_id?: string; label?: string; changes?: { key: string; label: string; unit: string; old: number | null; new: number }[];
+  /** Set by the page: when it runs out, on this PC's clock. */
+  until?: number;
+}
+
 export interface Progress { axis: string; phase: string; message: string; step: number; of: number; t?: number }
 
 export interface SideSummary { gains: Record<string, number>; metrics: Metrics }
@@ -130,7 +140,7 @@ export interface TuneRequest {
 export interface RunSummary {
   run_id: string; started?: string; finished?: string; status?: string; axes?: string[];
   mode?: string; profile?: string; dry_run?: boolean; summary?: Record<string, AxisSummary>;
-  request?: TuneRequest; machine?: string; parent_run?: string;
+  request?: TuneRequest; machine?: string; parent_run?: string; proposed_by?: string;
 }
 export interface RunDetail extends RunSummary {
   events?: any[]; measurements?: Measurement[]; feedback?: Mark[];

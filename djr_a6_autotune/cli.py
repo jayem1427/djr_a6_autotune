@@ -8,6 +8,7 @@
                   [--dry-run] [--sim] [--yes]
     djr_a6_autotune import-linuxcnc PATH [--save]
     djr_a6_autotune bus status|take|give  hand the EtherCAT port over from / back to LinuxCNC
+    djr_a6_autotune mcp [--port P]       MCP server on stdio for the app running on this PC
     djr_a6_autotune check                is this PC set up for real drives? Changes nothing
     djr_a6_autotune --version
 
@@ -68,6 +69,9 @@ def _parser() -> argparse.ArgumentParser:
         "bus", help="hand the EtherCAT port over from LinuxCNC's master (take) or back to it (give)"
     )
     bus.add_argument("action", choices=("status", "take", "give"))
+
+    mcp = sub.add_parser("mcp", help="MCP server on stdio, for the app already running on this PC")
+    mcp.add_argument("--port", type=int, default=8765, help="the port the app listens on (default 8765)")
 
     imp = sub.add_parser("import-linuxcnc", help="read a LinuxCNC INI into a setup")
     imp.add_argument("path")
@@ -315,6 +319,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             return _cmd_bus(args)
         if args.command == "import-linuxcnc":
             return _cmd_import(args)
+        if args.command == "mcp":
+            from . import mcp_server  # noqa: PLC0415
+
+            return mcp_server.main(args.port)
         if args.command == "check":
             from . import syscheck  # noqa: PLC0415
 

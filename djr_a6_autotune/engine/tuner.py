@@ -38,6 +38,8 @@ Safety model (unchanged from the original):
 * only parameters that were read successfully at baseline are ever written
 * every move is watched: it is aborted when |FERR| crosses
   ``ferr_abort_ratio`` x the drive's 0x6065 window
+* a mark from the user during the run (``hold_below``) only lowers a ceiling;
+  when the drive is above it, the gains go back to a step already played
 * cancel or any error restores every touched parameter to its baseline
 * the widened 0x6065 is restored in a ``finally`` block
 """
@@ -45,6 +47,7 @@ Safety model (unchanged from the original):
 from __future__ import annotations
 
 import math
+import queue
 import re
 import threading
 from dataclasses import dataclass, field, replace
@@ -54,6 +57,7 @@ from typing import Any, Callable, Dict, Generator, List, Optional, Tuple
 import numpy as np
 
 from .config import (
+    CEILING_OPTIONS,
     CORE_GAIN_KEYS,
     FILTER_KEY,
     MODE_KEY,
@@ -301,6 +305,16 @@ class OneClickResult:
 # ---------------------------------------------------------------------------
 
 
+class _StepBack(Exception):
+    """A mark from the user put the gains back to an earlier step. Raised out
+    of the running phase; steps() goes on from the phase that step was in."""
+
+    def __init__(self, ref: Measurement, phase: int) -> None:
+        super().__init__(f"back to {ref.label}")
+        self.ref = ref
+        self.phase = phase
+
+
 class OneClickTuner:
     """State machine that drives one axis campaign. One instance per run."""
 
@@ -364,6 +378,11 @@ class OneClickTuner:
         self._notch_off: float = float(getattr(io, "notch_disabled_hz", 8000.0))
         self._last: Optional[Measurement] = None  # most recent own measurement
         self.result: Optional[OneClickResult] = None
+        # Marks during the run: ceilings from hold_below(), taken between two moves.
+        self._marks: "queue.SimpleQueue[Tuple[Dict[str, float], int]]" = queue.SimpleQueue()
+        self._held: Dict[str, float] = {}  # gain -> its ceiling from the marks
+        self._phase_at: Optional[int] = None  # index into steps()' phases; None = marks have no effect
+        self._history: List[Tuple[Measurement, int]] = []  # scored moves and the phase each was in
 
     # -- public API ----------------------------------------------------------
 
@@ -386,6 +405,17 @@ class OneClickTuner:
     def noise_bar_pct(self) -> float:
         """Smallest score change (%) that is not run-to-run noise."""
         return self._improve_pct
+
+    def hold_below(self, limits: Dict[str, float], step: int) -> bool:
+        """The user marked ``step`` while the run is going: keep these gains
+        (engine option -> ceiling) at or below the ceiling from now on.
+
+        Any thread. Nothing is written here: the engine takes it when the move
+        that is playing has been scored. False when the ladders are over (or
+        not started) and the ceilings have no effect on this run.
+        """
+        self._marks.put((dict(limits), int(step)))
+        return self._phase_at is not None
 
     def current_gains(self) -> Dict[str, float]:
         return {k: self._current[k] for k in TOUCHABLE_KEYS if k in self._current}
@@ -505,20 +535,36 @@ class OneClickTuner:
             if baseline_unstable:
                 ref = yield from self._phase_rescue(base_m)
 
-            ref = yield from self._phase_speed_ff(ref, trim=False)
-            ref = yield from self._phase_speed(ref)
-            ref = yield from self._phase_position(ref)
-            ref = yield from self._phase_integral(ref)
-            ref = yield from self._phase_speed_ff(ref, trim=True)
-            ref = yield from self._phase_feedforward(ref)
-            # From verify on, racking above the gate counts as unstable: there
-            # is no ladder left to step back, so it must back off or revert.
-            self._racking_hard = True
-            final_m, verify_outcome = yield from self._phase_verify(ref)
-            if verify_outcome in ("pass", "keep_best") and self.cfg.verify_offsets:
-                final_m, verify_outcome = yield from self._phase_verify_positions(
-                    final_m, verify_outcome
-                )
+            phases = (
+                lambda r: self._phase_speed_ff(r, trim=False),
+                self._phase_speed,
+                self._phase_position,
+                self._phase_integral,
+                lambda r: self._phase_speed_ff(r, trim=True),
+                self._phase_feedforward,
+            )
+            at = 0
+            while True:
+                try:
+                    while at < len(phases):
+                        self._phase_at = at
+                        ref = yield from phases[at](ref)
+                        at += 1
+                    self._phase_at = at
+                    # From verify on, racking above the gate counts as unstable:
+                    # there is no ladder left to step back, so it must back off
+                    # or revert.
+                    self._racking_hard = True
+                    final_m, verify_outcome = yield from self._phase_verify(ref)
+                    if verify_outcome in ("pass", "keep_best") and self.cfg.verify_offsets:
+                        final_m, verify_outcome = yield from self._phase_verify_positions(
+                            final_m, verify_outcome
+                        )
+                    break
+                except _StepBack as back:  # a mark from the user
+                    ref, at = back.ref, back.phase
+                    self._racking_hard = False
+            self._phase_at = None
 
             result.measurements = self._measure_count
             result.final_values = {
@@ -2174,6 +2220,7 @@ class OneClickTuner:
 
     def _revert_to_baseline(self, phase: str) -> None:
         """Best-effort restore of every touched SDO to its baseline value."""
+        self._phase_at = None  # marks can no longer change this run
         if self.cfg.dry_run or not self._touched:
             return
         restore = {
@@ -2321,7 +2368,81 @@ class OneClickTuner:
                 m.unstable = True
                 m.unstable_why = "; ".join(r for r in (m.unstable_why, rest_why) if r)
         self._publish(m, context)
+        if not label.startswith(("warmup", "verify_pos")):
+            self._history.append((m, self._phase_at or 0))
+        if not m.unstable:  # after a ring the phase backs off first
+            self._take_marks()
         return m
+
+    # START marks during a run (REVERT: drop the _take_marks() call in _measure)
+    def _take_marks(self) -> None:
+        """Between two moves: apply the ceilings of new marks, and go back to
+        an earlier step when the gains on the drive are above one of them."""
+        if self._phase_at is None:
+            return
+        news: List[str] = []
+        step = 0
+        while True:
+            try:
+                limits, step = self._marks.get_nowait()
+            except queue.Empty:
+                break
+            for key, (option, name, unit) in CEILING_OPTIONS.items():
+                value = limits.get(option)
+                if value is None or key not in self._current:
+                    continue
+                # Never below what this run has measured as stable: the drive
+                # is only ever put back to a step that was played.
+                known = [m.gains[key] for m, _ in self._history if not m.unstable and key in m.gains]
+                value = max([float(value)] + ([min(known)] if known else []))
+                if value >= self._held.get(key, math.inf) - 1e-9:
+                    continue
+                self._held[key] = value
+                setattr(self.cfg, option, min(float(getattr(self.cfg, option)), value))
+                news.append(f"{name} held at {value:.4g} {unit} or less")
+        if not news:
+            return
+        self.journal.event(
+            self._phase_name(), "hold", f"step {step} marked: " + ", ".join(news), step=step, held=dict(self._held)
+        )
+        if self._best_values and self._above_held(self._best_values):
+            self._best_values, self._best_score = {}, math.inf
+        if not self._above_held(self._current):
+            return
+        fits = [
+            (m, phase)
+            for m, phase in self._history
+            if not m.unstable
+            and not self._above_held(m.gains)
+            and not self._too_loud(m)
+            and all(
+                m.gains.get(k, 0.0) <= self.cfg.margin_ratio * first + 1e-6
+                for k, first in self._first_unstable.items()
+            )
+        ]
+        if not fits:
+            raise OneClickError(f"step {step} marked: no measured step is below it")
+        back, phase = min(fits, key=lambda f: f[0].score)
+        self.journal.event(
+            self._phase_name(), "step-back", f"step {step} marked: back to the gains of {back.label}",
+            step=step, values=back.gains,
+        )
+        # The tuning mode stays manual: only the gains go back.
+        self._restore_campaign_values("mark", {k: v for k, v in back.gains.items() if k != MODE_KEY})
+        self._notch_applied = self._notch_applied and any(
+            abs(self._current.get(k, 0.0) - self._baseline.get(k, 0.0)) > 1e-9 for k in NOTCH_KEYS
+        )
+        self._best_values = {k: self._current[k] for k in TOUCHABLE_KEYS if k in self._current}
+        self._best_score = back.score
+        raise _StepBack(back, phase)
+
+    def _above_held(self, gains: Dict[str, float]) -> bool:
+        return any(gains.get(k, 0.0) > cap * (1 + 1e-6) for k, cap in self._held.items())
+
+    def _phase_name(self) -> str:
+        names = ("speed_ff", "speed", "position", "integral", "feedforward", "feedforward", "verify")
+        return names[self._phase_at or 0]
+    # END marks during a run
 
     def score_external(
         self, label: str, samples: Any, meta: Dict[str, Any]

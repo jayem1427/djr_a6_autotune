@@ -6,7 +6,7 @@ import os
 import pytest
 
 from djr_a6_autotune.contracts import TuneRequest
-from djr_a6_autotune.service import BadRequest, NotFound
+from djr_a6_autotune.service import BadRequest, NotFound, ServiceError
 
 
 def _tuned(h, axis="X", **req):
@@ -128,3 +128,80 @@ def test_retune_below_a_marked_step_stays_under_the_ceiling(harness):
     assert all(m["gains"]["speed_gain_hz"] <= ceiling * 1.0005 for m in child["measurements"])
     listed = {r["run_id"]: r for r in h.svc.list_runs()}
     assert listed[second]["parent_run"] == first and listed[first]["parent_run"] == ""
+
+
+def test_ceiling_options_match_the_screens():
+    from djr_a6_autotune.engine.config import CEILING_OPTIONS
+    from djr_a6_autotune.feedback import LADDERS
+
+    assert {k: v[0] for k, v in CEILING_OPTIONS.items()} == {k: v[0] for k, v in LADDERS.items()}
+
+
+def test_live_marks_come_from_the_app_only_and_never_after_cancel(harness):
+    h = harness().connect()
+    h.svc.arm("X")
+    out = {}
+
+    def on_event(ev):
+        if ev.get("type") == "tune.measurement" and ev["label"].startswith("speed_") and not out:
+            mark = {"axis": "X", "step": ev["step"]}
+            for call in (lambda: h.svc.add_feedback(ev["run_id"], mark, "mcp"),
+                         lambda: h.svc.remove_feedback(ev["run_id"], "X", ev["step"], "mcp")):
+                with pytest.raises(ServiceError, match="only in the app"):
+                    call()
+            out["n"] = len(h.svc.add_feedback(ev["run_id"], mark))
+            h.svc.cancel_tune()
+
+    h.svc.subscribe(on_event)
+    before = h.svc.read_params("X")["params"]
+    run_id = h.svc.start_tune(TuneRequest(axes=["X"], profile="balanced"))
+    assert h.svc.wait_tune(60.0)
+    assert out["n"] == 1 and h.svc.get_run(run_id)["status"] == "cancelled"
+    assert h.svc.read_params("X")["params"] == before
+    # a mark on the finished run is a record again, from anywhere
+    first = h.svc.get_run(run_id)["measurements"][0]["step"]
+    assert h.svc.add_feedback(run_id, {"axis": "X", "step": first, "kind": "fine"}, "mcp")
+
+
+def test_preview_gains_lists_changes_and_writes_nothing(harness):
+    h = harness().connect()
+    run_id = _tuned(h)
+    now = h.svc.read_params("X")["params"]
+    backup = h.svc.get_run(run_id)["summary"]["X"]["backup_before"]
+    rows = h.svc.preview_gains("X", backup)
+    assert rows and all(now[r["key"]] == r["old"] != r["new"] for r in rows)
+    first = h.svc.get_run(run_id)["measurements"][0]["step"]
+    assert any(r["key"] == "speed_gain_hz" for r in h.svc.preview_gains("X", run_id=run_id, step=first))
+    assert h.svc.read_params("X")["params"] == now
+    with pytest.raises(ValueError):
+        h.svc.preview_gains("X", run_id=run_id, step=999)
+
+
+def test_a_proposal_through_the_real_service(harness):
+    from djr_a6_autotune.server.app import check_retune_tightens
+    from djr_a6_autotune.server.proposals import ProposalDesk
+
+    h = harness().connect()
+    first = _tuned(h)
+    run = h.svc.get_run(first)
+    step, ceiling, _ = _speed_steps(run)[-1]
+    h.svc.add_feedback(first, {"axis": "X", "step": step}, "mcp")
+    desk = ProposalDesk(h.svc, lambda ev: None, check_retune_tightens)
+    back = desk.create({"kind": "restore", "axis": "X", "backup_id": run["summary"]["X"]["backup_before"]})
+    before = h.svc.read_params("X")["params"]
+    assert desk.pending()["changes"] and h.svc.read_params("X")["params"] == before
+    assert desk.accept(back["id"])["status"] == "accepted"
+    assert h.svc.preview_gains("X", back["backup_id"]) == []
+
+    h.svc.disarm("X")
+    p = desk.create({"kind": "retune", "axis": "X", "run_id": first})
+    with pytest.raises(ServiceError, match="not armed"):
+        desk.accept(p["id"])
+    h.svc.arm("X")  # Start on the page arms the axis first: that must not void the proposal
+    child = desk.accept(p["id"])["new_run_id"]
+    assert h.svc.wait_tune(60.0)
+    run = h.svc.get_run(child)
+    assert run["proposed_by"] == "mcp" and run["parent_run"] == first
+    assert max(m["gains"]["speed_gain_hz"] for m in run["measurements"]) <= ceiling * 1.0005
+    assert any("via MCP" in e["message"] for e in run["journals"]["X"]["events"])
+    desk.close()

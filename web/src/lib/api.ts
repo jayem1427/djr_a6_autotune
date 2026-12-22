@@ -1,4 +1,4 @@
-import type { Backup, BusHandover, CompareResult, ContourPlan, DriveCycle, FastCaptureResult, FeedbackLimits, Mark, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, RunDetail, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
+import type { Backup, BusHandover, CompareResult, ContourPlan, DriveCycle, FastCaptureResult, FeedbackLimits, Mark, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, Proposal, RunDetail, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -88,6 +88,9 @@ export const api = {
     call<{ marks: Mark[] }>('DELETE', `/api/runs/${encodeURIComponent(id)}/feedback/${encodeURIComponent(axis)}/${step}`),
   feedbackLimits: (id: string, axis: string) =>
     call<FeedbackLimits>('GET', `/api/runs/${encodeURIComponent(id)}/feedback/limits?axis=${encodeURIComponent(axis)}`),
+  proposal: () => call<{ proposal: Proposal | null }>('GET', '/api/proposals'),
+  acceptProposal: (id: string, at_machine: boolean) => call<Proposal>('POST', `/api/proposals/${encodeURIComponent(id)}/accept`, { at_machine }),
+  refuseProposal: (id: string) => call<Proposal>('POST', `/api/proposals/${encodeURIComponent(id)}/refuse`),
   contourPlan: (axes: string[]) => call<ContourPlan>('GET', `/api/contour/plan?axes=${axes.map(encodeURIComponent).join(',')}`),
   // The Jog screen's test move is one click by design (docs/UI.md): pressing it is the confirmation.
   testMove: (axes: string[], at_machine: boolean) => call<any>('POST', '/api/test_move', { axes, at_machine }),

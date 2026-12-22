@@ -25,6 +25,14 @@ INERTIA_KEY = "inertia_ratio_pct"
 FILTER_KEY = "torque_filter_hz"
 TOUCHABLE_KEYS = CORE_GAIN_KEYS + NOTCH_KEYS + FF_KEYS + (MODE_KEY, INERTIA_KEY, FILTER_KEY)
 
+# Gains a ladder raises: the option that caps each, and what to call it
+# (feedback.LADDERS is the same list, for the screens).
+CEILING_OPTIONS = {
+    "speed_gain_hz": ("speed_gain_max_hz", "speed gain", "Hz"),
+    "pos_gain_rad_s": ("pos_gain_max_rad_s", "position gain", "rad/s"),
+    "speed_ff_filter_hz": ("speed_ff_filter_max_hz", "speed feedforward filter", "Hz"),
+}
+
 # Score = peak + SCORE_RMS_WEIGHT * rms, both in axis units. Lower is better.
 SCORE_RMS_WEIGHT = 2.0
 

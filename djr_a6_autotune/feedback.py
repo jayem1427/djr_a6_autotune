@@ -117,6 +117,14 @@ def steps_of(run: Dict[str, Any], axis: str) -> List[Dict[str, Any]]:
     return rows
 
 
+def gains_at(run: Dict[str, Any], axis: str, step: Any) -> Dict[str, float]:
+    """The gains a step was measured with."""
+    row = next((m for m in steps_of(run, axis) if _is_step(step) and m.get("step") == step), None)
+    if row is None:
+        raise FeedbackError(f"axis {axis} has no step {step} in this run")
+    return {k: float(v) for k, v in (row.get("gains") or {}).items() if isinstance(v, (int, float))}
+
+
 def _axes(run: Dict[str, Any]) -> List[str]:
     out: List[str] = []
     for m in run.get("measurements") or []:
