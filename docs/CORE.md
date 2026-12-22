@@ -122,6 +122,29 @@ network wait and it is bounded by the cycle.
   one whole cycle; the loop then re-bases instead of bursting to catch up),
   working counter and its error count.
 - Cycle time is 250 µs to 20 ms. 1 ms is the default and what the mill uses.
+  One sample per cycle, so 1 ms shows nothing above 500 Hz.
+
+### Fast capture
+
+Drive parameters, Developer tools, **Fast capture** (`fastcapture.py`,
+`Service.fast_capture`) looks above 500 Hz: it reopens the bus at 500 or
+250 µs, arms one axis, runs a dry run's travel check and one test move, records
+one second at rest, and reopens the bus at the normal cycle, also after an error
+or a stop. A stop that latched is latched again on the reopened bus.
+
+- **Diagnosis only.** Gains tuned at a shorter cycle may not transfer to 1 ms.
+  It writes no parameter, and the saved bus cycle does not change.
+- Every drive has to be off first and ends off: reopening the bus switches them
+  off. A vertical axis is held by its brake afterwards, as before. Refused on a
+  machine with a ganged axis (reopening would lose the racking reference).
+- A cycle below any drive's reported minimum is refused. The minimum is the
+  larger of `0x1C32:05` and `0x1C33:05` (ns), read by SDO from every slave on the
+  bus in the caller's thread. The A6-EC manual says 250 µs; not measured on
+  hardware. A drive that does not report one is logged and not a reason to refuse.
+- The result has the spectra of following error and torque, moving and at rest,
+  the largest peak above the normal cycle's limit, and the jitter, missed frames
+  (wrong working counter) and late cycles from the test move to the end of the
+  standstill. All samples are saved in `fast_capture/` in the data folder.
 
 ### Distributed clocks
 
@@ -140,6 +163,9 @@ The host follows the bus; it never pushes its own time into the drives.
   late wake-up on a busy PC from failing the open; a loop that is not locked
   does not get near 80 %. If it does not lock within `dc_lock_timeout_ms`
   (5 s) the open fails.
+- With a cycle under 500 µs the service sets the shift to half the cycle
+  (125 µs at 250 µs), because 300 µs would fall in the next cycle. Not yet
+  run on hardware.
 - SYNC0 is started on **every** DC-capable slave on the bus, including drives
   that are not in the configuration. An A6-EC left without SYNC0 refuses
   SAFEOP to OP with AL status `0x0030`, and that would fail the whole open.
@@ -413,13 +439,14 @@ when N is negative). The
 
 ### Drive model
 
-- Object dictionary: identity, PDO mapping objects, `0x2000` / `0x2001` gain
+- Object dictionary: identity, PDO mapping objects, `0x1C32` / `0x1C33` sync
+  types (`:04` = 7: free run, SM, DC SYNC0) and minimum cycle (`:05` = 250000 ns), `0x2000` / `0x2001` gain
   objects with the A6's raw units and ranges, `0x2004` DI functions,
   `0x2013:0B`, `0x2040:05`, and the CiA402 objects (`6040/41`, `6060/61`,
   `6062`, `6064`, `6065`, `6066`, `606C`, `6072`, `6077`, `607A`, `60B2`,
   `60F4`, `60FD`, `603F`, `6502`, homing objects). Unknown objects and
   out-of-range values abort like a drive does. The dictionary is not kept
-  between opens.
+  between opens (a fast capture writes the simulated parameters back itself).
 - CiA402 state machine with a servo-on delay (8 ms), quick stop, fault and
   fault reset.
 - Loops at 8 kHz (125 µs): position P (`C01.00`, rad/s) with speed
@@ -480,7 +507,9 @@ What to expect from it:
 - **The default resonances are above 500 Hz**, the Nyquist frequency of a 1 ms
   capture, so in 1 kHz data the ring shows up aliased (700 Hz reads as 300 Hz).
   This is on purpose: it is what the real drives did (the Z whine the first
-  tuner could not hear). Capture at 250 µs to see the true frequency, or set
+  tuner could not hear). Capture at 250 µs to see the true frequency (with 150 rad/s,
+  150 Hz and 4 ms the first axis rings near 755 Hz; at 1 ms that reads as
+  245 Hz), or set
   `resonance_hz` lower for a test. Resonances well below the loop's phase
   limit (300–450 Hz) are damped by the speed loop in this model and do not
   limit the gain.

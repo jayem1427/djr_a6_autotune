@@ -271,9 +271,19 @@ what the drives hold now.
    a new drive model or firmware: Drive parameters, Developer tools, Read
    out the presets, with the axis disarmed. **Pass:** a table per mode, no
    "not restored" warning, and the drive's values afterwards equal the backup.
-4. **Minimum cycle time.** Before stage 0, with LinuxCNC's master running,
-   `ethercat upload -p 0 0x1C32 5`. It decides whether 500 or 250 µs is worth
-   trying later.
+4. **Minimum cycle time.** Drive parameters, Developer tools, Fast capture
+   lists it for every drive (`0x1C32:05`). Opening the page only reads. With
+   LinuxCNC's master running the same value is `ethercat upload -p 0 0x1C32 5`,
+   in ns. The manual says 250 µs. **Pass:** a value for all four drives; note it
+   in this file.
+5. **Fast capture (first time on real drives).** On A first, every axis
+   disarmed, 500 µs, then 250 µs if the minimum allows it. The bus reopens, A
+   runs the travel check and one test move, and the bus reopens at 1000 µs.
+   **Pass:** 0 missed frames, no drive in alarm, the top bar shows 1000 µs again.
+   Press STOP during one capture: the stop has to stay latched and the bus has to
+   come back at 1000 µs. Missed frames, late cycles or a sync alarm (`0x8700`)
+   mean the PC or the drive does not hold that cycle. Diagnosis only: do not tune
+   at the shorter cycle.
 
 ## Stage 8: first tuning runs
 

@@ -54,7 +54,7 @@ from .drives import DriveProfile, match_slave
 from .drives.base import AXIS_UNIT
 from .engine.config import PROFILES, OneClickConfig, OptionError, config_for_axis, estimate_campaign_seconds
 from .engine.io import StandaloneTuneIO, wait_play
-from . import feedback
+from . import fastcapture, feedback
 from .alarms import DriveAlarms, fault_words, stop_slave
 from .engine.journal import jsonable
 from .engine.simultaneous import Member, SimultaneousCoordinator
@@ -432,6 +432,18 @@ class _AxisRuntime:
 
 
 @dataclass
+class _FastCapture:
+    """A fast capture in progress (service.fast_capture)."""
+
+    owner: int = 0  # thread id running it, 0 when none
+    axis: str = ""
+    cycle_us: int = 0
+    stop_reason: str = ""  # a stop to latch again once the bus is reopened
+    cancel: threading.Event = field(default_factory=threading.Event)
+    idle: threading.Event = field(default_factory=threading.Event)
+
+
+@dataclass
 class _TuneState:
     run_id: str = ""
     running: bool = False
@@ -478,6 +490,9 @@ class AutotuneService:
         self._arming = ""  # axis being armed (its noise check is listening)
         self._h2h_owner = 0  # thread id running an engine head to head, 0 when none
         self._h2h_cancel = threading.Event()
+        self._fast = _FastCapture()
+        self._cycle_override: Optional[int] = None  # bus cycle of a fast capture; never saved
+        self._bus_positions: List[int] = []  # every slave found at connect
         self._readout_cancel = threading.Event()
         self._readout_settle_s = 0.05
         self._t0 = time.monotonic()
@@ -569,6 +584,7 @@ class AutotuneService:
     def scan(self, interface: str) -> List[Dict[str, Any]]:
         if not interface:
             raise ServiceError("no interface given")
+        self._no_fast_capture()
         self._check_coexistence(interface)
         out = []
         for info, profile in self._scan(interface):
@@ -622,6 +638,7 @@ class AutotuneService:
         Refused while LinuxCNC itself runs: closing it is the user's call."""
         from . import handover  # noqa: PLC0415
 
+        self._no_fast_capture()
         if self._connected:
             raise ServiceError("already connected: the app has the bus")
         state = self.bus_handover()
@@ -653,6 +670,7 @@ class AutotuneService:
         """Release the port and start LinuxCNC's EtherCAT master again."""
         from . import handover  # noqa: PLC0415
 
+        self._no_fast_capture()
         if self._connected:
             if self._tune.running:
                 raise ServiceError("a tuning run is in progress: cancel it first")
@@ -678,6 +696,7 @@ class AutotuneService:
     def connect(self, setup: Optional[MachineSetup] = None) -> None:
         """Open the bus. ``setup`` is a whole machine setup, ``{"interface": name}``
         alone (the saved setup on that port), or None (the saved setup)."""
+        self._no_fast_capture()
         if setup is not None and not isinstance(setup, MachineSetup):
             data = dict(setup)
             if set(data) == {"interface"}:
@@ -724,7 +743,11 @@ class AutotuneService:
             infos = self._scan(interface)
             scanned = {info.position: profile for info, profile in infos}
             revisions = {info.position: getattr(info, "revision", None) for info, _ in infos}
-            dt = setup.cycle_us * 1e-6
+            cycle_us = self._cycle_override or setup.cycle_us
+            dt = cycle_us * 1e-6
+            # SYNC0 fires 300 us after the frame. That is past the end of a 250 us
+            # cycle, so there it sits in the middle, furthest from either frame.
+            sync0_ns = 300_000 if cycle_us >= 500 else cycle_us * 500
             configs: List[SlaveConfig] = []
             runtime: Dict[str, _AxisRuntime] = {}
             for axis in setup.axes:
@@ -741,6 +764,7 @@ class AutotuneService:
                         rx_pdos=list(profile.rx_pdos),
                         tx_pdos=list(profile.tx_pdos),
                         startup_sdos=list(profile.startup_sdos),
+                        dc_sync0_shift_ns=sync0_ns,
                         limit_inputs=own,
                         max_step_counts=axis.max_vel * axis.counts_per_unit * dt * 1.25 + 2.0,
                         ferr_trip_counts=axis.ferr_trip * axis.counts_per_unit,
@@ -765,12 +789,13 @@ class AutotuneService:
                             rx_pdos=list(profile.rx_pdos),
                             tx_pdos=list(profile.tx_pdos),
                             startup_sdos=list(profile.startup_sdos),
+                            dc_sync0_shift_ns=sync0_ns,
                             limit_inputs=core_limit_inputs(f.slave, f.limit_inputs, self._core_reads_other_drives()),
                             max_step_counts=axis.max_vel * axis.counts_per_unit * dt * 1.25 + 2.0,
                             ferr_trip_counts=axis.ferr_trip * axis.counts_per_unit,
                         )
                     )
-            bus.open(interface, configs, setup.cycle_us)
+            bus.open(interface, configs, cycle_us)
             try:
                 for axis in ganged:
                     f = axis.followers[0]
@@ -790,6 +815,7 @@ class AutotuneService:
                     self._log("error", f"could not save the setup: {exc}")
             self._ifname = interface
             self._rt = runtime
+            self._bus_positions = sorted(scanned)
             self._connected = True
             self._last_stop = False
             self._alarms.clear()
@@ -843,6 +869,9 @@ class AutotuneService:
         return out
 
     def disconnect(self) -> None:
+        if self._fast.owner and self._fast.owner != threading.get_ident():
+            self.stop()
+            self._fast.idle.wait(timeout=60.0)  # it puts the bus back at the normal cycle first
         self.cancel_tune()
         thread = self._tune.thread
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
@@ -1083,7 +1112,7 @@ class AutotuneService:
             "fallback_reason": self.fallback_reason,
             "bus": {
                 "in_op": False,
-                "cycle_us": self._setup.cycle_us,
+                "cycle_us": self._cycle_override or self._setup.cycle_us,
                 "wkc_ok": False,
                 "jitter_us_max": 0.0,
                 "jitter_us_rms": 0.0,
@@ -1099,6 +1128,9 @@ class AutotuneService:
                 "phase": tune.phase,
                 "axis": tune.axis,
             },
+            "fast_capture": (
+                {"axis": self._fast.axis, "cycle_us": self._fast.cycle_us} if self._fast.owner else None
+            ),
         }
         if not self._connected or self._bus is None:
             return event
@@ -1227,6 +1259,7 @@ class AutotuneService:
             setup = setup_from_dict(dict(setup))
         warnings = validate_setup(setup)
         with self._lock:
+            self._no_fast_capture()
             if self._tune.running:
                 raise ServiceError("a tuning run is in progress")
             if self._connected:
@@ -1328,6 +1361,12 @@ class AutotuneService:
         owner = self._h2h_owner
         if owner and owner != threading.get_ident():
             raise ServiceError("an engine head to head is running: stop it first")
+        self._no_fast_capture()
+
+    def _no_fast_capture(self) -> None:
+        owner = self._fast.owner
+        if owner and owner != threading.get_ident():
+            raise ServiceError(f"a fast capture is running on axis {self._fast.axis}: stop it first")
 
     def _no_readout(self) -> None:
         if self._readout_axis:
@@ -1426,7 +1465,7 @@ class AutotuneService:
         try:
             capture = bus.capture(ARM_NOISE_WATCH_S, drives)
             t = np.asarray(capture.t, dtype=float)
-            fs = 1.0 / float(np.median(np.diff(t))) if t.size > 2 else 1e6 / self._setup.cycle_us
+            fs = 1.0 / float(np.median(np.diff(t))) if t.size > 2 else 1e6 / (self._cycle_override or self._setup.cycle_us)
             noise = None
             for slave in drives:  # a ganged axis: the louder side counts
                 tq = np.asarray(rt.profile.torque_pct(np.asarray(capture.torque[slave], dtype=float)))
@@ -1497,6 +1536,7 @@ class AutotuneService:
             raise ServiceError("another move is running: wait for it to finish, then arm")
         self._arming = axis
         try:
+            self._no_fast_capture()  # one may have started since the check above
             return self._arm_locked(axis, setup, rt, bus, noise_limit_pct)
         finally:
             self._arming = ""
@@ -1575,7 +1615,7 @@ class AutotuneService:
         )
         bus.set_ferr_trip(setup.slave, setup.ferr_trip * setup.counts_per_unit)
         # Optional refinements of the real-time core (not part of MotionBus).
-        dt = self._setup.cycle_us * 1e-6
+        dt = (self._cycle_override or self._setup.cycle_us) * 1e-6
         if hasattr(bus, "set_stop_decel"):
             bus.set_stop_decel(setup.slave, setup.max_accel * setup.counts_per_unit)
         if hasattr(bus, "set_stall"):
@@ -1774,8 +1814,18 @@ class AutotuneService:
         could let it fall. It is named in the log; disarm it by hand once it
         is supported. The machine's E-stop is still the real stop.
         """
+        fast = self._fast
+        if fast.owner:
+            fast.stop_reason = "user stop"  # first: the reopened bus latches it again
         if self._connected and self._bus is not None:
-            self._bus.stop_all("user stop")
+            try:
+                self._bus.stop_all("user stop")
+            except Exception:
+                if not fast.owner:
+                    raise
+                # The bus is closing between two cycles, with every drive off.
+                fast.cancel.set()
+                return
             deadline = time.monotonic() + STOP_SETTLE_S
             while time.monotonic() < deadline:
                 try:
@@ -1819,6 +1869,7 @@ class AutotuneService:
         self._tune.cancel.set()
         self._readout_cancel.set()
         self._h2h_cancel.set()
+        fast.cancel.set()
 
     def clear_stop(self) -> None:
         """Clear the stop latch, then reset every drive that is in alarm and
@@ -1833,6 +1884,7 @@ class AutotuneService:
         if not self._connected or self._bus is None:
             raise ServiceError("not connected")
         self._bus.clear_stop()
+        self._fast.stop_reason = ""
         self._last_stop = False
         self._restore_racking_limits()
 
@@ -1842,7 +1894,7 @@ class AutotuneService:
         if not self._connected or self._bus is None:
             return
         jobs = any(r.job is not None for r in self._rt.values())
-        if (self._tune.running or self._readout_axis or self._h2h_owner or jobs
+        if (self._tune.running or self._readout_axis or self._h2h_owner or self._fast.owner or jobs
                 or not self._motion.acquire(blocking=False)):
             # Something is still winding down: leave its drives alone.
             if any(a.fault for a in self._bus.snapshot().axes):
@@ -3409,6 +3461,255 @@ class AutotuneService:
             return jsonable(out)
         finally:
             self._motion.release()
+
+    # ---------------------------------------------------------- fast capture
+
+    def drive_cycles(self) -> List[Dict[str, Any]]:
+        """Minimum cycle time and sync types of every slave on the bus
+        (0x1C32 / 0x1C33, subindex 4 and 5). Reads only."""
+        if not self._connected or self._bus is None:
+            raise ServiceError("not connected")
+        self._no_tune()
+        self._no_readout()
+        labels = self._alarm_slaves()
+        return [
+            {"label": labels[s][0] if s in labels else "", **fastcapture.read_drive_cycle(self._bus, s)}
+            for s in self._bus_positions
+        ]
+
+    def fast_capture(self, axis: str, cycle_us: int) -> Dict[str, Any]:
+        """One test move and one second of standstill at a shorter bus cycle,
+        as spectra up to the new Nyquist. See fastcapture.py.
+
+        Reopens the bus at ``cycle_us``, arms the axis (same checks as arm()),
+        runs the travel check and the test move of a dry run, and reopens the
+        bus at the normal cycle whatever happened. Writes no parameter. Needs
+        every drive off at the start, and leaves every drive off. A stop that
+        latched during the capture is latched again on the reopened bus.
+        """
+        if cycle_us not in fastcapture.CYCLES_US:
+            raise BadRequest("cycle_us must be " + " or ".join(str(c) for c in fastcapture.CYCLES_US))
+        fast = self._fast
+        with self._lock:
+            setup, _, bus = self._require(axis)
+            self._no_tune()
+            self._no_readout()
+            if fast.owner:
+                raise ServiceError("a fast capture is already running")
+            normal_us = self._setup.cycle_us
+            if cycle_us >= normal_us:
+                raise BadRequest(f"the bus already runs at {normal_us} us: choose a shorter cycle")
+            ganged = [a.name for a in self._setup.axes if a.followers]
+            if ganged:
+                # Reopening takes the racking reference again from where both sides stand.
+                raise ServiceError(f"fast capture does not work with a ganged axis (axis {', '.join(ganged)})")
+            if not self._motion.acquire(blocking=False):
+                raise ServiceError("another motion job is running")
+            try:
+                snap = bus.snapshot()
+                if snap.stop_latched:
+                    raise ServiceError(f"stop is latched ({snap.stop_reason}): clear it first")
+                if any(a.enabled or a.busy for a in snap.axes) or any(r.armed for r in self._rt.values()):
+                    raise ServiceError("disarm every axis first: the bus is reopened, which switches the drives off")
+                fast.axis, fast.cycle_us, fast.stop_reason = axis, int(cycle_us), ""
+                fast.cancel.clear()
+                fast.idle.clear()
+                fast.owner = threading.get_ident()
+            finally:
+                self._motion.release()
+
+        steps = 5
+
+        def progress(step: int, message: str) -> None:
+            self._emit({"type": "fast_capture.progress", "axis": axis, "message": message,
+                        "step": step, "of": steps if step else 0, "t": self._now()})
+
+        def check() -> None:
+            if fast.cancel.is_set() or fast.stop_reason:
+                raise ServiceError("fast capture stopped")
+
+        try:
+            progress(1, "reading the minimum cycle")
+            drives = self.drive_cycles()
+            slow = fastcapture.below_minimum(drives, cycle_us)
+            if slow:
+                raise BadRequest(
+                    f"{cycle_us} us is below the minimum cycle of "
+                    + ", ".join(f"drive {d['slave']} ({d['min_cycle_us']:g} us)" for d in slow)
+                )
+            unknown = [str(d["slave"]) for d in drives if d["min_cycle_us"] is None]
+            if unknown:
+                self._log("warn", f"minimum cycle not reported by drive {', '.join(unknown)}")
+            kept = self._sim_params() if snap.sim else {}
+            self._log("info", f"axis {axis}: fast capture at {cycle_us} us")
+            failure: Optional[Exception] = None
+            result: Dict[str, Any] = {}
+            try:
+                check()
+                progress(2, f"reopening the bus at {cycle_us} us")
+                self._reopen(cycle_us, kept)
+                time.sleep(FAULT_RECHECK_S)  # a sync alarm of the start shows by now, and arm resets it
+                check()
+                result = self._fast_capture_move(axis, setup, progress, check)
+            except Exception as exc:  # noqa: BLE001 - reported once the bus is back
+                failure = exc
+                if fast.cancel.is_set() or fast.stop_reason:
+                    failure = ServiceError("fast capture stopped")
+            finally:
+                progress(5, f"reopening the bus at {normal_us} us")
+                self._fast_capture_restore(normal_us, kept)
+            if failure is not None:
+                self._log("warn", f"axis {axis}: fast capture ended early: {failure}")
+                if isinstance(failure, ServiceError):
+                    raise failure
+                raise ServiceError(f"fast capture: {failure}") from failure
+        finally:
+            self._cycle_override = None
+            fast.owner = 0
+            fast.idle.set()
+            progress(0, "")
+        result.update(drives=drives, normal_cycle_us=normal_us, simulated=bool(snap.sim))
+        self._save_fast_capture(axis, result)
+        stats = result["stats"]
+        self._log(
+            "info",
+            f"axis {axis}: fast capture done, {stats['cycles']} cycles at {cycle_us} us, "
+            f"jitter {stats['jitter_us_max']:.0f} us peak, {stats['jitter_us_rms']:.1f} us RMS"
+            + ("" if stats["missed_frames"] is None else f", {stats['missed_frames']} missed frames"),
+        )
+        return jsonable(result)
+
+    def _fast_capture_move(self, axis: str, setup: AxisSetup, progress: Callable[[int, str], None],
+                           check: Callable[[], None]) -> Dict[str, Any]:
+        """The part of a fast capture that moves: arm, travel check, test
+        move, standstill. The caller reopens the bus afterwards."""
+        fast, bus = self._fast, self._bus
+        normal_nyquist = 5e5 / self._setup.cycle_us
+        progress(3, "arming, travel check")
+        warning = self.arm(axis).get("warning")
+        if warning:
+            raise ServiceError(warning)
+        if not self._motion.acquire(blocking=False):
+            raise ServiceError("another motion job is running")
+        try:
+            check()
+            rt = self._rt[axis]
+            cfg, _ = self._engine_config(setup, TuneRequest(axes=[axis], dry_run=True))
+            io = self._io(setup, rt, cfg)
+            engine = OneClickTuner(cfg, io, journal_dir=None, cancel=fast.cancel)
+            engine.prepare_dry_move()
+            check()
+            progress(4, "test move")
+            if hasattr(bus, "reset_stats"):
+                bus.reset_stats()
+            first = bus.snapshot().cycle_count
+            ferr, meta = io.run_stimulus(cfg.stimulus, engine.signed_stroke, engine.abort_ferr, fast.cancel)
+            check()
+            problem = meta.get("capture_error") or meta.get("machine_state")
+            if meta.get("aborted") or meta.get("machine_fault") or problem:
+                raise ServiceError(f"test move stopped: {problem or meta.get('abort_reason')}")
+            rest = io.capture_rest(fastcapture.REST_S)
+            snap, a = self._snap(setup.slave)
+            check()
+            if snap.stop_latched or not a.enabled:
+                raise ServiceError(f"stopped at standstill: {snap.stop_reason or a.last_error or 'drive off'}")
+        finally:
+            self._motion.release()
+        extra_fn = getattr(bus, "snapshot_extra", None)
+        extra = (extra_fn() if callable(extra_fn) else None) or {}
+        part = fastcapture.moving_part(meta["pos_cmd"])
+        signals = {
+            "ferr_moving": (ferr[part], meta["fs_hz"]),
+            "ferr_rest": (rest["ferr"], rest["fs_hz"]),
+            "torque_moving": (np.asarray(meta["torque_pct"])[part], meta["fs_hz"]),
+            "torque_rest": (rest["torque_pct"], rest["fs_hz"]),
+        }
+        return {
+            "axis": axis,
+            "unit": setup.unit,
+            "cycle_us": snap.cycle_us,
+            "nyquist_hz": 5e5 / snap.cycle_us,
+            "normal_nyquist_hz": normal_nyquist,
+            "signals": {k: fastcapture.describe(v, fs, normal_nyquist) for k, (v, fs) in signals.items()},
+            "stats": {
+                "cycles": int(snap.cycle_count - first),
+                "jitter_us_max": float(extra.get("jitter_us_max_ever", snap.jitter_us_max)),
+                "jitter_us_rms": float(snap.jitter_us_rms),
+                "missed_frames": extra.get("wkc_errors"),  # cycles with a wrong working counter
+                "late_cycles": extra.get("overruns"),  # woke up a whole cycle late
+            },
+            "raw": {
+                "move": {"cmd": meta["pos_cmd"], "ferr": ferr, "torque_pct": meta["torque_pct"]},
+                "rest": {"ferr": rest["ferr"], "torque_pct": rest["torque_pct"]},
+            },
+        }
+
+    def _reopen(self, cycle_us: Optional[int], sim_params: Dict[str, Dict[str, float]]) -> None:
+        """Close the bus and open it with the same setup at ``cycle_us``
+        (None = the setup's own cycle). Every drive is off afterwards."""
+        self.disconnect()
+        self._cycle_override = cycle_us
+        self.connect()
+        for name, values in sim_params.items():
+            axis, rt, bus = self._require(name)
+            rt.profile.write_params(bus, axis.slave, values, axis.counts_per_unit)
+
+    def _sim_params(self) -> Dict[str, Dict[str, float]]:
+        """Parameters of the simulated drives. A real drive keeps them in its
+        EEPROM; the simulator starts from its defaults at every open."""
+        out: Dict[str, Dict[str, float]] = {}
+        for axis in self._setup.axes:
+            profile = self._rt[axis.name].profile
+            values, _ = profile.read_params(self._bus, axis.slave, axis.counts_per_unit)
+            out[axis.name] = {k: v for k, v in values.items() if profile.param_by_key[k].writable}
+        return out
+
+    def _fast_capture_restore(self, normal_us: int, sim_params: Dict[str, Dict[str, float]]) -> None:
+        """Reopen the bus at the normal cycle, and latch a stop again that
+        latched during the capture (a new bus starts without one)."""
+        fast = self._fast
+        if self._connected:
+            try:
+                snap = self._bus.snapshot()
+                if snap.stop_latched:
+                    fast.stop_reason = snap.stop_reason or "stop"
+            except Exception:  # noqa: BLE001 - the reopen is what matters
+                pass
+        error: Optional[Exception] = None
+        for attempt in range(3):
+            if attempt:
+                time.sleep(1.0)
+            try:
+                self._reopen(None, sim_params)
+                error = None
+                break
+            except Exception as exc:  # noqa: BLE001
+                error = exc
+                self._cycle_override = None
+        if fast.stop_reason and self._connected:
+            self._bus.stop_all(fast.stop_reason)
+        if error is not None:
+            text = f"the bus did not reopen at {normal_us} us: {error}"
+            self._log("error", text)
+            raise ServiceError(f"{text}. The drives are off. Connect again.") from error
+
+    def _save_fast_capture(self, axis: str, result: Dict[str, Any]) -> None:
+        """Every sample as CSV and the result as JSON, under fast_capture/."""
+        raw = result.pop("raw")
+        result["created"] = datetime.now().isoformat(timespec="seconds")
+        result["files"] = ""
+        name = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{axis}_{result['cycle_us']}us"
+        folder = os.path.join(self.paths.data_dir, "fast_capture", re.sub(r"[^A-Za-z0-9._-]+", "_", name))
+        try:
+            _write_json(os.path.join(folder, "result.json"), jsonable(result))
+            for part, columns in raw.items():
+                np.savetxt(
+                    os.path.join(folder, f"{part}.csv"), np.column_stack(list(columns.values())),
+                    delimiter=",", fmt="%.7g", header=",".join(columns), comments="",
+                )
+            result["files"] = folder
+        except Exception as exc:  # noqa: BLE001 - a full disk must not lose the result
+            self._log("error", f"could not save the fast capture: {exc}")
 
 
 # ---------------------------------------------------------------------------

@@ -52,6 +52,7 @@ class Live {
   alarmError = $state('');
   compare = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
   rigidity = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
+  fastCapture = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
   h2h = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
   stopping = $state(false);
 
@@ -70,6 +71,8 @@ class Live {
   // Derived flags only notify when they flip, not on every 20 Hz state.
   connected = $derived(!!this.status?.connected);
   stopLatched = $derived(!!this.status?.bus.stop_latched);
+  /** A fast capture reopens the bus twice, so `connected` drops for a moment during one. */
+  capturing = $derived(!!this.status?.fast_capture);
   tuning = $derived(!!this.status?.tune.running);
   tuneDone = $derived(this.tune?.finished ? this.tune.runId : '');
   axisNames = $derived((this.status?.axes ?? []).map((a) => a.name).join('\u0000'));
@@ -88,7 +91,7 @@ class Live {
     window.addEventListener('keydown', (e) => {
       // Escape stops whenever a drive is enabled or a run is going. With
       // nothing enabled there is nothing to stop, and Escape keeps its usual job.
-      if (e.key === 'Escape' && (this.tuning || this.axes.some((a) => a.armed || a.busy))) this.stop();
+      if (e.key === 'Escape' && (this.tuning || this.capturing || this.axes.some((a) => a.armed || a.busy))) this.stop();
     });
   }
 
@@ -98,7 +101,7 @@ class Live {
 
   /** Stop everything. Always allowed, even when the socket is down. */
   async stop() {
-    if (!this.connected && this.wsUp) return;
+    if (!this.connected && !this.capturing && this.wsUp) return;
     this.stopping = true;
     try {
       await api.stop();
@@ -226,6 +229,9 @@ class Live {
         break;
       case 'rigidity.progress':
         this.rigidity = ev.of ? { axis: ev.axis, message: ev.message, step: ev.step, of: ev.of } : null;
+        break;
+      case 'fast_capture.progress':
+        this.fastCapture = ev.of ? { axis: ev.axis, message: ev.message, step: ev.step, of: ev.of } : null;
         break;
       case 'tune.started':
         this.tune = { ...this.blankTune(ev.run_id, ev.request ?? null, ev.estimate_s ?? 0), history: 'full' };

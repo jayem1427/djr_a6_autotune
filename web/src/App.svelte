@@ -125,7 +125,7 @@
         <span class="lamp"></span><span class="muted">Not connected</span>
       {/if}
     </div>
-    <button class="stop" class:idle={!live.connected} onclick={() => live.stop()} aria-keyshortcuts="Escape"
+    <button class="stop" class:idle={!live.connected && !live.capturing} onclick={() => live.stop()} aria-keyshortcuts="Escape"
       title="Stop every axis, switch the drives off, end any run (Esc). The machine's E-stop is still the real stop.">
       <span class="stop-main">STOP</span>
       <span class="stop-sub">all axes off</span>

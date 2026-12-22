@@ -246,6 +246,14 @@ static void od_build(sim_drive *d, int index)
     od_add(d, 0x1C12, 1, 2, 0, 0x1600);
     od_add(d, 0x1C13, 0, 1, 0, 0);
     od_add(d, 0x1C13, 1, 2, 0, 0x1A00);
+    /* Sync manager 2 and 3 parameters: sync types (free run, SM event, DC
+     * SYNC0) and the minimum cycle in ns. 250 us is the manual's figure for
+     * the A6-EC. */
+    for (i = 0x1C32; i <= 0x1C33; i++) {
+        od_add(d, (uint16_t)i, 0, 1, F_RO, 5);
+        od_add(d, (uint16_t)i, 4, 2, F_RO, 0x0007);
+        od_add(d, (uint16_t)i, 5, 4, F_RO, 250000);
+    }
     /* C00: rigidity */
     od_add(d, 0x2000, 0x05, 2, 0, 0);    /* C00.04 tuning mode: manual */
     od_add(d, 0x2000, 0x06, 2, 0, 12);   /* C00.05 stiffness level */

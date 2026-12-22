@@ -33,7 +33,7 @@ class Harness:
 
     # Motion routes need the at-the-machine flag; tests that check the refusal
     # pass at_machine=False.
-    AT_MACHINE = ("/api/tune", "/api/compare", "/api/head_to_head", "/api/test_move")
+    AT_MACHINE = ("/api/tune", "/api/compare", "/api/head_to_head", "/api/test_move", "/api/fast_capture")
 
     async def call(self, method, path, body=None, expect=200, token=True, at_machine=True, **kw):
         if at_machine and method == "POST" and path in self.AT_MACHINE and isinstance(body, dict):

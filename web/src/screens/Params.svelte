@@ -3,6 +3,7 @@
   import { live } from '../lib/live.svelte';
   import { dateTime, trim } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
+  import FastCapture from '../components/FastCapture.svelte';
   import type { Backup, ParamSchema, RigidityResult } from '../lib/types';
 
   const _props: { arg?: string } = $props();
@@ -22,6 +23,7 @@
   let restoreOpen = $state(false);
   let restoreError = $state('');
 
+  let fast = $state(false);
   let rigOpen = $state(false);
   let rigRunning = $state(false);
   let rigError = $state('');
@@ -56,7 +58,7 @@
       params = p.params; schema = p.schema; backups = b; edits = {};
     } catch (e) { loadError = msg(e); } finally { loading = false; }
   }
-  $effect(() => { if (live.connected && axis) load(axis); });
+  $effect(() => { if (live.connected && axis && !fast) load(axis); }); // no SDO reads during a capture
   // a finished tune run changes the gains: read them again
   $effect(() => { if (live.tuneDone && axis) load(axis); });
 
@@ -116,7 +118,7 @@
 <div class="page">
   <div class="page-head">
     <h1>Drive parameters</h1>
-    {#if live.connected}
+    {#if live.connected && !fast}
       <div class="seg" role="group" aria-label="Axis">
         {#each names as n}<button aria-pressed={axis === n} onclick={() => { axis = n; note = ''; }}>{n}</button>{/each}
       </div>
@@ -124,7 +126,10 @@
     {/if}
   </div>
 
-  {#if !live.connected}
+  {#if fast}
+    <!-- before the connected check: a capture reopens the bus twice -->
+    <FastCapture {axis} onclose={() => (fast = false)} />
+  {:else if !live.connected}
     <div class="empty"><p>Parameters are read from the drive, so a bus has to be connected.</p><a class="btn primary" href="#/connect">Go to Connect</a></div>
   {:else}
     {#if loadError}<p class="note error gap">{loadError}</p>{/if}
@@ -259,6 +264,9 @@
             <h2>Rigidity presets</h2>
             <p class="muted">Not needed for tuning. The A6-EC table is already measured and in docs/RIGIDITY.md. This re-reads it from the drive, for a new drive model or firmware. Nothing moves, and {axis} is put back afterwards.</p>
             <button class="btn" onclick={() => { rigError = ''; rigOpen = true; }} disabled={live.tuning}>Read out the presets</button>
+            <h2 class="next">Fast capture</h2>
+            <p class="muted">Minimum bus cycle of every drive, and one test move at 500 or 250 &micro;s to see vibration above 500 Hz. Not for tuning.</p>
+            <button class="btn" onclick={() => (fast = true)} disabled={live.tuning}>Fast capture</button>
           </details>
         {/if}
       </aside>
@@ -310,6 +318,7 @@
 <style>
   .dev summary { cursor: pointer; font-weight: 500; width: max-content; color: var(--ink-2); }
   .dev[open] summary { margin-bottom: 8px; }
+  .dev .next { margin-top: 18px; }
   .page { display: flex; flex-direction: column; overflow: hidden; }
   .gap { margin-bottom: 10px; }
   .rig { flex: 1; min-height: 0; display: flex; flex-direction: column; }

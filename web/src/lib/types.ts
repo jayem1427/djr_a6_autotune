@@ -84,6 +84,7 @@ export interface StateEvent {
   backend?: string; fallback?: boolean; fallback_reason?: string;
   bus: BusState; axes: AxisState[]; alarms?: DriveAlarm[];
   tune: { running: boolean; run_id: string; phase: string; axis: string };
+  fast_capture?: { axis: string; cycle_us: number } | null;
 }
 
 export interface Metrics { ferr_rms?: number; ferr_peak?: number; torque_peak_pct?: number; ms?: number; score?: number; [k: string]: number | undefined }
@@ -190,6 +191,18 @@ export interface HeadToHeadResult {
 
 export interface RigidityRow {
   mode: number; mode_label: string; level: number; values?: Record<string, number>; error?: string;
+}
+/** Cycle limits of one drive, 0x1C32 / 0x1C33 (djr_a6_autotune/fastcapture.py). null: not reported. */
+export interface DriveCycle {
+  slave: number; label: string; min_cycle_us: number | null; output_min_us: number | null; input_min_us: number | null;
+  sync_types: string[]; input_sync_types: string[];
+}
+export interface FastSignal { spectrum: Spectrum; peak: { freq_hz: number; amp: number; prominence: number } | null }
+export interface FastCaptureResult {
+  axis: string; unit: Unit; cycle_us: number; normal_cycle_us: number; nyquist_hz: number; normal_nyquist_hz: number;
+  signals: Record<'ferr_moving' | 'ferr_rest' | 'torque_moving' | 'torque_rest', FastSignal>;
+  stats: { cycles: number; jitter_us_max: number; jitter_us_rms: number; missed_frames: number | null; late_cycles: number | null };
+  drives: DriveCycle[]; simulated: boolean; created: string; files: string;
 }
 /** What the drive's rigidity presets set, read out level by level (djr_a6_autotune/rigidity.py). */
 export interface RigidityResult {
