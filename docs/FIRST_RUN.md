@@ -335,18 +335,15 @@ before running it again.
 1. **Compare, saved gain sets**, on X: "Before DJR" against the tune from
    stage 8. **Pass:** both measured in both orders, a verdict, and the drive
    ends on what it had before.
-2. **Motor datasheet.** Set up, each axis, Motor datasheet, press
-   "StepperOnline A6 400 W" (1.27 N·m, 0.59 × 10⁻⁴ kg·m²; the brake version is
-   0.60). Save the setup.
-3. **Head to head on X** (Compare, Tuning engines): `ladder`,
+2. **Head to head on X** (Compare, Tuning engines): `ladder`,
    `ladder_notch_limit`, `ladder_yaskawa_limits`. About 15 to 20 minutes.
    **Pass:** three tunes in History, a verdict that lists rest noise for
    each, drive back on its start.
-4. Same on **Y** (the axis whose 3 ms integral is past Yaskawa's critical
+3. Same on **Y** (the axis whose 3 ms integral is past Yaskawa's critical
    limit): add `ladder_critical_integral` as the third engine if you prefer.
-5. `serval_sweep` and `ladder_measured_inertia` are not in the list: they
+4. `serval_sweep` and `ladder_measured_inertia` are not in the list: they
    run on the simulator bench only ([ENGINES.md](ENGINES.md)).
-6. **Keep** the winner only after listening to it.
+5. **Keep** the winner only after listening to it.
 
 ## Optional: ganged axes (gantry)
 

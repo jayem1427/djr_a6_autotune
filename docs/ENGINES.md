@@ -154,10 +154,6 @@ inertia step now writes only a fit that is positive, at or above the bare
 rotor, strong against its residual and within 3 × of the drive's value;
 anything else is logged and skipped.
 
-The measured-inertia engine needs the motor's datasheet: Set up > axis >
-**Motor datasheet** (rated torque in N·m, rotor inertia in kg·m²). Without
-them it skips the step and runs as the plain ladder.
-
 ### What the bench says (simulator, 2026-12-08)
 
 - **The inertia measurement works on the simulator.** It found 111 % where

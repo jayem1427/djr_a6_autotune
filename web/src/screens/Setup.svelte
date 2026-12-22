@@ -474,18 +474,6 @@
               </label>
               <p class="small muted">Checked by this PC every cycle, on top of the drive's own (0x6065).</p>
             </details>
-            <details class="set">
-              <summary><span>Motor datasheet</span><span class="val num">{axis.motor_rated_torque_nm && axis.motor_rotor_inertia_kgm2 ? `${fmtv(axis.motor_rated_torque_nm)} N·m, ${axis.motor_rotor_inertia_kgm2} kg·m²` : 'not given'}</span></summary>
-              <div class="g3">
-                <label class="field"><span>Rated torque <span class="unit">N·m</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.motor_rated_torque_nm} placeholder="e.g. 2.39" /></label>
-                <label class="field"><span>Rotor inertia <span class="unit">kg·m²</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.motor_rotor_inertia_kgm2} placeholder="e.g. 0.000157" /></label>
-              </div>
-              <div class="row" style="gap: 14px">
-                <button class="link" onclick={() => { axis.motor_rated_torque_nm = 1.27; axis.motor_rotor_inertia_kgm2 = 0.000059; }}>StepperOnline A6 400 W (A6M60-400H2A1)</button>
-                <button class="link" onclick={() => { axis.motor_rated_torque_nm = 1.27; axis.motor_rotor_inertia_kgm2 = 0.00006; }}>same, with brake (H2B1)</button>
-              </div>
-              <p class="small muted">From the motor's datasheet. Only the inertia engine uses them.</p>
-            </details>
             <details class="set" open={!!follower}>
               <summary><span>Second drive (gantry)</span><span class="val">{follower ? `drive ${follower.slave}, ${follower.direction < 0 ? 'other way' : 'same way'}` : 'none'}</span></summary>
               <label class="field"><span>Second drive on this axis</span>
@@ -690,5 +678,4 @@
     .with-unit { gap: 4px; }
     .with-unit .unit { min-width: 0; font-size: 12.5px; }
   }
-  .link { border: 0; background: none; padding: 0; color: var(--blue); cursor: pointer; font: inherit; font-size: 15px; text-decoration: underline; text-underline-offset: 3px; }
 </style>
