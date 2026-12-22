@@ -52,7 +52,7 @@ def test_free_stroke_passes_the_travel_check_and_the_run_goes_on(make_bus):
     result = engine.run()
     assert result.status == "dry_run", result.reason
     ok = _events(engine, "sweep", "ok")
-    assert len(ok) == 1 and "test stroke is free" in ok[0]["message"]
+    assert len(ok) == 1 and "passed" in ok[0]["message"]
     assert set(ok[0]["data"]["legs"]) == {"out", "back"}
     # back where it started, so every stimulus begins at the same place
     assert abs(next(a.cmd_counts for a in bus.snapshot().axes) - origin) <= 1.0
@@ -68,7 +68,7 @@ def test_wall_inside_the_stroke_stops_the_run_before_anything_is_written(make_bu
     result = engine.run()
 
     assert result.status == "failed"
-    assert "travel check stopped" in result.reason and "hit something" in result.reason
+    assert "travel check stopped" in result.reason and "obstruction inside the test stroke" in result.reason
     assert "Nothing was changed" in result.reason
     assert engine._measure_count == 0  # not one fast move
     assert _drive_values(bus) == before  # gains and the 0x6065 window untouched
@@ -89,7 +89,7 @@ def test_a_tuned_drive_with_a_wall_is_caught_the_same_way(make_bus):
     wr16(bus, 0, 0x2001, 0x15, 1000)  # speed FF 100 %
     engine, axis, origin = _engine(bus, wall_at=2.0)
     result = engine.run()
-    assert result.status == "failed" and "hit something" in result.reason
+    assert result.status == "failed" and "obstruction inside the test stroke" in result.reason
     assert engine._measure_count == 0
 
 

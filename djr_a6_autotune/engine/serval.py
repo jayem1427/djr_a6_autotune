@@ -145,7 +145,7 @@ def inertia_fit_problem(fit: InertiaFit, ratio_pct: float, drive_pct: float) -> 
     if not all(math.isfinite(v) for v in (fit.torque_per_accel, fit.residual_pct, fit.condition, ratio_pct)):
         return "the fit is not a number"
     if fit.torque_per_accel <= 0:
-        return "the fit says torque falls as the axis accelerates, which cannot be"
+        return "fitted torque falls with acceleration"
     if ratio_pct < 0:
         return (f"the fit gives {ratio_pct:.0f} %: less inertia than the bare motor, "
                 "which cannot be")
@@ -267,39 +267,39 @@ class ServalSweepTuner(_KeepsCapture):
         key = "speed_gain_hz"
         start = dict(self._current)
         factory = {"pos_gain_rad_s": FACTORY_POS_GAIN_RAD_S, "integral_ms": FACTORY_INTEGRAL_MS}
-        self.journal.event("speed", "start", "serval sweep: factory position gain and integral, then "
-                           "speed gain over " + ", ".join(f"{g:g}" for g in self.cfg.sweep_speed_gains_hz) + " Hz")
+        self.journal.event("speed", "start", "serval sweep  factory Kp and Ti  "
+                           "speed gain " + ", ".join(f"{g:g}" for g in self.cfg.sweep_speed_gains_hz) + " Hz")
         best: Optional[Tuple[float, Measurement]] = None
         lo, hi = self._pmin(key), self._pmax(key)
         for i, gain in enumerate(sorted(self.cfg.sweep_speed_gains_hz)):
             self._check_cancel()
             gain = min(max(gain, lo), hi)
-            self._progress("speed", f"sweep step {i + 1}: {gain:g} Hz")
+            self._progress("speed", f"Speed gain {gain:g} Hz, sweep step {i + 1}")
             self._write_values("speed", {**factory, key: gain})
             m = yield from self._measure(f"sweep_{gain:g}hz")
             why = self._flag(m.label, m)
             if why:
-                self.journal.event("speed", "flagged", f"{gain:g} Hz flagged: {why}; sweep stops")
+                self.journal.event("speed", "flagged", f"{gain:g} Hz flagged: {why}; sweep ends", why=why)
                 break
             self.journal.event("speed", "clean", f"{gain:g} Hz clean ({m.summary(False)})")
             best = (gain, m)
         if best is None:
-            self.journal.event("speed", "none", "every step flagged: back to the starting gains")
+            self.journal.event("speed", "none", "every step flagged  original gains kept")
             self._write_values("speed", {k: start[k] for k in (key, *factory) if k in start})
             return ref
         gain, m = best
         self._write_values("speed", {**factory, key: gain})
-        self.journal.event("speed", "pick", f"highest clean step: {gain:g} Hz")
+        self.journal.event("speed", "pick", f"highest clean step {gain:g} Hz")
         self._update_best(m)
         return m
 
     def _phase_position(self, ref: Measurement) -> MeasureGen:
-        self.journal.event("position", "skip", "serval sweep tunes only the speed gain")
+        self.journal.event("position", "skip", "skipped, not part of the serval sweep")
         return ref
         yield  # noqa: unreachable - keeps this a generator
 
     def _phase_integral(self, ref: Measurement) -> MeasureGen:
-        self.journal.event("integral", "skip", "serval sweep tunes only the speed gain")
+        self.journal.event("integral", "skip", "skipped, not part of the serval sweep")
         return ref
         yield  # noqa: unreachable - keeps this a generator
 
@@ -317,29 +317,29 @@ class MeasuredInertiaTuner(_KeepsCapture):
         cfg = self.cfg
         key = "inertia_ratio_pct"
         if cfg.motor_rated_torque_nm <= 0 or cfg.motor_rotor_inertia_kgm2 <= 0:
-            self.journal.event("inertia", "skip", "motor rated torque and rotor inertia not given: "
-                               "C00.06 left as it is")
+            self.journal.event("inertia", "skip", "skipped, motor rated torque and rotor inertia not given  "
+                               "C00.06 unchanged")
             return ref
         if key not in self._current or getattr(self, "_last_capture", None) is None:
-            self.journal.event("inertia", "skip", "no C00.06 reading or no torque capture")
+            self.journal.event("inertia", "skip", "skipped, no C00.06 reading or no torque capture")
             return ref
         pos, tq, fs, ferr = self._last_capture
         try:
             fit = fit_inertia(pos, ferr, tq, fs)
         except ValueError as exc:
-            self.journal.event("inertia", "skip", f"could not fit: {exc}")
+            self.journal.event("inertia", "skip", f"skipped, fit failed: {exc}")
             return ref
         cpu = float(getattr(self.io, "cpu", 0.0) or 0.0)
         if cpu <= 0:
-            self.journal.event("inertia", "skip", "counts per unit unknown")
+            self.journal.event("inertia", "skip", "skipped, counts per unit unknown")
             return ref
         ratio = inertia_ratio_pct(fit, cfg.motor_rated_torque_nm, cfg.motor_rotor_inertia_kgm2,
                                   cpu, cfg.encoder_counts_per_rev)
         cur = self._current[key]
-        self._progress("inertia", f"measured load inertia {ratio:.0f} % (drive has {cur:g} %)")
+        self._progress("inertia", f"Load inertia {ratio:.0f} % measured, C00.06 {cur:g} %")
         self.journal.event(
-            "inertia", "fit", f"C00.06 measured {ratio:.0f} % (drive {cur:g} %), "
-            f"{fit.samples} samples, residual {fit.residual_pct:.2f} %, "
+            "inertia", "fit", f"measured {ratio:.0f} %  C00.06 {cur:g} %  "
+            f"{fit.samples} samples  residual {fit.residual_pct:.2f} %  "
             f"acceleration torque {fit.accel_torque_pct:.1f} %",
             torque_per_accel=fit.torque_per_accel, viscous=fit.viscous, coulomb=fit.coulomb,
             offset=fit.offset, condition=fit.condition, accel_torque_pct=fit.accel_torque_pct,
@@ -349,7 +349,7 @@ class MeasuredInertiaTuner(_KeepsCapture):
             # Never clamp a fit into range and write it: an out-of-range fit is a bad fit.
             self.journal.event(
                 "inertia", "reject",
-                "C00.06 left at " + f"{cur:g} %: " + (problem or f"the fit ({ratio:.0f} %) is outside the drive's range"),
+                "C00.06 unchanged at " + f"{cur:g} %: " + (problem or f"the fit ({ratio:.0f} %) is outside the drive's range"),
             )
             return ref
         target = round(ratio)
@@ -365,9 +365,9 @@ class MeasuredInertiaTuner(_KeepsCapture):
         elif self._too_loud(m):
             why = self._too_loud(m)
         elif ref.score > 0 and m.score > ref.score * (1.0 + self._improve_pct / 100.0):
-            why = f"score {m.score * 1000:.2f} worse than {ref.score * 1000:.2f} before"
+            why = f"score {m.score * 1000:.2f} > {ref.score * 1000:.2f} before"
         if why:
-            self.journal.event("inertia", "revert", f"C00.06 {target:.0f} %: {why}; back to {cur:g} %")
+            self.journal.event("inertia", "revert", f"C00.06 {target:.0f} % rejected: {why}")
             self._write_values("inertia", {key: cur})
             return ref
         self._update_best(m)

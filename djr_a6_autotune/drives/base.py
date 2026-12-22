@@ -472,8 +472,8 @@ def standard_cia402_params() -> List[ParamDef]:
             default=0.5,
             decimals=3,
             requires_disable=True,
-            help="Drive faults when the position error stays above this for "
-            "the 6066 time. DJR A6 Autotune widens it for a tuning run and restores it.",
+            help="Drive faults when the position error exceeds this for the 6066 time. "
+            "Widened during a tune run, then restored.",
         ),
         ParamDef(
             key="following_error_time_ms",
@@ -486,7 +486,7 @@ def standard_cia402_params() -> List[ParamDef]:
             max=1000,
             default=250,
             requires_disable=True,
-            help="How long the error must exceed the 6065 window before the drive faults.",
+            help="Time above the 6065 window before the drive faults.",
         ),
         ParamDef(
             key="max_torque_pct",
@@ -501,7 +501,6 @@ def standard_cia402_params() -> List[ParamDef]:
             default=300.0,
             decimals=1,
             requires_disable=True,
-            help="Torque limit in % of rated. The tuner sets its torque guard "
-            "to 80 % of this.",
+            help="Torque limit in % of rated. Torque guard of a tune run = 80 % of this value.",
         ),
     ]

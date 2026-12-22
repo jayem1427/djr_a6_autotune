@@ -141,7 +141,7 @@ def test_torque_guard_follows_the_drive_limit(rig):
     engine = r.engine("X")
     result = engine.run()
     assert engine._torque_guard == pytest.approx(8.0)  # 0.8 x 0x6072
-    assert result.status == "failed" and "rescue failed" in result.reason
+    assert result.status == "failed" and "baseline unstable after" in result.reason
     assert r.gain("X", "pos_gain_rad_s") == 30.0  # reverted
 
 
@@ -178,7 +178,7 @@ def test_vertical_axis_only_moves_up_first(rig):
     r.axes["Z"].travel_pos = 1.0  # no room above, plenty below
     r.axes["Z"].stimulus = {"stroke": 5.0}
     result = r.engine("Z", dry_run=True).run()
-    assert result.status == "failed" and "only moves up first" in result.reason
+    assert result.status == "failed" and "vertical axis: first move is up" in result.reason
     r.axes["Z"].vertical = False
     engine = r.engine("Z", dry_run=True)
     assert engine.run().status == "dry_run"

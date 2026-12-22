@@ -65,7 +65,7 @@ def test_a_sound_inertia_fit_is_accepted():
 @pytest.mark.parametrize(
     "fit,ratio,drive,word",
     [
-        (_fit(m=-0.004), -149.0, 100.0, "cannot be"),          # torque falls with acceleration
+        (_fit(m=-0.004), -149.0, 100.0, "falls with acceleration"),  # torque falls with acceleration
         (_fit(m=0.02), -49.0, 100.0, "cannot be"),             # the mill's Y: less than the bare rotor
         (_fit(m=0.0055, accel_peak=1200.0, residual=4.36), 60.0, 100.0, "poor"),  # the mill: 6.6 % against 4.36 %
         (_fit(m=0.001, accel_peak=1200.0, residual=0.05), 120.0, 100.0, "too gentle"),  # 1.2 % torque
@@ -106,7 +106,7 @@ def test_the_engine_writes_nothing_from_a_fit_like_the_mills(rig):
         serval.fit_inertia = serval_fit
     inertia = [e for e in engine.journal.events if e["phase"] == "inertia"]
     assert [e["kind"] for e in inertia] == ["fit", "reject"], inertia
-    assert "C00.06 left at" in inertia[-1]["message"]
+    assert "C00.06 unchanged at" in inertia[-1]["message"]
     assert not [w for w in r.bus.sdo_write_log if (w[1], w[2]) == (0x2000, 0x07)]  # C00.06
 
 

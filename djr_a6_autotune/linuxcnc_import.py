@@ -357,8 +357,8 @@ def _gang_same_letters(
             continue
         if lead.followers:
             warnings.append(
-                f"{axis.name}: a third joint on {letter}. Only two drives per axis are "
-                f"supported, so it is left as its own axis"
+                f"{axis.name}: a third joint on {letter}. Maximum two drives "
+                f"per axis, imported as its own axis"
             )
             out.append(axis)
             continue
@@ -369,7 +369,7 @@ def _gang_same_letters(
         if abs(axis.counts_per_unit - lead.counts_per_unit) > 1e-6 * lead.counts_per_unit:
             warnings.append(
                 f"{lead.name}: its two joints have different scales ({lead.counts_per_unit:g} and "
-                f"{axis.counts_per_unit:g}). Both drives must use the same one: fix it before arming"
+                f"{axis.counts_per_unit:g}). Both drives must use the same scale. Correct before arming"
             )
         lead.max_vel = min(lead.max_vel, axis.max_vel)
         lead.max_accel = min(lead.max_accel, axis.max_accel)
@@ -384,7 +384,7 @@ def _gang_same_letters(
             f"{lead.name}: two joints drive this axis (drives {lead.slave} and {axis.slave}): "
             f"imported as one axis with two drives, the second running "
             f"{'the same way' if same_way else 'the other way'}. Squaring stays with "
-            "LinuxCNC's homing. Check each side's direction with a tiny jog before anything fast"
+            "LinuxCNC's homing. Check each side's direction with a 0.1 mm jog before faster moves"
         )
     return out
 
@@ -505,7 +505,7 @@ def import_ini(ini_path: str) -> ImportResult:
             elif not in_hal:
                 warnings.append(
                     f"{name}: {scale_from} = {scale:g} is not referenced in HAL: "
-                    "check it is really the drive's counts per unit"
+                    "verify it is the drive's counts per unit"
                 )
         if not scale:
             in_hal = hal_scale(hal, joint, slave)
@@ -548,7 +548,7 @@ def import_ini(ini_path: str) -> ImportResult:
             warnings.append(
                 f"{name}: INI soft limits {lo:g}..{hi:g} are machine coordinates (after "
                 f"homing). DJR A6 Autotune does not home: travel is set to +/-{travel:g} {unit} "
-                "around the position where the axis is armed. Widen it if you have room."
+                "around the position where the axis is armed. Set the real clearance under Travel limits."
             )
 
         # --- limit inputs --------------------------------------------------
@@ -590,8 +590,8 @@ def import_ini(ini_path: str) -> ImportResult:
         vertical = letter == "Z"
         if vertical:
             warnings.append(
-                f"{name}: assumed to be a vertical (gravity-loaded) axis because it is "
-                "called Z: it only moves up first. Untick 'vertical' if that is wrong."
+                f"{name}: set to vertical (gravity-loaded) from its name: the first move is up only. "
+                "Clear 'vertical' if the axis is not."
             )
 
         axes.append(
@@ -623,7 +623,7 @@ def import_ini(ini_path: str) -> ImportResult:
     axes = _gang_same_letters(axes, letter_of, hints, warnings)
     slaves = [s for a in axes for s in [a.slave] + [f.slave for f in a.followers]]
     if len(set(slaves)) != len(slaves):
-        warnings.append("two joints map to the same drive: fix the slave numbers by hand")
+        warnings.append("two joints map to the same drive: correct the drive numbers by hand")
     setup = MachineSetup(
         name=_get(ini, "EMC", "MACHINE") or os.path.splitext(os.path.basename(ini_path))[0],
         interface="",
@@ -632,6 +632,6 @@ def import_ini(ini_path: str) -> ImportResult:
         source=ini_path,
     )
     warnings.append(
-        "choose the network interface the drives are on (the importer cannot know it)"
+        "network interface not in the INI, select it on the Connect screen"
     )
     return ImportResult(setup=setup, warnings=warnings, hints=hints)

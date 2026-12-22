@@ -35,7 +35,7 @@ def test_fast_capture_over_http(tmp_path, monkeypatch):
             drives = await (await client.get("/api/drive_cycles")).json()
             assert [d["min_cycle_us"] for d in drives] == [250, 250]
             body = {"axis": "X", "cycle_us": 250, "at_machine": True}
-            assert "at the machine" in (await post({**body, "at_machine": False}, 400))["error"]
+            assert "at-the-machine confirmation missing" in (await post({**body, "at_machine": False}, 400))["error"]
             await post({**body, "cycle_us": 100}, 400)
             await post({**body, "cycle_us": "250"}, 400)
             await post({**body, "axis": "Q"}, 404)

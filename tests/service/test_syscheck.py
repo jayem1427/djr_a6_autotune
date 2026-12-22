@@ -38,7 +38,7 @@ def test_source_install_without_capabilities(monkeypatch):
     assert out["install"] == "source" and out["worst"] == "fail" and not out["ok"]
     assert items["network"]["status"] == "fail"
     assert "setcap cap_net_raw,cap_net_admin+ep" in items["network"]["fix"]
-    assert "simulator works" in items["network"]["detail"]
+    assert "not for the simulator" in items["network"]["detail"]
     assert items["rt_sched"]["status"] == "warn" and items["memlock"]["status"] == "warn"
 
 

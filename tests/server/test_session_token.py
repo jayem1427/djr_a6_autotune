@@ -110,7 +110,7 @@ def test_motion_needs_at_machine(path, body):
             for flag in (None, False, "true", 1):
                 b = dict(body) if flag is None else {**body, "at_machine": flag}
                 err = await h.post(path, b, at_machine=False, expect=400)
-                assert "at the machine" in err["error"]
+                assert "at-the-machine confirmation missing" in err["error"]
             assert not (await h.get("/api/status"))["tune"]["running"]
     run(go())
 

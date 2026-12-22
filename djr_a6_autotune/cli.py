@@ -22,6 +22,7 @@ import argparse
 import json
 import sys
 import threading
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from .contracts import TuneRequest
@@ -61,7 +62,7 @@ def _parser() -> argparse.ArgumentParser:
     tune.add_argument("--dry-run", action="store_true",
                       help="measure the baseline only, write nothing")
     tune.add_argument("--sim", action="store_true", help="use the simulated machine")
-    tune.add_argument("--yes", action="store_true", help="do not ask before moving")
+    tune.add_argument("--yes", action="store_true", help="skip the confirmation before motion")
     tune.add_argument("--option", action="append", default=[], metavar="KEY=VALUE",
                       help="engine option override (repeatable)")
 
@@ -156,23 +157,13 @@ class _Printer:
     def __call__(self, event: Dict[str, Any]) -> None:
         kind = event.get("type")
         if kind == "tune.started":
-            print(f"run {event['run_id']}: about {event['estimate_s']} s at most")
-        elif kind == "tune.progress":
-            step = f" [{event['step']}/{event['of']}]" if event.get("step") and event.get("of") else ""
-            print(f"  {event['axis']:<4} {event['phase']:<11}{step} {event['message']}")
-        elif kind == "tune.measurement":
-            m = event["metrics"]
-            torque = m.get("torque_peak_pct")
-            print(
-                f"  {event['axis']:<4}   {event['label']:<24} {event['verdict']:<8} "
-                f"peak {m['ferr_peak']:.5f}  rms {m['ferr_rms']:.5f}  score {m['score']:.5f}"
-                + (f"  torque {torque:.0f}%" if torque is not None else "")
-                + (f"  ({event['why']})" if event.get("why") else "")
-            )
-        elif kind == "log" and event.get("level") in ("warn", "error"):
-            print(f"  {event['level'].upper()}: {event['message']}")
+            print(f"run {event['run_id']}  max {event['estimate_s']} s")
+        elif kind == "log":
+            stamp = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+            level = event.get("level", "info")
+            print(f"{stamp}  {level.upper() + '  ' if level in ('warn', 'error') else ''}{event['message']}")
         elif kind == "stop":
-            print(f"  STOP: {event['reason']}")
+            print(f"STOP  {event['reason']}")
         elif kind == "tune.finished":
             self.finished = event
             self.done.set()
@@ -209,9 +200,9 @@ def _cmd_tune(args: argparse.Namespace) -> int:
         print(f"connected to {state['interface']} ({'simulated' if state['sim'] else 'REAL DRIVES'})")
         if not state["sim"] and not args.yes:
             print(
-                "The axes below will be enabled where they stand and moved back and forth:\n  "
+                "Axes to be enabled and moved: "
                 + ", ".join(args.axis)
-                + "\nKeep a hand on the E-stop. Type 'yes' to continue: ",
+                + "\nPath clear and E-stop within reach required. Type 'yes' to start motion: ",
                 end="",
                 flush=True,
             )
@@ -228,18 +219,18 @@ def _cmd_tune(args: argparse.Namespace) -> int:
             while not printer.done.wait(0.2):
                 pass
         except KeyboardInterrupt:
-            print("\ncancelling: restoring the gains the drives started with...")
+            print("\ncancel: restoring original gains")
             service.cancel_tune()
             printer.done.wait(120.0)
         service.wait_tune(30.0)
         finished = printer.finished or {}
         print(f"\nresult: {str(finished.get('status', 'unknown')).upper()}")
         for name, summary in (finished.get("summary") or {}).items():
-            print(f"  {name}: {summary['status']} - {summary['reason']}")
+            print(f"  {name}  {summary['status']}  {summary['reason']}")
             before, after = summary.get("before", {}), summary.get("after", {})
             for key in sorted(k for k in after if k != "metrics"):
                 if before.get(key) != after.get(key):
-                    print(f"      {key}: {before.get(key)} -> {after.get(key)}")
+                    print(f"      {key}: {before.get(key)} → {after.get(key)}")
             for note in summary.get("notes", []):
                 print(f"      note: {note}")
         run_id = finished.get("run_id")
@@ -264,16 +255,16 @@ def _cmd_bus(args: argparse.Namespace) -> int:
     try:
         if args.action == "take":
             result = service.take_bus()
-            print("the bus is free" + (f" on {result['interface']}" if result.get("interface") else ""))
+            print("bus free" + (f"  {result['interface']}" if result.get("interface") else ""))
         elif args.action == "give":
             service.give_bus()
-            print("the bus is back with LinuxCNC's EtherCAT master: start LinuxCNC and home")
+            print("bus released to LinuxCNC's EtherCAT master. Next: start LinuxCNC, home all axes.")
         state = service.bus_handover()
         holder = {
-            "linuxcnc": "LinuxCNC is running and has the bus",
-            "master": "LinuxCNC is closed; its EtherCAT master still has the bus",
-            "free": "the bus is free for this app",
-            "app": "this app has the bus",
+            "linuxcnc": "bus in use by LinuxCNC (running)",
+            "master": "bus held by LinuxCNC's EtherCAT master (LinuxCNC closed)",
+            "free": "bus free",
+            "app": "bus in use by this app",
         }[state["holder"]]
         if args.action == "status":
             print(holder)

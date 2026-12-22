@@ -41,6 +41,7 @@ from typing import Any, Callable, Dict, Generator, List, Optional
 import numpy as np
 
 from ..contracts import MotionBus
+from ..runlog import item_of, small
 from .io import POST_S, PRE_S, StandaloneTuneIO, StartPointAbort, wait_play
 from .tuner import (
     MoveRequest,
@@ -312,8 +313,8 @@ class SimultaneousCoordinator:
                 engine.journal.event(
                     "measure",
                     "retry",
-                    f"round {self.rounds} void: {', '.join(culprits)} stopped the "
-                    f"shared move ({capture.abort_reason}); repeating {labels[axis]}",
+                    f"round {self.rounds} void  stopped by {', '.join(culprits)} "
+                    f"({capture.abort_reason})  repeating {item_of(labels[axis])}",
                 )
                 io.recover({"aborted": True})
                 continue
@@ -397,9 +398,9 @@ class SimultaneousCoordinator:
                         "before": track.hold_ref,
                         "after": rms,
                         "message": (
-                            f"cross-axis coupling: {axis} (holding, gains unchanged) "
-                            f"following error rms rose {track.hold_ref:.5f} -> {rms:.5f} "
-                            f"{io.unit} after {', '.join(suspects)} changed gains"
+                            f"{axis}  cross-axis coupling  holding  following error "
+                            f"{track.hold_ref * 1000:.2f} → {rms * 1000:.2f} {small(io.unit)} RMS  "
+                            f"after a gain change on {', '.join(suspects)}"
                         ),
                     }
                 )
@@ -429,10 +430,10 @@ class SimultaneousCoordinator:
                             "before": track.prev_score,
                             "after": m.score,
                             "message": (
-                                f"cross-axis coupling: {axis} score went "
-                                f"{track.prev_score:.5f} -> {m.score:.5f} with its own gains "
-                                f"unchanged ({'unstable: ' + m.unstable_why if m.unstable else f'beyond its {bar:.0f}% noise bar'}) "
-                                f"after {', '.join(suspects)} changed gains"
+                                f"{axis}  cross-axis coupling  own gains unchanged  score "
+                                f"{track.prev_score * 1000:.2f} → {m.score * 1000:.2f}  "
+                                f"{'unstable: ' + m.unstable_why if m.unstable else f'limit +{bar:.0f} %'}  "
+                                f"after a gain change on {', '.join(suspects)}"
                             ),
                         }
                     )
@@ -454,7 +455,7 @@ class SimultaneousCoordinator:
         except Exception as exc:  # noqa: BLE001
             for track in tuned:
                 track.member.engine.journal.event(
-                    "verify", "warning", f"final all-axes check could not run: {exc}"
+                    "verify", "warning", f"final all-axes check not run: {exc}"
                 )
             return
         capture = played["capture"]
@@ -486,15 +487,14 @@ class SimultaneousCoordinator:
                         "before": track.result.final_score,
                         "after": m.score,
                         "message": (
-                            f"WARNING: {axis} is not clean when all tuned axes move "
-                            f"together with the final gains: {m.unstable_why}. "
-                            "Check it before trusting this tune."
+                            f"{axis}  final all-axes check  failed  {m.unstable_why}  "
+                            "unstable when all tuned axes move together"
                         ),
                     }
                 )
             else:
                 track.result.notes.append(
-                    f"final all-axes check: stable (score {m.score:.5f} {io.unit})"
+                    f"Final all-axes check: stable, score {m.score * 1000:.2f}."
                 )
             try:
                 io.end_session()

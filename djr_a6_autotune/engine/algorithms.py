@@ -55,8 +55,8 @@ def factory_for(algo_id: str, bench: bool = False) -> Callable[..., Any]:
 register(
     DEFAULT,
     "Gain ladder",
-    "Brings speed feedforward up first, then raises each loop gain step by step until the "
-    "axis rings and settles a margin below. Places a notch on a clear resonance.",
+    "Speed feedforward first, then speed gain, Kp and Ti in steps until ringing. Final gains "
+    "are the margin below the first ringing gain. One notch on a clear resonance.",
     OneClickTuner,
 )
 
@@ -68,9 +68,8 @@ def _ladder_without_speed_ff(config: Any, io: Any, **kw: Any) -> OneClickTuner:
 
 register(
     "ladder_no_speed_ff",
-    "Gain ladder, speed feedforward left alone",
-    "The gain ladder without its speed feedforward steps: the drive's speed feedforward "
-    "stays exactly as it is. For judging what speed feedforward adds, on the Compare screen.",
+    "Gain ladder, speed feedforward unchanged",
+    "Gain ladder without the speed feedforward steps.",
     _ladder_without_speed_ff,
 )
 
@@ -82,10 +81,8 @@ def _ladder_vendor_integral(config: Any, io: Any, **kw: Any) -> OneClickTuner:
 
 register(
     "ladder_vendor_integral",
-    "Gain ladder, integral held to the vendor rule",
-    "The gain ladder, but the speed integral time is never taken below 4 / (2 pi x speed "
-    "gain), the stable-gain rule in servo vendors' manuals. Softer against load changes, "
-    "more margin. See docs/ALGORITHM.md.",
+    "Gain ladder, Ti ≥ 4 / (2π × speed gain)",
+    "Integral time floor from the stable-gain rule in servo vendors' manuals. See docs/ALGORITHM.md.",
     _ladder_vendor_integral,
 )
 
@@ -104,26 +101,23 @@ def _variant(**overrides: Any) -> Callable[..., OneClickTuner]:
 
 register(
     "ladder_critical_integral",
-    "Gain ladder, integral held to the critical limit",
-    "The gain ladder, but the speed integral time never goes below 1 / (2 pi x speed gain), "
-    "the limit Yaskawa says never to cross. Less strict than the stable rule; the mill's Y "
-    "axis tune is past it. See docs/ALGORITHM.md.",
+    "Gain ladder, Ti ≥ 1 / (2π × speed gain)",
+    "Integral time floor from Yaskawa's critical limit. See docs/ALGORITHM.md.",
     _variant(integral_floor_k=1.0),
 )
 
 register(
     "ladder_notch_limit",
-    "Gain ladder, notch kept 4 x above the speed gain",
-    "The gain ladder, but a notch is only placed where it stays more than four times above "
-    "the speed gain, Yaskawa's critical limit, and the speed gain stops there.",
+    "Gain ladder, notch ≥ 4 × speed gain",
+    "Yaskawa's critical limit for notch filters. The speed gain is capped at a quarter of the "
+    "notch frequency.",
     _variant(notch_speed_ratio=4.0),
 )
 
 register(
     "ladder_yaskawa_limits",
-    "Gain ladder inside Yaskawa's critical limits",
-    "Both of the above together: integral at or above 1 / (2 pi x speed gain), notch more "
-    "than four times above the speed gain.",
+    "Gain ladder, Yaskawa critical limits",
+    "Ti ≥ 1 / (2π × speed gain) and notch ≥ 4 × speed gain.",
     _variant(integral_floor_k=1.0, notch_speed_ratio=4.0),
 )
 
@@ -145,10 +139,10 @@ register(
 
 register(
     "ladder_measured_inertia",
-    "Gain ladder after measuring the inertia",
+    "Gain ladder with measured inertia",
     "From dderg/serval: fits the measured torque against the acceleration and sets C00.06 "
-    "from it before the gain ladder, when the fit is trustworthy. Needs the motor's rated "
-    "torque and rotor inertia; without them it is the plain ladder.",
+    "before the gain ladder when the fit passes its checks. Needs the motor's rated torque and "
+    "rotor inertia.",
     make_measured_inertia,
     bench_only=True,
 )

@@ -84,5 +84,5 @@ def test_replay_refuses_what_was_not_recorded(svc):
     svc.arm("X"); svc.arm("Y")
     with pytest.raises(RuntimeError, match="one axis at a time"):
         svc.start_tune(TuneRequest(axes=["X", "Y"], mode="simultaneous"))
-    with pytest.raises(RuntimeError, match="comparison was recorded"):
+    with pytest.raises(RuntimeError, match="No comparison in the recording"):
         svc.compare("X", ["current", "x"])

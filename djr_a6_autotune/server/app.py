@@ -60,16 +60,16 @@ TOKEN_HEADER = "X-DJR-Token"
 TOKEN_META = "djr-token"
 TOKEN_FREE = {
     # Anything may make the machine safer.
-    ("POST", "/api/stop"): "stops motion and switches the drives off",
-    ("POST", "/api/tune/cancel"): "stops a run",
+    ("POST", "/api/stop"): "stop",
+    ("POST", "/api/tune/cancel"): "cancel run",
     # The app's own record of a run. The next run still needs the token and the
     # at-the-machine tick, so a mark can never move anything by itself. On the
     # run in progress a mark lowers a gain: there it is refused without the token.
-    ("POST", "/api/runs/{id}/feedback"): "adds a mark to a run record",
-    ("DELETE", "/api/runs/{id}/feedback/{axis}/{step}"): "removes a mark from a run record",
+    ("POST", "/api/runs/{id}/feedback"): "mark added to a run",
+    ("DELETE", "/api/runs/{id}/feedback/{axis}/{step}"): "mark removed from a run",
     # Asks for something and does nothing. Accepting it needs the token and the
     # at-the-machine tick.
-    ("POST", "/api/proposals"): "adds a proposal for the person at the machine to read",
+    ("POST", "/api/proposals"): "proposal added",
 }
 # What a request marked as coming from the MCP server may reach, token or not.
 # The MCP server never asks for the token; this holds even if it had one.
@@ -457,8 +457,8 @@ def allowed_hosts_for(bound_host: str, extra: Optional[Sequence[str]] = None) ->
         if not names:
             raise ValueError(
                 f"listening on every address ({bound_host or 'all'}) needs --allowed-host "
-                "with the name or address the other PC will type (repeatable). This server "
-                "moves machines: it only answers the names it is told."
+                "with the host name or address used on the other PC (repeatable). "
+                "Requests to any other name are refused."
             )
         return set(LOOPBACK_HOSTS) | names
     out = {_host_only(bound)} | names
@@ -497,12 +497,12 @@ def _make_guard(bound_host: str, allowed_hosts: Optional[Sequence[str]] = None):
                 return _error("Not available over MCP. Use the app.", 403)
             log.info("via MCP: %s %s", request.method, request.path)
             if request.method != "GET":
-                request.app[_HUB].emit_log("info", f"via MCP: {MCP_SAID.get(key[1], key[1])}")
+                request.app[_HUB].emit_log("info", f"MCP  {MCP_SAID.get(key[1], key[1])}")
         if request.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
             if _route_key(request) not in TOKEN_FREE:
                 if not _has_token(request):
                     return _error(
-                        "Refused: this request does not come from the app's own page "
+                        "Refused: request not from the app's own page "
                         f"(missing or wrong {TOKEN_HEADER}). Reload the page.",
                         403,
                     )
@@ -713,7 +713,7 @@ async def jog(request):
     window = body.get("window")
     hub: EventHub = request.app[_HUB]
     if window is not None and not (isinstance(window, str) and hub.has_window(window)):
-        return _error("Not connected to this window. Reload the page.", 409)
+        return _error("This window is not connected to the server. Reload the page.", 409)
     axis = _axis(request)
     await _call(request, _svc(request).jog, axis, distance, speed)
     hub.jogs[axis] = window
@@ -846,8 +846,8 @@ async def head_to_head(request):
 def _require_at_machine(body: Any) -> None:
     if not isinstance(body, dict) or body.get("at_machine") is not True:
         raise BadRequest(
-            "Refused: confirm you are at the machine, the path is clear and you can reach "
-            'the E-stop (send "at_machine": true). Nothing moved.'
+            "Refused: at-the-machine confirmation missing (path clear, E-stop within reach; "
+            'send "at_machine": true). No motion.'
         )
 
 
@@ -884,7 +884,7 @@ def check_retune_tightens(req: TuneRequest) -> None:
         if isinstance(cap, (int, float)) and cap > 0 and value > cap + 1e-9:
             raise BadRequest(
                 f"re-tune: {key} = {value:g} is looser than the {req.profile} profile ({cap:g}). "
-                "A re-tune from feedback can only tighten."
+                "A re-tune can only tighten."
             )
 
 

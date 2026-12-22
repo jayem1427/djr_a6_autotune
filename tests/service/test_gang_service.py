@@ -251,7 +251,7 @@ def test_full_tune_ends_with_the_same_gains_on_both_sides(svc):
 
 def test_arm_refuses_a_gang_whose_drives_hold_different_gains(svc):
     wr16(svc._bus, 1, *SPEED_GAIN, rd16(svc._bus, 1, *SPEED_GAIN) + 50)
-    with pytest.raises(ServiceError, match="different gains.*Restore a backup or Undo"):
+    with pytest.raises(ServiceError, match="different gains.*Restore a backup"):
         svc.arm("X")
     assert not enabled(svc)[0] and not enabled(svc)[1]
 
@@ -264,7 +264,7 @@ def test_different_starting_gains_are_made_equal_first_and_undo_restores_both(sv
     run = _tune(svc, options={"max_steps_per_phase": 2})
     res = run["summary"]["X"]
     assert gains(svc, 0) == gains(svc, 1)
-    assert any("softer" in n for n in res["notes"])
+    assert any("lower set" in n for n in res["notes"])
     assert "pre_equalise" in res["backup_before"]
     svc.disarm("X")
     svc.restore_backup("X", res["backup_before"])
@@ -376,7 +376,7 @@ def test_a_stopped_run_puts_each_drive_back_on_its_own_starting_gains(svc):
     assert svc.wait_tune(120.0)
     run = svc.get_run(run_id)
     assert run["status"] in ("cancelled", "failed")
-    assert any("own starting gains" in n for n in run["summary"]["X"]["notes"]), run["summary"]["X"]["notes"]
+    assert any("their original gains" in n for n in run["summary"]["X"]["notes"]), run["summary"]["X"]["notes"]
     assert rd16(svc._bus, 0, *SPEED_GAIN) == 400
     assert rd16(svc._bus, 1, *SPEED_GAIN) == 250
     assert not enabled(svc)[0] and not enabled(svc)[1]
@@ -428,7 +428,7 @@ def test_a_run_that_keeps_nothing_after_equalising_restores_each_drive(svc, monk
     monkeypatch.setattr(OneClickTuner, "run", lambda self: OneClickResult("X", "no_change", "nothing better", None))
     run = _tune(svc)
     notes = run["summary"]["X"]["notes"]
-    assert any("own starting gains" in n for n in notes), notes
+    assert any("their original gains" in n for n in notes), notes
     assert rd16(svc._bus, 0, *SPEED_GAIN) == 400
     assert rd16(svc._bus, 1, *SPEED_GAIN) == 250
 

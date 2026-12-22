@@ -30,6 +30,8 @@ import numpy as np
 
 from .. import feedback
 from ..contracts import AxisSetup, Event, LimitInput, MachineSetup, TuneRequest
+from ..drives.a6ec import PROFILE as A6EC
+from ..runlog import RunLog, contour_line, line, param_ref, write_line
 
 # ---------------------------------------------------------------------------
 # Static demo data
@@ -76,11 +78,27 @@ GAIN_KEYS = {
 
 
 GAIN_TEXT = {
-    "speed_gain_hz": ("Speed gain", "Hz"),
-    "pos_gain_rad_s": ("Position gain", "rad/s"),
-    "integral_ms": ("Integral time", "ms"),
-    "torque_ff_pct": ("Torque feedforward", "%"),
+    "speed_gain_hz": ("speed gain", "Hz"),
+    "pos_gain_rad_s": ("Kp", "rad/s"),
+    "integral_ms": ("Ti", "ms"),
+    "torque_ff_pct": ("torque FF", "%"),
 }
+
+# the engine's own measurement labels
+LABELS = {
+    "speed_gain_hz": "speed_{:g}hz",
+    "pos_gain_rad_s": "pos_{:g}rads",
+    "integral_ms": "integral_{:g}ms",
+    "torque_ff_pct": "ff_{:g}pct",
+}
+
+
+def _code_ref(key: str) -> str:
+    """``C01.00`` -> ``C01.00 0x2001:01``, from the A6-EC profile."""
+    for pd in A6EC.params:
+        if pd.label.split(" ", 1)[0] == key:
+            return param_ref(pd.label, pd.index, pd.sub)
+    return key
 
 
 def _p(key, label, unit, lo, hi, group, writable=True, help=""):
@@ -89,32 +107,32 @@ def _p(key, label, unit, lo, hi, group, writable=True, help=""):
 
 
 A6_SCHEMA: List[Dict[str, Any]] = [
-    _p("C00.04", "Gain mode", "", 0, 2, "Loop gains", help="0 = manual. A tune run forces manual so the drive's own tuner cannot fight it."),
-    _p("C00.06", "Load inertia ratio", "%", 0, 12000, "Loop gains", help="Load inertia over rotor inertia. Scales every gain: set it first."),
-    _p("C01.00", "Position loop gain", "rad/s", 1, 2000, "Loop gains", help="Outer loop. The main lever on following error."),
-    _p("C01.01", "Speed loop gain", "Hz", 1, 2000, "Loop gains", help="Inner loop stiffness and damping."),
-    _p("C01.02", "Speed integral time", "ms", 0.15, 512, "Loop gains", help="Removes steady lag. Lower is stronger."),
-    _p("C01.03", "Torque filter", "Hz", 50, 5000, "Loop gains", help="Low-pass on the torque command. Speed gain is capped at a quarter of this."),
+    _p("C00.04", "Gain mode", "", 0, 2, "Loop gains", help="0 = manual. A tune run sets 0."),
+    _p("C00.06", "Load inertia ratio", "%", 0, 12000, "Loop gains", help="Load inertia / rotor inertia. Scales every gain. Set before tuning."),
+    _p("C01.00", "Position loop gain", "rad/s", 1, 2000, "Loop gains", help="Outer loop. Sets following error."),
+    _p("C01.01", "Speed loop gain", "Hz", 1, 2000, "Loop gains", help="Inner loop. Sets stiffness and damping."),
+    _p("C01.02", "Speed integral time", "ms", 0.15, 512, "Loop gains", help="Removes steady lag. Lower value = stronger action."),
+    _p("C01.03", "Torque filter", "Hz", 50, 5000, "Loop gains", help="Low-pass on the torque command. Speed gain cap = 0.25 × this value."),
     _p("C01.10", "Speed feedback filter", "Hz", 100, 5000, "Loop gains"),
     _p("C01.14", "Speed feedforward", "%", 0, 100, "Feedforward"),
     _p("C01.15", "Speed feedforward filter", "ms", 0, 64, "Feedforward"),
-    _p("C01.16", "Torque feedforward source", "", 0, 2, "Feedforward", help="0 = off, 1 = internal. The tuner never switches this on."),
+    _p("C01.16", "Torque feedforward source", "", 0, 2, "Feedforward", help="0 = off, 1 = internal. Not changed by a tune run."),
     _p("C01.17", "Torque feedforward", "%", 0, 200, "Feedforward"),
     _p("C01.18", "Torque feedforward filter", "ms", 0, 64, "Feedforward"),
-    _p("C01.30", "Adaptive notch mode", "", 0, 4, "Notch filters", help="0 = off. Leave off while tuning by hand."),
-    _p("C01.40", "Notch 1 frequency", "Hz", 50, 5000, "Notch filters", help="5000 Hz = notch disabled."),
+    _p("C01.30", "Adaptive notch mode", "", 0, 4, "Notch filters", help="0 = off. Keep at 0 during manual tuning."),
+    _p("C01.40", "Notch 1 frequency", "Hz", 50, 5000, "Notch filters", help="5000 Hz = off."),
     _p("C01.41", "Notch 1 width", "", 0, 20, "Notch filters"),
     _p("C01.42", "Notch 1 depth", "", 0, 99, "Notch filters"),
     _p("C01.43", "Notch 2 frequency", "Hz", 50, 5000, "Notch filters"),
     _p("C01.44", "Notch 2 width", "", 0, 20, "Notch filters"),
     _p("C01.45", "Notch 2 depth", "", 0, 99, "Notch filters"),
-    _p("C01.46", "Notch 3 frequency", "Hz", 50, 5000, "Notch filters", help="The tuner places this one."),
+    _p("C01.46", "Notch 3 frequency", "Hz", 50, 5000, "Notch filters", help="Set by a tune run."),
     _p("C01.47", "Notch 3 width", "", 0, 20, "Notch filters"),
     _p("C01.48", "Notch 3 depth", "", 0, 99, "Notch filters"),
-    _p("0x6072", "Torque limit", "%", 0, 300, "Protection", help="Percent of rated torque. The tuner's torque guard is 80 % of this."),
-    _p("0x6065", "Following error window", "counts", 0, 1073741824, "Protection", help="The drive faults (Er47.0) when exceeded for the time below."),
+    _p("0x6072", "Torque limit", "%", 0, 300, "Protection", help="Of rated torque. Torque guard of a tune run = 80 % of this value."),
+    _p("0x6065", "Following error window", "counts", 0, 1073741824, "Protection", help="Fault Er47.0 when exceeded for the following error time."),
     _p("0x6066", "Following error time", "ms", 0, 65535, "Protection"),
-    _p("C13.10", "Store SDO writes in EEPROM", "", 0, 1, "EtherCAT", help="1 = every write survives a power cycle. Undo by restoring a backup."),
+    _p("C13.10", "Store SDO writes in EEPROM", "", 0, 1, "EtherCAT", help="1 = writes persist across a power cycle."),
     _p("C13.04", "Sync loss count", "", 0, 65535, "EtherCAT", writable=False),
     _p("C13.09", "Invalid frame count", "", 0, 65535, "EtherCAT", writable=False),
     _p("C13.12", "IRQ loss count", "", 0, 65535, "EtherCAT", writable=False),
@@ -484,11 +502,11 @@ class DemoService:
             if self._connected:
                 raise RuntimeError("Already connected. Disconnect first.")
             if not setup.interface:
-                raise ValueError("Pick a network interface before connecting")
+                raise ValueError("No network interface selected")
             if setup.interface not in [i["name"] for i in self._interface_list()]:
                 raise ValueError(f"No network interface named {setup.interface}")
             if setup.interface == "enp4s0":
-                raise RuntimeError("No slaves answered on enp4s0. Check the cable and drive power.")
+                raise RuntimeError("No slaves on enp4s0. Check the cable and the drive power.")
             if not setup.axes:
                 setup = copy.deepcopy(setup)
                 setup.axes = self._default_setup().axes
@@ -503,7 +521,7 @@ class DemoService:
             self._stop_latched = False
             self._stop_reason = ""
             self._connected = True
-        self._log("info", f"Connected to {setup.interface}: {len(setup.axes)} drives in OP")
+        self._log("info", line("bus", "connected", setup.interface, f"{setup.cycle_us:g} µs", *(f"{a.name} = drive {a.slave}" for a in setup.axes)))
 
     def disconnect(self) -> None:
         self.cancel_tune()
@@ -514,7 +532,7 @@ class DemoService:
             self._stop_latched = False
             self._stop_reason = ""
         if was:
-            self._log("info", "Disconnected. Drives disabled.")
+            self._log("info", "bus  disconnected  drives off")
 
     def status(self) -> Dict[str, Any]:
         with self._lock:
@@ -572,10 +590,10 @@ class DemoService:
             raise ValueError("Axis names must be unique")
         slaves = [a.slave for a in setup.axes]
         if len(set(slaves)) != len(slaves):
-            raise ValueError("Two axes point at the same drive")
+            raise ValueError("One drive is assigned to two axes")
         for a in setup.axes:
             if not a.name.strip():
-                raise ValueError("Every axis needs a name")
+                raise ValueError("Axis name missing")
             if a.counts_per_unit <= 0:
                 raise ValueError(f"{a.name}: scale must be greater than zero")
             if a.travel_neg < 0 or a.travel_pos < 0:
@@ -594,9 +612,9 @@ class DemoService:
             if a.vertical and a.travel_neg > 5:
                 warnings.append(f"{a.name}: vertical axis with {a.travel_neg:g} {a.unit} of downward travel. Check the clearance below the tool.")
             if a.ferr_trip > (1.0 if a.unit == "mm" else 5.0):
-                warnings.append(f"{a.name}: following error trip {a.ferr_trip:g} {a.unit} is wide. The drive's own window (0x6065) still applies.")
+                warnings.append(f"{a.name}: following error trip {a.ferr_trip:g} {a.unit} is wide. The drive's own window (0x6065) also applies.")
             if a.unit == "mm" and a.max_vel > 600:
-                warnings.append(f"{a.name}: max velocity {a.max_vel:g} mm/s is {a.max_vel * 0.06:.0f} m/min. Check this is right.")
+                warnings.append(f"{a.name}: max velocity {a.max_vel:g} mm/s is {a.max_vel * 0.06:.0f} m/min")
         with self._lock:
             self._setup = copy.deepcopy(setup)
             for a in setup.axes:
@@ -620,15 +638,15 @@ class DemoService:
     def import_linuxcnc(self, ini_path: str) -> MachineSetup:
         path = (ini_path or "").strip()
         if not path:
-            raise ValueError("Give the path of a LinuxCNC INI file")
+            raise ValueError("INI file path missing")
         if not path.lower().endswith(".ini"):
             raise ValueError(f"{path} is not an INI file")
         setup = default_setup()
         setup.name = path.replace("\\", "/").split("/")[-1].rsplit(".", 1)[0]
         setup.source = path
         setup.axes[0].travel_neg, setup.axes[0].travel_pos = 10.0, 60.0
-        self._log("warn", "Import: [JOINT_3] has no limit input in HAL. A is left without one.")
-        self._log("warn", "Import: Y and Z home switches share one input. It was not imported as a limit.")
+        self._log("warn", "import  [JOINT_3] has no limit input in HAL. A: no limit input set.")
+        self._log("warn", "import  Y and Z home switches share one input, not imported as a limit")
         return setup
 
     # -- manual control ----------------------------------------------------
@@ -644,7 +662,7 @@ class DemoService:
             ax.origin = ax.pos
             ax.cmd = ax.pos
             ax.error = ""
-        self._log("info", f"{axis} armed. Origin set at the current position.")
+        self._log("info", line(axis, "armed", f"drive {self._axes[axis].setup.slave}", "origin at current position"))
 
     def disarm(self, axis: str) -> None:
         with self._lock:
@@ -655,7 +673,7 @@ class DemoService:
             ax.target = None
             ax.busy = False
             ax.vel = 0.0
-        self._log("info", f"{axis} disarmed.")
+        self._log("info", line(axis, "disarmed", f"drive {self._axes[axis].setup.slave}"))
 
     def jog(self, axis: str, distance: float, speed: Optional[float] = None) -> None:
         with self._lock:
@@ -668,7 +686,7 @@ class DemoService:
             if self._tune["running"]:
                 raise RuntimeError("A tune run is in progress")
             if not math.isfinite(distance) or distance == 0:
-                raise ValueError("Jog distance must be a non-zero number")
+                raise ValueError("Jog distance must be a number other than 0")
             base = ax.target if ax.target is not None else ax.cmd
             target = base + distance
             lo, hi = ax.origin - s.travel_neg, ax.origin + s.travel_pos
@@ -693,11 +711,11 @@ class DemoService:
             ax.target = None
             ax.busy = False
             ax.vel = 0.0
-        self._log("warn", f"axis {axis} jog stopped: its window closed")
+        self._log("warn", f"{axis}  jog stopped  its window closed")
 
     def last_window_closed(self) -> None:
         if self._tune["running"]:
-            self._log("warn", "Last window closed. The run continues.")
+            self._log("warn", "window  last one closed  the run continues")
 
     def stop(self) -> None:
         self._latch_stop("user stop")
@@ -716,7 +734,7 @@ class DemoService:
         self._cancel.set()
         if not already:
             self._emit({"type": "stop", "reason": reason, "t": self._now()})
-            self._log("warn", f"Stop latched: {reason}")
+            self._log("warn", line("stop", "latched", reason, "drives off"))
 
     def clear_stop(self) -> None:
         self.clear_latch()
@@ -733,7 +751,7 @@ class DemoService:
                     pass  # a 'both' switch still held: allowed to clear, jog off it
             self._stop_latched = False
             self._stop_reason = ""
-        self._log("info", "Stop cleared.")
+        self._log("info", "stop  cleared")
 
     def reset_faults(self) -> None:
         """Like the real service: reset every drive in alarm that is off."""
@@ -744,7 +762,7 @@ class DemoService:
             for n in reset:
                 self._axes[n].fault = False
         for n in reset:
-            self._log("info", f"Axis {n}: alarm reset.")
+            self._log("info", line("alarm", "reset", f"drive {self._axes[n].setup.slave}", f"axis {n}"))
 
     # -- demo-only hooks (not part of contracts.Service) -------------------
 
@@ -753,7 +771,7 @@ class DemoService:
         with self._lock:
             ax = self._axis(axis)
             if not 0 <= bit < len(ax.forced_di):
-                raise ValueError(f"Input bit {bit} does not exist on this drive")
+                raise ValueError(f"No input bit {bit} on this drive")
             ax.forced_di[bit] = bool(active)
 
     def demo_jitter_spike(self, us: float = 180.0) -> None:
@@ -798,7 +816,7 @@ class DemoService:
             if self._tune["running"]:
                 raise RuntimeError("A tune run is in progress")
             if not values:
-                raise ValueError("Nothing to write")
+                raise ValueError("No values to write")
             for key, val in values.items():
                 s = schema.get(key)
                 if s is None:
@@ -810,9 +828,12 @@ class DemoService:
                 if val < s["min"] or val > s["max"]:
                     raise ValueError(f"{key}: {val:g} is outside {s['min']:g} to {s['max']:g} {s['unit']}".rstrip())
             bid = self._add_backup(axis, "Before manual write (" + ", ".join(sorted(values)) + ")")
+            old = dict(self._params[axis])
             self._params[axis].update(values)
             params = dict(self._params[axis])
-        self._log("info", f"{axis}: wrote {len(values)} parameter(s). Backup {bid}.")
+        slave = self._axes[axis].setup.slave
+        for key, val in values.items():
+            self._log("info", write_line(axis, slave, _code_ref(key), old[key], float(val), schema[key]["unit"]))
         return {"params": params, "backup_id": bid}
 
     def list_backups(self, axis: str) -> List[Dict[str, Any]]:
@@ -847,7 +868,7 @@ class DemoService:
         """The demo has no files to read: it makes two plausible presets from the path's name."""
         path = (path or "").strip()
         if not path:
-            raise ValueError("Give the path of a preset file or folder")
+            raise ValueError("Preset file or folder path missing")
         out = []
         with self._lock:
             self._axis(axis)
@@ -860,7 +881,7 @@ class DemoService:
                 self._backups[axis].append({"id": bid, "created": datetime.now().replace(microsecond=0).isoformat(),
                                             "label": name, "params": params})
                 out.append({"id": bid, "created": self._backups[axis][-1]["created"], "label": name})
-        self._log("info", f"{axis}: imported {len(out)} presets from {path}.")
+        self._log("info", f"{axis}  presets imported  {len(out)}  {path}")
         return out
 
     def compare(self, axis: str, candidates: List[str], repeats: int = 3,
@@ -878,7 +899,7 @@ class DemoService:
         for cid in candidates:
             if cid != "current" and cid not in labels:
                 raise KeyError(f"No backup {cid} for {axis}")
-            cands.append({"id": cid, "label": "On the drive now" if cid == "current" else labels[cid]})
+            cands.append({"id": cid, "label": "On the drive" if cid == "current" else labels[cid]})
 
         def snapshot(label: str) -> str:
             with self._lock:
@@ -899,7 +920,7 @@ class DemoService:
             result["files"] = ""
         finally:
             self._emit({"type": "compare.progress", "axis": axis, "message": "", "step": 0, "of": 0})
-        self._log("info", f"{axis}: compare finished. {result['reason']}")
+        self._log("info", f"{axis}  compare  finished  {result['reason']}")
         return result
 
     def head_to_head(self, axis: str, contenders: Any, repeats: int = 3) -> Dict[str, Any]:
@@ -933,7 +954,7 @@ class DemoService:
                 for key in ("C01.00", "C01.01"):
                     if key in p:
                         p[key] = round(p[key] * k, 1)
-            self._emit({"type": "h2h.progress", "axis": axis, "message": f"{c['label']}: tuned (demo)", "step": 0, "of": 1})
+            self._emit({"type": "h2h.progress", "axis": axis, "message": f"{c['label']}, tuned (demo)", "step": 0, "of": 1})
             return {"status": "improved", "message": "demo: gains scaled, no motion", "run_id": ""}
 
         def progress(label: str, step: int, of: int) -> None:
@@ -944,7 +965,7 @@ class DemoService:
                                       lambda ids, n: self.compare(axis, ids, n, reference=ids[0]), progress=progress)
         finally:
             self._emit({"type": "h2h.progress", "axis": axis, "message": "", "step": 0, "of": 0})
-        self._log("info", f"{axis}: head to head finished. {result['error'] or result['winner'] or 'no clear winner'}")
+        self._log("info", line(axis, "engine compare", "finished", result["error"] or (f"lowest score {result['winner']}" if result["winner"] else "no clear winner")))
         return result
 
     def rigidity_readout(self, axis: str) -> Dict[str, Any]:
@@ -956,7 +977,7 @@ class DemoService:
             if self._tune["running"]:
                 raise RuntimeError("A tune run is in progress")
             if ax.armed:
-                raise RuntimeError(f"Disarm {axis} first: the readout must not run with the motor powered")
+                raise RuntimeError(f"{axis} is armed. The rigidity readout runs with the motor off: disarm {axis} first")
             bid = self._add_backup(axis, "Before rigidity readout")
             now = dict(self._params[axis])
         keys = ["C01.00", "C01.01", "C01.02", "C01.03"]
@@ -977,7 +998,7 @@ class DemoService:
                 rows.append({"mode": 1 if mode == "Standard" else 2, "mode_label": mode, "level": level, "values": values})
         self._emit({"type": "rigidity.progress", "axis": axis, "message": "", "step": 0, "of": 0})
         all_keys = keys + second
-        self._log("info", f"{axis}: rigidity readout finished. Drive restored.")
+        self._log("info", f"{axis}  rigidity readout  finished  drive restored")
         return {
             "axis": axis, "mode_key": "C00.04", "level_key": "C00.05", "levels": levels,
             "modes": ["Standard", "Positioning"], "keys": all_keys,
@@ -1002,7 +1023,7 @@ class DemoService:
             bid = self._add_backup(axis, f"Before restore of {found['label']}")
             self._params[axis] = dict(found["params"])
             params = dict(self._params[axis])
-        self._log("info", f"{axis}: restored backup {backup_id}.")
+        self._log("info", line(axis, "backup restored", f"drive {self._axes[axis].setup.slave}", backup_id))
         return {"params": params, "backup_id": bid}
 
     # -- tuning ------------------------------------------------------------
@@ -1013,7 +1034,7 @@ class DemoService:
 
     def _tune_request(self, req: TuneRequest) -> None:
         if not req.axes:
-            raise ValueError("Choose at least one axis to tune")
+            raise ValueError("No axis selected")
         if req.mode not in ("sequential", "simultaneous", "interpolation"):
             raise ValueError(f"Unknown mode {req.mode}")
         if req.mode == "interpolation":
@@ -1106,7 +1127,7 @@ class DemoService:
                 with self._lock:
                     self._tune.update(phase="contour", axis=pair_name)
                 emit({"type": "tune.progress", "axis": pair_name, "phase": "contour",
-                      "message": f"{move.meta['name']} at {move.meta['feed']:.3g} mm/s, {i} of {len(plan['moves'])}",
+                      "message": f"{move.meta['name']} {move.meta['feed']:.3g} mm/s, move {i} of {len(plan['moves'])}",
                       "step": i, "of": len(plan["moves"])})
                 time.sleep(min(0.3, self._step_s))
                 pre = int(round(0.1 / dt))
@@ -1122,12 +1143,13 @@ class DemoService:
                 res["index"] = i
                 results.append(res)
                 if not move.meta.get("creep"):
+                    emit({"type": "log", "level": "info", "message": contour_line(pair_name, res)})
                     emit({"type": "tune.contour", "axis": pair_name, "result": res})
             scored = [r for r in results if r.get("scored")]
             report = contour.contour_report(scored, axes=list(req.axes)) if scored else None
         except Exception as exc:  # noqa: BLE001
             status, error = "failed", str(exc)
-        summary = {pair_name: {"status": status, "reason": error or "Measured. Nothing was written to a drive.", "contour": report}}
+        summary = {pair_name: {"status": status, "reason": error or "Measured. Nothing written to the drives.", "contour": report}}
         run = {
             "run_id": run_id, "started": started.isoformat(),
             "finished": datetime.now().replace(microsecond=0).isoformat(),
@@ -1184,7 +1206,7 @@ class DemoService:
     def _live_guard(self, run_id: str, source: str) -> bool:
         live = self._tune["running"] and self._tune["run_id"] == run_id
         if live and source != "ui":
-            raise RuntimeError("this run is in progress: its steps can be marked only in the app")
+            raise RuntimeError("Run in progress: its steps can be marked only in the app")
         return live
 
     def add_feedback(self, run_id: str, mark: Dict[str, Any], source: str = "ui") -> List[Dict[str, Any]]:
@@ -1200,7 +1222,7 @@ class DemoService:
                     cap = found["options"].get(option)
                     if cap is not None and cap < held.get(key, math.inf):
                         held[key] = cap
-                        self._log("info", f"{clean['axis']}: step {clean['step']} marked: {name.lower()} held at {cap:.4g} {unit} or less")
+                        self._log("info", line(clean["axis"], f"step {clean['step']} marked", f"{name.lower()} limit {cap:.4g} {unit}"))
             run["feedback"] = feedback.put_mark(run.get("feedback") or [], clean)
             return list(run["feedback"])
 
@@ -1245,7 +1267,7 @@ class DemoService:
 
     def test_move(self, axes: List[str]) -> Dict[str, Any]:
         if not axes:
-            raise ValueError("Choose at least one axis")
+            raise ValueError("No axis selected")
         with self._lock:
             if self._stop_latched:
                 raise RuntimeError(f"Stop is latched ({self._stop_reason}). Clear it first.")
@@ -1295,6 +1317,7 @@ class DemoService:
         gains = self._gains_of(axis)
         start_gains = dict(gains)
         notes: List[str] = []
+        settled = False
 
         def progress(phase, message, step=0, of=0):
             return {"type": "tune.progress", "axis": axis, "phase": phase, "message": message, "step": step, "of": of}
@@ -1304,31 +1327,55 @@ class DemoService:
             m["type"] = "tune.measurement"
             return m
 
-        def log(level, message):
-            return {"type": "log", "level": level, "message": f"{axis}: {message}"}
+        out: List[Dict[str, Any]] = []
+        log = RunLog(axis, lambda level, text: out.append({"type": "log", "level": level, "message": text}), setup.slave, unit=setup.unit)
+
+        def said():
+            """The log lines written since the last call."""
+            lines, out[:] = list(out), []
+            return lines
+
+        def note(phase, *fields, level="info"):
+            out.append({"type": "log", "level": level, "message": line(axis, phase, *fields)})
+            return said()
+
+        def wrote(key, old, new):
+            """The write line of one gain. A dry run writes nothing."""
+            if req.dry_run or old == new:
+                return []
+            unit = GAIN_TEXT[key][1] if key in GAIN_TEXT else "Hz"
+            return note("write", f"drive {setup.slave}", _code_ref(GAIN_KEYS[key]), f"{old:g} → {new:g} {unit}")
+
+        def result(m, state="", why=""):
+            log.measured(m)
+            log.flush(state, why)
+            return said()
 
         # preflight
-        yield progress("preflight", "Checking the drive is in CSP and the stroke fits the travel window", 1, 2)
-        yield log("info", "drive torque limit 0x6072 = 80.0 % -> guard 64.0 %")
-        yield progress("preflight", "Parameters read. Backup saved before any write", 2, 2)
+        yield progress("preflight", "opmode, torque limit, stroke", 1, 2)
+        yield from note("preflight", "drive ready", "opmode 8 (CSP)", "0x6072 torque limit 80 %", "guard 64 %")
+        yield progress("preflight", "parameters, backup", 2, 2)
+        if not req.dry_run and self._run_backups.get(axis):
+            yield from note("baseline", "backup saved", self._run_backups[axis])
 
         # baseline
-        yield progress("baseline", "Warm-up move (not scored)", 0, repeats)
-        yield measure("baseline_warmup")
+        yield progress("baseline", "warm-up, not scored", 0, repeats)
+        m = measure("warmup_1")
+        yield m
+        yield from result(m)
         base = []
         for i in range(repeats):
-            yield progress("baseline", f"Baseline move {i + 1} of {repeats}", i + 1, repeats)
+            yield progress("baseline", f"move {i + 1} of {repeats}", i + 1, repeats)
             m = measure(f"baseline_{i + 1}")
             base.append(m)
             yield m
+            yield from result(m)
         scores = [m["metrics"]["score"] for m in base]
         best_score = float(np.mean(scores))
         spread = float(np.std(scores) / (best_score + 1e-12))
         bar = min(0.15, max(0.03, 2 * spread))
         before = {"gains": dict(start_gains), "metrics": {k: round(float(np.mean([m["metrics"][k] for m in base])), 6) for k in base[0]["metrics"]}}
-        yield log("info", f"baseline score {best_score * 1000:.2f}, run-to-run spread {spread * 100:.1f} % -> improvement bar {bar * 100:.0f} %")
-
-        counters: Dict[str, int] = {}
+        yield from note("baseline", f"score {best_score * 1000:.2f}", f"spread {spread * 100:.1f} %", f"improvement limit {bar * 100:.0f} %")
 
         held = self._live_held.get(axis, {})  # ceilings from marks during the run
 
@@ -1340,26 +1387,30 @@ class DemoService:
         def ladder(phase, key, factor, cap, max_steps=8, lower=False):
             """Step one gain until it rings, stops helping, or hits the cap."""
             nonlocal best_score
-            best = gains[key]
-            first = counters.get(phase, 0)
+            best = on_drive = gains[key]
             ring_at = None
             ring_meas = None
             stale = 0
+            name, unit = GAIN_TEXT[key]
+            title = "position gain" if key == "pos_gain_rad_s" else name
+            yield from note(title, f"start {best:g} {unit}", f"{'floor' if lower else 'cap'} {cap:g} {unit}", f"step ×{factor:g}")
             for i in range(1, max_steps + 1):
                 cap = cap if lower else min(cap, held.get(key, math.inf))
                 cand = gains[key] * factor
                 if (not lower and cand > cap) or (lower and cand < cap):
-                    yield log("info", f"{phase}: profile cap {cap:g} reached")
+                    yield from note(title, "floor reached" if lower else "cap reached")
                     break
                 trial = dict(gains, **{key: round(cand, 2)})
-                name, unit = GAIN_TEXT[key]
-                yield progress(phase, f"{name} from {gains[key]:g} to {trial[key]:g} {unit}", i, max_steps)
-                counters[phase] = first + i
-                m = measure(f"{phase}_{first + i}", trial)
+                yield progress(phase, f"{name} {gains[key]:g} → {trial[key]:g} {unit}", i, max_steps)
+                yield from wrote(key, gains[key], trial[key])
+                on_drive = trial[key]
+                m = measure(LABELS[key].format(trial[key]), trial)
                 yield m
                 if m["verdict"] != "stable":
+                    yield from result(m, "rejected")
                     ring_at, ring_meas = trial[key], m
                     break
+                yield from result(m, "accepted")
                 gains[key] = trial[key]
                 if m["metrics"]["score"] < best_score * (1 - bar):
                     best_score = m["metrics"]["score"]
@@ -1368,100 +1419,123 @@ class DemoService:
                 else:
                     stale += 1
                     if stale >= 2:
-                        yield log("info", f"{phase}: no longer improving, keeping {best:g}")
+                        yield from note(title, f"no improvement over {bar * 100:.0f} % in 2 steps")
                         break
             if ring_at is None:
                 gains[key] = best
             keep_held()
             best = gains[key] if ring_at is None else best
+            if ring_at is None:
+                yield from wrote(key, on_drive, gains[key])
             return best, ring_at, ring_meas
 
         # speed feedforward: the demo drive is modelled with it already at 100 %
         if use_ff:
-            yield progress("speed_ff", "Speed feedforward is already at 100 % on this drive: nothing to do", 0, 0)
+            yield progress("speed_ff", "100 % already set", 0, 0)
+            yield from note("speed FF", "skipped", "100 % already set")
 
         # speed
         best, ring_at, ring_meas = yield from ladder("speed", "speed_gain_hz", prof["step"], prof["speed_cap"])
         if ring_at is not None and use_notch and ring_meas["resonance"] and 40 <= ring_meas["resonance"]["freq_hz"] <= 500 \
                 and ring_meas["verdict"] == "ringing":
             f = ring_meas["resonance"]["freq_hz"]
-            yield progress("notch", f"Resonance at {f:g} Hz. Placing notch 3 there and retrying", 1, 1)
+            yield progress("notch", f"notch 3 at {f:g} Hz", 1, 1)
+            yield from wrote("notch3_hz", gains.get("notch3_hz", 5000.0), f)
             trial = dict(gains, speed_gain_hz=ring_at, notch3_hz=f)
-            m = measure("notch_1", trial)
+            m = measure(f"speed_{ring_at:g}hz_notched", trial)
             yield m
             if m["verdict"] == "stable":
+                yield from result(m, "accepted")
                 gains.update(speed_gain_hz=ring_at, notch3_hz=f)
-                notes.append(f"Notch 3 placed at {f:g} Hz")
+                notes.append(f"notch 3 at {f:g} Hz")
                 if m["metrics"]["score"] < best_score:
                     best_score = m["metrics"]["score"]
                 best, ring_at, ring_meas = yield from ladder("speed", "speed_gain_hz", prof["step"], prof["speed_cap"], 4)
                 if ring_at is None:
                     best = gains["speed_gain_hz"]
             else:
-                yield log("warn", "notch did not help, removed")
+                yield from result(m, "rejected")
+                yield from wrote("notch3_hz", f, gains.get("notch3_hz", 5000.0))
         if ring_at is not None:
             settle = round(ring_at * margin, 1)
-            kind = "whined (high frequency)" if ring_meas["verdict"] == "hf" else "rang"
-            yield progress("speed", f"{kind.capitalize()} at {ring_at:g} Hz. Settling at {margin:g} x = {settle:g} Hz", 0, 0)
+            kind = "HF noise" if ring_meas["verdict"] == "hf" else "ringing"
+            yield progress("speed", f"speed gain {ring_at:g} → {settle:g} Hz, margin {margin:g}", 0, 0)
+            yield from wrote("speed_gain_hz", ring_at, settle)
             gains["speed_gain_hz"] = settle
-            m = measure("speed_settle")
+            m = measure(f"speed_margin_{settle:g}hz")
             yield m
-            notes.append(f"Speed gain {kind} at {ring_at:g} Hz, settled at {gains['speed_gain_hz']:g} Hz")
+            yield from result(m, "accepted")
+            notes.append(f"speed gain: {kind} at {ring_at:g} Hz, set to {gains['speed_gain_hz']:g} Hz")
+            settled = True
             best_score = min(best_score, m["metrics"]["score"])
 
         # position
         best, ring_at, ring_meas = yield from ladder("position", "pos_gain_rad_s", 1.2, prof["pos_cap"])
         if ring_at is not None:
             settle = round(ring_at * margin, 1)
-            yield progress("position", f"Rang at {ring_at:g} rad/s. Settling at {settle:g} rad/s", 0, 0)
+            yield progress("position", f"Kp {ring_at:g} → {settle:g} rad/s, margin {margin:g}", 0, 0)
+            yield from wrote("pos_gain_rad_s", ring_at, settle)
             gains["pos_gain_rad_s"] = settle
-            yield measure("position_settle")
-            notes.append(f"Position gain rang at {ring_at:g} rad/s, settled at {settle:g} rad/s")
+            m = measure(f"pos_margin_{settle:g}rads")
+            yield m
+            yield from result(m, "accepted")
+            notes.append(f"Kp: ringing at {ring_at:g} rad/s, set to {settle:g} rad/s")
+            settled = True
 
         # integral
         if gains["integral_ms"] > prof["ti_floor"]:
             yield from ladder("integral", "integral_ms", 0.75, prof["ti_floor"], 4, lower=True)
         else:
-            yield progress("integral", f"Integral already at the profile floor ({prof['ti_floor']:g} ms)", 0, 0)
+            yield progress("integral", f"at the floor, {prof['ti_floor']:g} ms", 0, 0)
+            yield from note("integral", "skipped", f"at the floor {prof['ti_floor']:g} ms")
 
         # feedforward
         if not use_ff:
-            yield progress("feedforward", "Skipped (switched off in the options)", 0, 0)
+            yield progress("feedforward", "off in options", 0, 0)
+            yield from note("feedforward", "skipped", "off in options")
         elif self._params[axis].get("C01.16", 0) == 0:
-            yield progress("feedforward", "Skipped: torque feedforward source (C01.16) is off on this drive", 0, 0)
-            notes.append("Feedforward skipped: source is off on the drive")
+            yield progress("feedforward", "torque FF source C01.16 is 0", 0, 0)
+            yield from note("feedforward", "skipped", "torque FF source C01.16 is 0")
+            notes.append("feedforward skipped, torque FF source C01.16 is 0")
         else:
             yield from ladder("feedforward", "torque_ff_pct", 1.15, 200.0, 3)
 
         # verify
         keep_held()
-        yield progress("verify", "Measuring the final gains, then 1 s at standstill", 1, 1)
+        yield progress("verify", "final gains, then 1 s at rest", 1, 1)
         final = measure("verify")
         yield final
+        yield from result(final)
         if final["verdict"] != "stable":
-            gains["speed_gain_hz"] = round(gains["speed_gain_hz"] * 0.75, 1)
-            yield progress("verify", "Not clean. Backing off speed gain 25 % and checking again", 1, 1)
+            was = gains["speed_gain_hz"]
+            gains["speed_gain_hz"] = round(was * 0.75, 1)
+            yield progress("verify", f"speed gain {was:g} → {gains['speed_gain_hz']:g} Hz", 1, 1)
+            yield from wrote("speed_gain_hz", was, gains["speed_gain_hz"])
             final = measure("verify_backoff")
             yield final
+            yield from result(final)
 
         # finalize
         after = {"gains": dict(gains), "metrics": final["metrics"]}
         gain_pct = (1 - after["metrics"]["score"] / before["metrics"]["score"]) * 100
         if final["verdict"] != "stable":
             status = "failed"
-            notes.append("Final check failed. Original gains restored")
+            reason = "final check unstable, original gains restored"
         elif gain_pct >= bar * 100:
             status = "improved"
-            notes.append(f"Score improved {gain_pct:.0f} %")
-        elif any("settled" in n for n in notes):
+            reason = f"score {-gain_pct:+.1f} %"
+        elif settled:
             status = "margin_limited"
-            notes.append("Already at the stability margin. Gains set to the margin, score about the same")
+            reason = f"at the stability margin, score {-gain_pct:+.1f} %"
         else:
             status = "no_change"
-            notes.append("No step beat the improvement bar")
+            reason = "no step above the improvement limit"
+        notes.append(reason)
         if req.dry_run:
-            notes.append("Dry run: nothing was written to the drive")
-        yield progress("finalize", "Dry run: nothing written" if req.dry_run else "Gains written and stored by the drive", 1, 1)
+            notes.append("dry run, nothing written")
+        yield progress("finalize", "nothing written" if req.dry_run else "gains stored on the drive", 1, 1)
+        yield from note("end", "dry run" if req.dry_run else status.replace("_", " "), reason, "nothing written" if req.dry_run else "",
+                        level="warn" if status == "failed" else "info")
         summary[axis] = {"before": before, "after": after, "notes": notes, "status": status,
                          "backup_before": None if req.dry_run else self._run_backups.get(axis)}
 
@@ -1560,11 +1634,12 @@ class DemoService:
                                               "after": {"gains": self._gains_of(name), "metrics": {}},
                                               "notes": [], "status": status})
                     summary[name]["notes"] = [
-                        (f"Stopped: {reason}. " if stopped else "Cancelled. ") + "Original gains restored"
+                        (f"stopped, {reason}, " if stopped else "cancelled, ") + "original gains restored"
                     ]
                     summary[name]["after"] = copy.deepcopy(summary[name]["before"])
                     summary[name]["status"] = status
-                emit({"type": "log", "level": "warn", "message": "Run cancelled. Original gains restored on every axis."})
+                for name in req.axes:
+                    emit({"type": "log", "level": "warn", "message": line(name, "end", status, "original gains restored")})
             else:
                 sts = [summary[n]["status"] for n in req.axes]
                 if req.dry_run:
@@ -1585,7 +1660,7 @@ class DemoService:
         except Exception as exc:  # pragma: no cover - demo safety net
             error = str(exc)
             status = "failed"
-            emit({"type": "log", "level": "error", "message": f"Run failed: {exc}"})
+            emit({"type": "log", "level": "error", "message": line("run", "failed", exc)})
         finally:
             finished = {"type": "tune.finished", "status": status, "summary": summary}
             if error:

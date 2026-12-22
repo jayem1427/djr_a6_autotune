@@ -198,16 +198,16 @@ def test_a_feedforward_step_that_makes_the_axis_loud_at_rest_is_refused(rig):
     ref = _m(10.0, 0.3)
     verdict, text = engine._speed_ff_verdict(_m(5.0, 2.8), ref, allowed_overshoot=1.0)
     assert verdict == "loud", text
-    assert "standstill" in text
+    assert "torque noise at rest" in text
     assert engine._speed_ff_verdict(_m(5.0, 0.6), ref, allowed_overshoot=1.0)[0] == "accept"
 
 
-def test_feedforward_verdict_says_better_or_worse_in_words(rig):
-    """The mill log read 'error while moving -19.5%': worse, but it looked like less error."""
+def test_feedforward_verdict_gives_the_score_change_with_its_sign(rig):
+    """A higher score is worse and reads with a plus: the mill log once had it as -19.5%."""
     r = rig("X")
     engine = r.engine("X")
     verdict, text = engine._speed_ff_verdict(_m(11.95, None), _m(10.0, None), allowed_overshoot=1.0)
     assert verdict == "stall"
-    assert "19.5% worse" in text
+    assert "score while moving +19.5 %" in text
     verdict, text = engine._speed_ff_verdict(_m(8.0, None), _m(10.0, None), allowed_overshoot=1.0)
-    assert verdict == "accept" and "20.0% better" in text
+    assert verdict == "accept" and "score while moving -20.0 %" in text

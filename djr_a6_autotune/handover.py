@@ -66,7 +66,7 @@ def _command(verb: str) -> List[str]:
         return [path, verb]
     sudo = shutil.which("sudo")
     if not sudo:
-        raise HandoverError("sudo is not installed: run the helper as root yourself: " + f"{path} {verb}")
+        raise HandoverError("sudo is not installed. Run the helper as root: " + f"{path} {verb}")
     return [sudo, "-n", path, verb]
 
 
@@ -100,7 +100,7 @@ def run(verb: str, timeout: float = 60.0) -> Dict[str, str]:
         if "password is required" in err or "not allowed" in err or "may not run" in err:
             raise HandoverError(
                 "sudo will not run the handover helper without a password. " + SETUP_HINT
-                + " You also have to be in the app's group (`djr-a6-autotune` with the package, "
+                + " Membership of the app's group is also required (`djr-a6-autotune` with the package, "
                 "`realtime` with a source install)."
             )
         raise HandoverError(err.splitlines()[-1] if err else f"the handover helper failed (exit {proc.returncode})")

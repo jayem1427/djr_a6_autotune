@@ -26,13 +26,13 @@ READ_DELAY_S = 0.3  # wait this long before reading the codes of a fault that is
 
 
 def fault_words(codes: Optional[FaultCode]) -> str:
-    """A fault in a few words: "EtherCAT sync lost (code 0x8700, A6 code 0x0C11)"."""
+    """Code and name of a fault: "0x8700 EtherCAT sync lost, A6 code 0x0C11"."""
     if codes is None or codes.code is None:
         return "fault code unreadable, see the drive's display"
-    text = f"{codes.name or 'unknown fault'} (code 0x{codes.code:04X}"
+    text = f"0x{codes.code:04X} {codes.name or 'unknown fault'}"
     if codes.vendor_code:
         text += f", {codes.vendor_label} 0x{codes.vendor_code:04X}"
-    return text + ")"
+    return text
 
 
 def stop_slave(snap: BusSnapshot) -> Optional[int]:
@@ -81,7 +81,7 @@ class _Alarm:
         }
 
     def sentence(self) -> str:
-        return f"Drive {self.slave} ({self.label}) is in alarm: {fault_words(self.codes)}."
+        return f"alarm  drive {self.slave}  {self.label}  {fault_words(self.codes)}"
 
 
 class DriveAlarms:
@@ -144,7 +144,7 @@ class DriveAlarms:
                     del self._live[slave]
                     e.cleared = True
                     if e.shown and not e.reset_by_app:
-                        log.append(("info", f"Drive {slave} ({e.label}): the alarm cleared by itself."))
+                        log.append(("info", f"alarm  cleared by the drive  drive {slave}  {e.label}"))
                 if new_stop and slave == culprit:
                     # Only the fault seen when the stop first shows is its cause.
                     if e is None:

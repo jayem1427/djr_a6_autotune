@@ -72,18 +72,18 @@ def _core_items() -> List[Dict[str, str]]:
         return [
             _item(
                 "core", "Real-time core", "fail",
-                f"Not available ({exc}). Only the built-in Python simulator works.",
+                f"Not available ({exc}). Python simulator only.",
                 "Install the package again, or build from source: core/build.sh",
             )
         ]
     out = [_item("core", "Real-time core", "ok", version)]
     if ethercat:
-        out.append(_item("ethercat", "EtherCAT support", "ok", "Built in."))
+        out.append(_item("ethercat", "EtherCAT support", "ok", "Built in"))
     else:
         out.append(
             _item(
                 "ethercat", "EtherCAT support", "fail",
-                "This is a simulator-only build. It cannot talk to real drives.",
+                "Simulator-only build, no real drives.",
                 "Install the package, or run packaging/install.sh without --sim-only",
             )
         )
@@ -108,28 +108,28 @@ def _linux_items(
     # raw socket + promiscuous mode
     net = root or (_has(caps, CAP_NET_RAW) and _has(caps, CAP_NET_ADMIN))
     if net:
-        out.append(_item("network", "Open the EtherCAT port", "ok", "Allowed."))
+        out.append(_item("network", "EtherCAT port access", "ok", "Allowed."))
     elif kind == "package" and state == "not-member":
         out.append(
             _item(
-                "network", "Open the EtherCAT port", "fail",
-                f"You are not in the {group} group. Needed for real drives; the simulator works without.",
+                "network", "EtherCAT port access", "fail",
+                f"User not in the {group} group. Required for real drives, not for the simulator.",
                 f"sudo adduser {_user()} {group}    # then start the app again, no log out needed",
             )
         )
     elif kind == "package":
         out.append(
             _item(
-                "network", "Open the EtherCAT port", "fail",
-                "The launcher has lost its capabilities. Needed for real drives; the simulator works without.",
+                "network", "EtherCAT port access", "fail",
+                "Launcher capabilities missing. Required for real drives, not for the simulator.",
                 f"sudo setcap {ALL_CAPS}+p {PACKAGE_LAUNCHER}    # then start the app again",
             )
         )
     else:
         out.append(
             _item(
-                "network", "Open the EtherCAT port", "fail",
-                "This Python may not open a raw socket. Needed for real drives; the simulator works without.",
+                "network", "EtherCAT port access", "fail",
+                "Raw sockets not permitted for this Python. Required for real drives, not for the simulator.",
                 f"sudo setcap cap_net_raw,cap_net_admin+ep {os.path.realpath(sys.executable)}    # then start the app again",
             )
         )
@@ -149,20 +149,20 @@ def _linux_items(
         _item("rt_sched", "Real-time priority", "ok", "Allowed.")
         if sched
         else _item("rt_sched", "Real-time priority", "warn",
-                   "Not allowed. The 1 ms loop runs with normal scheduling and the jitter is worse.", fix)
+                   "Not permitted. The 1 ms loop runs at normal priority with more jitter.", fix)
     )
     out.append(
         _item("memlock", "Locked memory", "ok", "Allowed.")
         if lock
         else _item("memlock", "Locked memory", "warn",
-                   "Not allowed. A page fault can delay the 1 ms loop.", fix)
+                   "Not permitted. A page fault can delay the 1 ms loop.", fix)
     )
 
     out.append(
         _item("kernel", "Real-time kernel", "ok", f"PREEMPT_RT ({platform.release()}).")
         if realtime_kernel()
         else _item("kernel", "Real-time kernel", "warn",
-                   f"{platform.release()} is not a PREEMPT_RT kernel. It works; expect more jitter.",
+                   f"{platform.release()} is not a PREEMPT_RT kernel. Usable, with more jitter.",
                    "Debian: sudo apt install linux-image-rt-amd64, then reboot")
     )
 
@@ -170,12 +170,12 @@ def _linux_items(
     if handover.igh_configured():
         if handover.installed():
             out.append(_item("handover", "Bus handover helper", "ok",
-                             "Installed: Take the bus and Give back to LinuxCNC work from the app."))
+                             "Installed. Take bus and Release bus available in the app."))
         else:
             out.append(
                 _item(
                     "handover", "Bus handover helper", "warn",
-                    "Not installed. Without it, stop LinuxCNC's EtherCAT master by hand before connecting.",
+                    "Not installed. LinuxCNC's EtherCAT master must be stopped by hand before connecting.",
                     "Install the .deb package, or: packaging/install.sh --steps",
                 )
             )
@@ -183,7 +183,7 @@ def _linux_items(
     if found:
         out.append(
             _item("bus", "EtherCAT port", "warn",
-                  "In use: " + "; ".join(found) + ". Close LinuxCNC, then press Take the bus.")
+                  "In use: " + "; ".join(found) + ". Close LinuxCNC, then Take bus.")
         )
     else:
         out.append(_item("bus", "EtherCAT port", "ok", "No other EtherCAT master is running."))
@@ -238,9 +238,9 @@ def check(
                   "https://npcap.com")
         )
     if importlib.util.find_spec("webview") is not None:
-        items.append(_item("window", "App window", "ok", "pywebview is installed."))
+        items.append(_item("window", "App window", "ok", "pywebview installed"))
     else:
-        items.append(_item("window", "App window", "ok", "pywebview is not installed: the app opens in your browser."))
+        items.append(_item("window", "App window", "ok", "pywebview not installed, the app opens in a browser."))
     worst = max((i["status"] for i in items), key=lambda s: ORDER[s], default="ok")
     return {
         "version": __version__,

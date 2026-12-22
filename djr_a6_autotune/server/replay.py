@@ -9,7 +9,7 @@ from .replay_service import ReplayService
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="DJR A6 Autotune UI replaying tuning runs recorded on a real mill. Nothing moves.")
+    ap = argparse.ArgumentParser(description="DJR A6 Autotune replaying runs recorded on a mill. No motion.")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-window", action="store_true", help="do not open a window or browser tab")

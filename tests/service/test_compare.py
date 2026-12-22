@@ -108,7 +108,7 @@ def test_the_balanced_y_set_that_rang_cannot_win():
     assert rows["balanced"]["too_loud"] and not rows["yaskawa"]["too_loud"]
     assert out["reference_noise_pct"] == pytest.approx(0.30)
     assert out["noise_limit_pct"] == pytest.approx(0.9)
-    assert "Balanced follows closest but is refused" in out["reason"]
+    assert "Balanced has the lowest score but is rejected" in out["reason"]
     assert len(recorded) == 4 * 2 * 3  # every scored move was handed out to be saved
 
 
@@ -129,7 +129,7 @@ def test_noise_gate_off_and_unknown_reference_still_pick_by_score():
     rows = [{"id": "a", "label": "A", "verdict": "stable", "spread": 0.0, "metrics": {"score": 1.0}},
             {"id": "b", "label": "B", "verdict": "stable", "spread": 0.0, "metrics": {"score": 5.0}}]
     out = decide(rows, None)
-    assert out["winner"] == "a" and "not judged" in out["reason"]
+    assert out["winner"] == "a" and "not scored" in out["reason"]
 
 
 def test_a_reference_that_is_not_a_candidate_is_refused():

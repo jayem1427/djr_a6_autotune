@@ -37,7 +37,7 @@ def test_axes_start_on_the_same_cycle_and_all_improve(rig):
     assert co.round_log[0]["labels"] == {"X": "warmup_1", "Y": "warmup_1"}
     # the final all-axes check ran and was clean
     assert co.round_log[-1]["labels"] == {"X": "final_check", "Y": "final_check"}
-    assert all("final all-axes check: stable" in " ".join(res.notes) for res in results.values())
+    assert all("Final all-axes check: stable" in " ".join(res.notes) for res in results.values())
     assert co.coupling == []
 
 

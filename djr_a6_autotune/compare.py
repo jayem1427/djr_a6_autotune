@@ -96,8 +96,8 @@ def decide(
         r["too_loud"] = ""
         if limit is not None and noise is not None and noise > limit + 1e-9:
             r["too_loud"] = (
-                f"torque noise at standstill {noise:.2f} % against {reference_noise_pct:.2f} % "
-                f"for the quietest set (limit {limit:.2f} %)"
+                f"torque noise at rest {noise:.2f} %, limit {limit:.2f} %, "
+                f"reference {reference_noise_pct:.2f} %"
             )
             loud.append(r)
     out = _pick([r for r in rows if not r["too_loud"]], len(rows))
@@ -107,13 +107,13 @@ def decide(
     best_by_score = min(scored, key=lambda r: r["metrics"]["score"], default=None)
     if best_by_score is not None and best_by_score["too_loud"]:
         out["reason"] = (
-            f"{best_by_score['label']} follows closest but is refused: {best_by_score['too_loud']}. "
-            "It would likely ring or hiss. " + out["reason"]
+            f"{best_by_score['label']} has the lowest score but is rejected: {best_by_score['too_loud']}. "
+            + out["reason"]
         )
     elif loud:
-        out["reason"] += " Refused as too noisy at standstill: " + ", ".join(r["label"] for r in loud) + "."
+        out["reason"] += " Rejected for torque noise at rest: " + ", ".join(r["label"] for r in loud) + "."
     if limit is None:
-        out["reason"] += " Noise at standstill was not judged (no reading)."
+        out["reason"] += " Torque noise at rest: no reading, not scored."
     return out
 
 
@@ -121,22 +121,22 @@ def _pick(rows: List[Dict[str, Any]], total: int) -> Dict[str, Any]:
     ok = [r for r in rows if r["verdict"] == "stable" and r["metrics"].get("score") is not None]
     if not ok:
         return {"winner": None, "clear": False,
-                "reason": "No candidate stayed stable and quiet through every move."}
+                "reason": "No gain set was stable and within the noise limit in every move."}
     ok.sort(key=lambda r: r["metrics"]["score"])
     best = ok[0]
     if len(ok) == 1:
         others = total - 1
         return {"winner": best["id"], "clear": others > 0,
-                "reason": "The only one that stayed stable and quiet." if others else "Only one candidate was measured."}
+                "reason": "Only gain set stable and within the noise limit." if others else "One gain set measured."}
     second = ok[1]
     gap = second["metrics"]["score"] - best["metrics"]["score"]
     noise = best["spread"] + second["spread"]
     pct = 100.0 * gap / second["metrics"]["score"] if second["metrics"]["score"] else 0.0
     if gap > noise and pct >= 3.0:
         return {"winner": best["id"], "clear": True,
-                "reason": f"Score {pct:.0f} % lower than the next best, more than the move-to-move scatter."}
+                "reason": f"Score {pct:.0f} % below the next set, outside the move-to-move scatter."}
     return {"winner": best["id"], "clear": False,
-            "reason": "Too close to call: the difference is within the move-to-move scatter."}
+            "reason": "No clear winner: difference within the move-to-move scatter."}
 
 
 def run_compare(
@@ -163,7 +163,7 @@ def run_compare(
     if not 1 <= repeats <= 10:
         raise ValueError("repeats must be between 1 and 10")
     if not 2 <= len(candidates) <= MAX_CANDIDATES:
-        raise ValueError(f"choose 2 to {MAX_CANDIDATES} gain sets to compare")
+        raise ValueError(f"select 2 to {MAX_CANDIDATES} gain sets")
     if len({c["id"] for c in candidates}) != len(candidates):
         raise ValueError("a gain set is listed twice")
     ids = [c["id"] for c in candidates]
@@ -186,18 +186,18 @@ def run_compare(
             # The drive still has its starting gains: how loud is it at rest?
             for i in range(REFERENCE_MOVES):
                 step += 1
-                progress(f"Gains at the start: noise reference, move {i + 1} of {REFERENCE_MOVES}", step, total)
+                progress(f"Original gains, noise reference, move {i + 1} of {REFERENCE_MOVES}", step, total)
                 m = measure()
                 start_moves.append(m)
-                record("start", "Gains at the start", len(start_moves), m)
+                record("start", "Original gains", len(start_moves), m)
         for cand in order:
             restore(real[cand["id"]])
             step += 1
-            progress(f"{cand['label']}: warm-up move", step, total)
+            progress(f"{cand['label']}, warm-up", step, total)
             measure()  # unscored: the first move after a gain change carries a transient
             for i in range(repeats):
                 step += 1
-                progress(f"{cand['label']}: move {i + 1} of {repeats}", step, total)
+                progress(f"{cand['label']}, move {i + 1} of {repeats}", step, total)
                 m = measure()
                 moves[cand["id"]].append(m)
                 last[cand["id"]] = m
@@ -209,11 +209,11 @@ def run_compare(
             restore(start_id)
         except Exception as exc:  # noqa: BLE001
             raise RuntimeError(
-                f"compare ended but the starting gains could not be put back ({exc}). "
+                f"compare ended, original gains NOT restored ({exc}). "
                 f"Restore the backup {start_id!r} on the Drive parameters screen."
             ) from exc
     if error and not any(moves.values()):
-        raise RuntimeError(f"compare stopped: {error} The drive has the gains it started with.")
+        raise RuntimeError(f"compare stopped: {error} Original gains restored.")
 
     rows = []
     for cand in candidates:
@@ -233,7 +233,7 @@ def run_compare(
         r.setdefault("too_loud", "")
     measured = [r for r in rows if r["n"]]
     verdict = decide(measured, ref_noise, noise_ratio, noise_floor_pct) if len(measured) == len(rows) else {
-        "winner": None, "clear": False, "reason": "Not every candidate was measured.",
+        "winner": None, "clear": False, "reason": "Not every gain set was measured.",
         "noise_limit_pct": noise_limit(ref_noise, noise_ratio, noise_floor_pct), "reference_noise_pct": ref_noise}
     verdict["start_noise_pct"] = (_mean([m.get("metrics", {}).get("rest_noise_pct") for m in start_moves])
                                   if reference is None else

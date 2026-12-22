@@ -61,6 +61,7 @@ from .engine.simultaneous import Member, SimultaneousCoordinator
 from .engine.tracking import rest_torque_noise
 from .engine.trajectory import scurve_move
 from .engine.tuner import Measurement, OneClickResult, OneClickTuner
+from .runlog import RunLog, contour_line, line, param_ref, write_line
 
 SIM_PREFIX = "sim://"
 BusFactory = Callable[[], MotionBus]
@@ -308,10 +309,10 @@ def validate_setup(setup: MachineSetup) -> List[str]:
                     f"{span:g} mm travel window"
                 )
             if a.racking_limit > 2.0:
-                warnings.append(where + f"racking limit {a.racking_limit:g} mm is large for a gantry frame")
+                warnings.append(where + f"racking limit {a.racking_limit:g} mm is above 2 mm")
             warnings.append(
                 where + "ganged with drive " + ", ".join(str(f.slave) for f in a.followers)
-                + ": check each side's direction with a tiny jog before anything fast"
+                + ": check each side's direction with a 0.1 mm jog before faster moves"
             )
         for inp in a.limit_inputs:
             if not 0 <= inp.bit < 32:
@@ -333,7 +334,7 @@ def validate_setup(setup: MachineSetup) -> List[str]:
         if a.vertical:
             warnings.append(
                 where + "vertical: parameter writes disable the drive for a moment; "
-                "make sure the brake holds (or enable live writes)"
+                "the brake must hold the axis (or enable live writes)"
             )
     if not setup.axes:
         warnings.append("no axes configured")
@@ -376,10 +377,10 @@ def coexistence_error(conflicts: Sequence[str]) -> str:
         "DJR A6 Autotune cannot share the network card with LinuxCNC's EtherCAT master "
         "(one master per card). Found: "
         + "; ".join(conflicts)
-        + ". Close LinuxCNC, then press \"Take the bus\" on the Connect screen "
+        + ". Close LinuxCNC, then \"Take bus\" on the Connect screen "
         "(or run `djr_a6_autotune bus take`). Without the handover helper, stop the "
         "master in a terminal: `sudo systemctl stop ethercat`, and start it again "
-        "with `sudo systemctl start ethercat` before you launch LinuxCNC. "
+        "with `sudo systemctl start ethercat` before starting LinuxCNC. "
         "(If the card is then missing from the interface list, an IgH native "
         "driver (ec_...) still owns it: stopping the service unloads it.)"
     )
@@ -542,6 +543,10 @@ class AutotuneService:
     def _log(self, level: str, message: str) -> None:
         self._emit({"type": "log", "level": level, "message": message, "t": self._now()})
 
+    def _log_run(self, state: "_TuneState", level: str, message: str) -> None:
+        """A log line kept with the run, so a reloaded page shows it again."""
+        self._emit_run(state, {"type": "log", "run_id": state.run_id, "level": level, "message": message})
+
     # ------------------------------------------------------------------- bus
 
     def _get_bus(self) -> _LockedBus:
@@ -558,9 +563,8 @@ class AutotuneService:
                     self.backend = "rt"
                 except Exception as exc:  # noqa: BLE001 - library missing / not built
                     self.fallback_reason = (
-                        f"real-time core not available ({type(exc).__name__}: {exc}); "
-                        "using the built-in Python simulator. Real hardware needs the "
-                        "C core built (core/)"
+                        f"Real-time core not available ({type(exc).__name__}: {exc}). "
+                        "Python simulator in use. Real drives need the C core (core/build.sh)"
                     )
             if bus is None:
                 from .bus.fake import FakeBus  # noqa: PLC0415
@@ -641,12 +645,11 @@ class AutotuneService:
 
         self._no_fast_capture()
         if self._connected:
-            raise ServiceError("already connected: the app has the bus")
+            raise ServiceError("already connected: this app has the bus")
         state = self.bus_handover()
         if state["linuxcnc"]:
             raise ServiceError(
-                "LinuxCNC is running (" + "; ".join(state["linuxcnc"]) + "). Close LinuxCNC first: "
-                "this app never closes it for you."
+                "LinuxCNC is running (" + "; ".join(state["linuxcnc"]) + "). Close LinuxCNC first."
             )
         try:
             result = handover.run("take")
@@ -662,8 +665,7 @@ class AutotuneService:
             self.put_setup(setup)
         self._log(
             "info",
-            "LinuxCNC's EtherCAT master is stopped: the bus is free"
-            + (f" on {interface}" if interface else ""),
+            line("bus", "taken", interface, "LinuxCNC EtherCAT master stopped"),
         )
         return {"interface": interface, "handover": self.bus_handover()}
 
@@ -684,7 +686,7 @@ class AutotuneService:
             handover.run("give")
         except handover.HandoverError as exc:
             raise ServiceError(str(exc)) from exc
-        self._log("info", "the bus is back with LinuxCNC's EtherCAT master: start LinuxCNC and home")
+        self._log("info", line("bus", "released", "LinuxCNC EtherCAT master started"))
         return {"handover": self.bus_handover()}
 
     def _check_coexistence(self, interface: str) -> None:
@@ -813,7 +815,7 @@ class AutotuneService:
                 try:
                     _write_json(self.paths.setup_file, setup_to_dict(new_setup))
                 except Exception as exc:  # noqa: BLE001 - connected; the setup is in use either way
-                    self._log("error", f"could not save the setup: {exc}")
+                    self._log("error", f"setup  NOT saved  {exc}")
             self._ifname = interface
             self._rt = runtime
             self._bus_positions = sorted(scanned)
@@ -831,8 +833,8 @@ class AutotuneService:
         self._recover_ferr_windows()
         self._log(
             "info",
-            f"connected to {interface}: "
-            + ", ".join(f"{a.name} = slave {a.slave} ({runtime[a.name].profile.name})" for a in setup.axes),
+            line("bus", "connected", interface, f"{setup.cycle_us:g} µs",
+                 *(f"{a.name} = drive {a.slave} {runtime[a.name].profile.name}" for a in setup.axes)),
         )
         if self.fallback_reason:
             self._log("warn", self.fallback_reason)
@@ -893,7 +895,7 @@ class AutotuneService:
             finally:
                 self._rt = {}
                 self._alarms.clear()
-        self._log("info", "disconnected")
+        self._log("info", "bus  disconnected  drives off")
 
     def close(self) -> None:
         """Stop threads and release the bus (process shutdown)."""
@@ -930,7 +932,7 @@ class AutotuneService:
             try:
                 self._emit(self.status())
             except Exception as exc:  # noqa: BLE001
-                self._log("error", f"status failed: {exc}")
+                self._log("error", f"bus  status read failed  {exc}")
             self._closing.wait(0.05 if self._connected else 0.5)
 
     def _scope_loop(self) -> None:
@@ -1189,13 +1191,13 @@ class AutotuneService:
             if rt.armed and (a.fault or (not a.enabled and not cycling)):
                 rt.armed = False  # the drive dropped out: the origin is no longer trusted
                 rt.error = a.last_error or ("drive fault" if a.fault else "drive disabled")
-                self._log("error", f"axis {axis.name} dropped out of enable: {rt.error}")
+                self._log("error", line(axis.name, "drive off", f"drive {axis.slave}", rt.error))
             elif rt.armed and gang is not None and (gang["fault"] or (not gang["enabled"] and not cycling)):
                 rt.armed = False
                 rt.error = gang["error"] or (
                     f"second drive (slave {gang['slave']}) " + ("in fault" if gang["fault"] else "disabled")
                 )
-                self._log("error", f"axis {axis.name} dropped out of enable: {rt.error}")
+                self._log("error", line(axis.name, "drive off", f"drive {axis.slave}", rt.error))
             event["axes"].append(
                 {
                     "name": axis.name,
@@ -1296,7 +1298,7 @@ class AutotuneService:
             raise ServiceError(f"could not import {ini_path}: {exc}") from exc
         self.last_import_warnings = list(result.warnings)
         for warning in result.warnings:
-            self._log("warn", f"import: {warning}")
+            self._log("warn", f"import  {warning}")
         setup = result.setup
         if not setup.interface:
             setup.interface = self._setup.interface
@@ -1361,7 +1363,7 @@ class AutotuneService:
     def _no_head_to_head(self) -> None:
         owner = self._h2h_owner
         if owner and owner != threading.get_ident():
-            raise ServiceError("an engine head to head is running: stop it first")
+            raise ServiceError("an engine compare is running: stop it first")
         self._no_fast_capture()
 
     def _no_fast_capture(self) -> None:
@@ -1429,10 +1431,10 @@ class AutotuneService:
             except Exception:  # noqa: BLE001 - nothing more to try from here
                 pass
             rt.error = (
-                f"{why}. The drive could not be switched off ({exc}), so it may still be "
+                f"{why}. The drive could not be switched off ({exc}) and may still be "
                 "powered: use the machine E-stop."
             )
-            self._log("error", f"axis {setup.name}: {rt.error}")
+            self._log("error", f"{setup.name}  {rt.error}")
         for slave in self._drives(setup):
             try:
                 self._bus.set_soft_limits(slave, None, None)
@@ -1486,25 +1488,24 @@ class AutotuneService:
                 self._switch_off(setup, rt, f"arm of axis {name} refused")
                 raise ServiceError(
                     f"axis {name}: could not check the torque noise after enable ({exc}) "
-                    "while another axis moves. It was switched off again: arm it when "
-                    "nothing moves."
+                    "while another axis moves. Drive switched off. Arm again with all axes stationary."
                 ) from exc
-            self._log("warn", f"axis {name}: could not check the torque noise after enable ({exc})")
+            self._log("warn", f"{name}  armed  could not check the torque noise after enable ({exc})")
             return ""
         if noise is None or noise <= limit:
             return ""
         what = (
             f"axis {name} is noisy at standstill: torque noise {noise:.1f} % of rated, "
-            f"limit {limit:g} %. Its gains are probably far too high."
+            f"limit {limit:g} %. Gains too high."
         )
         fix = (
-            "Restore a backup or lower the gains on the Parameters page with the drive off, "
+            "Restore a backup or lower the gains under Drive parameters with the drive off, "
             "then arm again."
         )
         if setup.vertical:
             warning = (
-                f"{what} It is vertical, so it was left powered and armed. Disarm it by hand "
-                f"if it is supported. {fix}"
+                f"{what} Left powered and armed because the axis is vertical. Support it, "
+                f"then disarm. {fix}"
             )
             rt.error = (
                 f"noisy at standstill: torque noise {noise:.1f} % (limit {limit:g} %), "
@@ -1517,8 +1518,8 @@ class AutotuneService:
         )
         if off:
             rt.error = f"switched off after enable: torque noise {noise:.1f} % (limit {limit:g} %)"
-            self._log("error", f"{what} The drive was switched off again.")
-            raise ServiceError(f"{what} The drive was switched off again. {fix}")
+            self._log("error", f"{what} Drive switched off.")
+            raise ServiceError(f"{what} Drive switched off. {fix}")
         raise ServiceError(f"{what} {rt.error}")
 
     def arm(self, axis: str, noise_limit_pct: Optional[float] = None) -> Dict[str, Any]:
@@ -1534,7 +1535,7 @@ class AutotuneService:
         self._no_tune()
         self._no_readout()
         if not self._motion.acquire(blocking=False):
-            raise ServiceError("another move is running: wait for it to finish, then arm")
+            raise ServiceError("another move is running. Arm when it has finished")
         self._arming = axis
         try:
             self._no_fast_capture()  # one may have started since the check above
@@ -1554,14 +1555,14 @@ class AutotuneService:
         jobs = [n for n, r in self._rt.items() if r.job is not None]
         if moving or jobs:
             raise ServiceError(
-                "another axis is moving: wait for it to stop, then arm"
+                "another axis is moving. Arm when it has stopped"
                 + (f" ({', '.join(jobs)})" if jobs else "")
             )
         differ = self._gang_gains_differ(setup, rt)
         if differ:
             raise ServiceError(
-                f"axis {axis}: its two drives hold different gains ({', '.join(differ)}). "
-                "Restore a backup or Undo the last run so both match, then arm."
+                f"axis {axis}: the two drives hold different gains ({', '.join(differ)}). "
+                "Restore a backup or the gains before the last run, then arm."
             )
         problems = self._reset_faults(self._drives(setup))
         if problems:
@@ -1580,22 +1581,22 @@ class AutotuneService:
                 rt.error = f"arm failed: {exc}"
             if isinstance(exc, ServiceError):
                 raise
-            raise ServiceError(f"could not arm axis {axis}: {exc}. It was switched off again.") from exc
+            raise ServiceError(f"could not arm axis {axis}: {exc}. Drive switched off.") from exc
         warning = self._arm_noise_check(setup, rt, noise_limit_pct)
         snap, a_now = self._snap(setup.slave)
         if snap.stop_latched or not a_now.enabled:
             # A stop (or a fault) switched the axis off during the noise check.
             self._forget_origin(rt)
-            raise ServiceError(f"axis {axis} was switched off while arming: it is not armed")
+            raise ServiceError(f"axis {axis} was switched off while arming and is not armed")
         rt.armed = True
         limits = self._limit_state(setup, a, {x.position: x for x in self._bus.snapshot().axes})
         if limits["neg"] or limits["pos"]:
             self._log(
                 "warn",
-                f"axis {axis} armed while a limit input is active: only a slow jog "
-                "away from the switch is possible",
+                line(axis, "limit input active", "jog away from the switch only",
+                     f"max {self._creep_speed(setup):.3g} {setup.unit}/s"),
             )
-        self._log("info", f"axis {axis} armed: origin set at the current position")
+        self._log("info", line(axis, "armed", f"drive {setup.slave}", "origin at current position"))
         return {"warning": warning} if warning else {}
 
     def _arm_setup_limits(self, setup: AxisSetup, rt: _AxisRuntime, bus: "_LockedBus") -> AxisSnapshot:
@@ -1666,7 +1667,7 @@ class AutotuneService:
         for slave in self._drives(setup):
             bus.set_soft_limits(slave, None, None)
         self._forget_origin(rt)
-        self._log("info", f"axis {axis} disarmed")
+        self._log("info", line(axis, "disarmed", f"drive {setup.slave}"))
 
     def rebase_gang(self, axis: str) -> Dict[str, Any]:
         """Take the racking reference of a ganged axis again from where both
@@ -1689,8 +1690,7 @@ class AutotuneService:
         fn(setup.slave)
         self._log(
             "warn",
-            f"axis {axis}: racking reference re-taken (was {before} {setup.unit} apart). "
-            "Only do this with the axis squared.",
+            line(axis, "racking reference set", f"was {before} {setup.unit}"),
         )
         return {"racking_before": before}
 
@@ -1700,7 +1700,7 @@ class AutotuneService:
         if not rt.armed or rt.origin_counts is None:
             raise ServiceError(f"axis {axis} is not armed")
         if self._arming:
-            raise ServiceError(f"axis {self._arming} is being armed: wait a moment")
+            raise ServiceError(f"axis {self._arming} is being armed")
         distance = float(distance)
         if distance == 0.0 or not math.isfinite(distance):
             raise BadRequest("jog distance must be a non-zero number")
@@ -1727,7 +1727,7 @@ class AutotuneService:
         limits = self._limit_state(setup, a, {x.position: x for x in snap.axes})
         if limits["neg"] and limits["pos"]:
             v = min(v, self._creep_speed(setup))
-            self._log("warn", f"axis {axis}: limit input active, jogging at creep speed")
+            self._log("warn", line(axis, "limit input active", f"jog speed limited to {v:.3g} {setup.unit}/s"))
         elif limits["neg"] and distance < 0:
             raise ServiceError(f"axis {axis}: negative limit input is active")
         elif limits["pos"] and distance > 0:
@@ -1755,7 +1755,7 @@ class AutotuneService:
                 capture = wait_play(handle, None, traj.size * snap.cycle_us * 1e-6)
                 if capture.aborted and capture.abort_reason not in ("user", "user stop"):
                     rt.error = f"jog stopped: {capture.abort_reason}"
-                    self._log("warn", f"axis {axis} jog stopped: {capture.abort_reason}")
+                    self._log("warn", f"{axis}  jog stopped  {capture.abort_reason}")
             except Exception as exc:  # noqa: BLE001
                 rt.error = f"jog failed: {exc}"
             finally:
@@ -1772,14 +1772,14 @@ class AutotuneService:
         if job is None or job.done():
             return
         job.abort("user")
-        self._log("warn", f"axis {axis} jog stopped: its window closed")
+        self._log("warn", f"{axis}  jog stopped  its window closed")
 
     def last_window_closed(self) -> None:
         """A tuning run does not depend on a window; say so once in the log."""
         state = self._tune
         if not (state.running or self._h2h_owner):
             return
-        event = {"type": "log", "level": "warn", "message": "Last window closed. The run continues."}
+        event = {"type": "log", "level": "warn", "message": "window  last one closed  the run continues"}
         if state.running:
             self._emit_run(state, event)  # kept with the run
         else:
@@ -1858,14 +1858,14 @@ class AutotuneService:
                     for slave in self._drives(axis):
                         self._bus.set_soft_limits(slave, None, None)
                 except Exception as exc:  # noqa: BLE001 - try every axis
-                    self._log("error", f"stop: could not switch off axis {name}: {exc}")
-                    rt.error = f"stop could not switch the drive off ({exc}): it may still be powered"
+                    self._log("error", f"stop  {name}  NOT switched off  {exc}")
+                    rt.error = f"stop could not switch the drive off ({exc}). The drive may still be powered: use the machine E-stop"
                     continue
                 self._forget_origin(rt)
             self._log(
                 "warn",
-                "stop: motion halted, drives switched off and disarmed"
-                + (f"; {', '.join(held)} still powered and holding (vertical)" if held else ""),
+                "stop  motion halted  drives off and disarmed"
+                + (f"  {', '.join(held)} still powered and holding (vertical)" if held else ""),
             )
         self._tune.cancel.set()
         self._readout_cancel.set()
@@ -1899,8 +1899,8 @@ class AutotuneService:
                 or not self._motion.acquire(blocking=False)):
             # Something is still winding down: leave its drives alone.
             if any(a.fault for a in self._bus.snapshot().axes):
-                self._log("info", "Stop cleared. Drives in alarm were not reset (a run or move is still "
-                          "finishing): press Reset alarm, or arm the axis.")
+                self._log("info", "stop  cleared  drives in alarm not reset, a move is still ending. "
+                          "Reset alarm, or arm the axis.")
             return
         try:
             problems = self._reset_faults(self._all_drives())
@@ -1916,9 +1916,9 @@ class AutotuneService:
         self._no_tune()
         self._no_readout()
         if any(r.job is not None for r in self._rt.values()) or any(a.busy for a in self._bus.snapshot().axes):
-            raise ServiceError("an axis is moving: wait for it to stop, then reset")
+            raise ServiceError("an axis is moving. Reset when it has stopped")
         if not self._motion.acquire(blocking=False):
-            raise ServiceError("an axis is moving: wait for it to stop, then reset")
+            raise ServiceError("an axis is moving. Reset when it has stopped")
         try:
             problems = self._reset_faults(self._all_drives())
         finally:
@@ -1956,7 +1956,7 @@ class AutotuneService:
                 problems.append(f"Drive {slave} ({label}) is still in alarm after a reset: {what}. ({exc})")
                 continue
             done.append(slave)
-            self._log("info", f"Drive {slave} ({label}): alarm reset. It was: {what}.")
+            self._log("info", f"alarm  reset  drive {slave}  {label}  {what}")
         if done:
             time.sleep(FAULT_RECHECK_S)  # an alarm that comes straight back is the one that matters
             by_slave = {a.position: a for a in bus.snapshot().axes}
@@ -1967,7 +1967,7 @@ class AutotuneService:
                     what = fault_words(codes)
                     problems.append(
                         f"Drive {slave} ({labels[slave][0]}) went back into alarm right after the reset: {what}. "
-                        "Read the code on the drive's display and check its wiring, power and the bus timing."
+                        "Check the code on the drive's display, the wiring, the power and the bus timing."
                     )
         return problems
 
@@ -1981,7 +1981,7 @@ class AutotuneService:
                     try:
                         set_limit(axis.slave, axis.racking_limit * axis.counts_per_unit)
                     except Exception as exc:  # noqa: BLE001
-                        self._log("warn", f"axis {axis.name}: racking limit not restored ({exc})")
+                        self._log("warn", f"{axis.name}  racking limit  NOT restored  {exc}")
 
     # ------------------------------------------------------ drive parameters
 
@@ -1998,6 +1998,10 @@ class AutotuneService:
     def _backup_dir(self, axis: str) -> str:
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", axis) or "axis"
         return os.path.join(self.paths.backups_dir, safe)
+
+    def _backup_params(self, axis: str, backup_id: str) -> Dict[str, float]:
+        with open(os.path.join(self._backup_dir(axis), backup_id + ".json"), "r", encoding="utf-8") as fh:
+            return dict(json.load(fh).get("params") or {})
 
     def _save_backup(self, axis: str, label: str, notes: str = "") -> str:
         """Read the full parameter set and store it. Returns the backup id."""
@@ -2039,6 +2043,7 @@ class AutotuneService:
     def _write_checked(
         self, axis: str, values: Dict[str, float], label: str, backup: bool = True,
         follower_values: Optional[Dict[str, float]] = None, _in_run: bool = False,
+        before: Optional[Dict[str, float]] = None,
     ) -> Dict[str, Any]:
         """Write to the axis' drive, and on a ganged axis to its second drive
         too: ``values`` there unless ``follower_values`` names its own."""
@@ -2084,7 +2089,7 @@ class AutotuneService:
                 fclean[key] = number
         _, a = self._snap(setup.slave)
         if a.busy:
-            raise ServiceError(f"axis {axis} is moving: wait for it to stop")
+            raise ServiceError(f"axis {axis} is moving. Write when it has stopped")
         if fclean is not None and any(fclean.get(k) != v for k, v in clean.items()):
             # The two drives would end with different gains. Never leave such
             # a pair powered: switch it off first. A vertical axis cannot be
@@ -2097,16 +2102,18 @@ class AutotuneService:
                 if setup.vertical:
                     raise ServiceError(
                         f"axis {axis}: this write gives the two drives different gains. "
-                        "A vertical axis is not switched off for that: lower it onto a stop, "
-                        "disarm it, then write again."
+                        "Refused on a powered vertical axis: lower it onto a stop, "
+                        "disarm, then write again."
                     )
                 if not self._switch_off(setup, rt, f"axis {axis}: different gains on its two drives"):
                     raise ServiceError(f"axis {axis}: could not switch the pair off before the write")
                 self._log(
                     "warn",
-                    f"axis {axis} switched off: the write gives its two drives different gains",
+                    line(axis, "drives off", "different gains written to the two drives"),
                 )
-        backup_id = self._save_backup(axis, label, "automatic backup before a parameter write") if backup else ""
+        backup_id = self._save_backup(axis, label, "before a parameter write") if backup else ""
+        if before is None:  # the old values, for the log
+            before = self._backup_params(axis, backup_id) if backup_id else {}
         rt.writing = True
         try:
             io = self._io(setup, rt)
@@ -2133,11 +2140,19 @@ class AutotuneService:
             "written": result["written"],
             "failed": [{"key": k, "error": e} for k, e in result["failed"]],
         }
+        for key in result["written"]:
+            for slave, new in ((s, v) for s, v in (
+                (setup.slave, clean.get(key)),
+                (setup.followers[0].slave if setup.followers else None, (fclean or clean).get(key)),
+            ) if s is not None and v is not None):
+                defn = by_key[key]
+                self._log("info", write_line(axis, slave, param_ref(defn.label, defn.index, defn.sub), before.get(key),
+                                             float(new), setup.unit if defn.scale == AXIS_UNIT else defn.unit))
         if result["failed"]:
             self._log(
                 "error",
-                f"axis {axis}: {len(result['failed'])} parameter(s) not written: "
-                + "; ".join(f"{k}: {e}" for k, e in result["failed"]),
+                line(axis, "write failed", f"drive {setup.slave}",
+                     *(f"{k}: {e}" for k, e in result["failed"])),
             )
         return out
 
@@ -2157,14 +2172,14 @@ class AutotuneService:
                 f"a parameter write failed on one drive ({why}): the two sides may differ. "
                 "Both drives are off. Restore a backup before arming again."
             )
-            self._log("error", f"axis {setup.name}: {rt.error}")
+            self._log("error", f"{setup.name}  {rt.error}")
             return
         if setup.vertical:
             rt.error = (
                 f"a parameter write failed on one drive ({why}): the two sides may differ. "
                 "Left powered because the axis is vertical: support it and disarm."
             )
-            self._log("error", f"axis {setup.name}: {rt.error}")
+            self._log("error", f"{setup.name}  {rt.error}")
             return
         self._switch_off(setup, rt, f"a parameter write failed on one drive ({why})")
         if not rt.error:
@@ -2172,7 +2187,7 @@ class AutotuneService:
                 f"switched off: a parameter write failed on one drive ({why}), so the two "
                 "sides may hold different gains. Restore a backup before arming."
             )
-        self._log("error", f"axis {setup.name}: {rt.error}")
+        self._log("error", f"{setup.name}  {rt.error}")
 
     def write_params(self, axis: str, values: Dict[str, float]) -> Dict[str, Any]:
         if not values:
@@ -2273,7 +2288,7 @@ class AutotuneService:
                         "notes": f"imported from {file}", "profile": rt.profile.id})
         if not out:
             raise BadRequest(f"no tuning preset for axis {axis} found in {path}")
-        self._log("info", f"axis {axis}: imported {len(out)} preset(s) from {path}")
+        self._log("info", f"{axis}  presets imported  {len(out)}  {path}")
         return out
 
     def compare(self, axis: str, candidates: List[str], repeats: int = 3,
@@ -2298,7 +2313,7 @@ class AutotuneService:
         for cid in candidates:
             if cid != "current" and cid not in labels:
                 raise NotFound(f"no backup {cid!r} for axis {axis}")
-            cands.append({"id": cid, "label": "On the drive now" if cid == "current" else labels[cid]})
+            cands.append({"id": cid, "label": "On the drive" if cid == "current" else labels[cid]})
 
         def measure() -> Dict[str, Any]:
             out = self.test_move([axis])
@@ -2320,16 +2335,16 @@ class AutotuneService:
                 _write_json(os.path.join(folder, name), jsonable({"candidate": cand_id, "label": label, "move": n, **m}))
             except Exception as exc:  # noqa: BLE001 - a full disk must not stop the compare
                 saved["ok"] = False
-                self._log("error", f"could not save the compare captures: {exc}")
+                self._log("error", f"{axis}  compare  captures NOT saved  {exc}")
 
         # The conservative profile's rest-noise numbers: a set that would be
         # refused by the careful tune cannot win a Compare either.
         quiet = PROFILES["conservative"]
-        self._log("info", f"axis {axis}: comparing {', '.join(c['label'] for c in cands)}")
+        self._log("info", line(axis, "compare", "start", *(c["label"] for c in cands)))
         try:
             result = run_compare(
                 axis, cands, int(repeats),
-                snapshot=lambda label: self._save_backup(axis, label, "automatic backup before a compare"),
+                snapshot=lambda label: self._save_backup(axis, label, "before a compare"),
                 restore=lambda bid: self.restore_backup(axis, bid, _backup=False),
                 measure=measure, progress=progress, reference=reference,
                 noise_ratio=quiet["rest_noise_max_ratio"], noise_floor_pct=quiet["rest_noise_floor_pct"],
@@ -2350,8 +2365,8 @@ class AutotuneService:
                 _write_json(os.path.join(folder, "result.json"), jsonable(slim))
                 result["files"] = folder
             except Exception as exc:  # noqa: BLE001
-                self._log("error", f"could not save the compare result: {exc}")
-        self._log("info", f"axis {axis}: compare finished. {result['reason']}")
+                self._log("error", f"{axis}  compare  result NOT saved  {exc}")
+        self._log("info", f"{axis}  compare  finished  {result['reason']}")
         return jsonable(result)
 
     def head_to_head(self, axis: str, contenders: Any, repeats: int = 3) -> Dict[str, Any]:
@@ -2359,7 +2374,7 @@ class AutotuneService:
         from .engine.algorithms import available  # noqa: PLC0415
         from .headtohead import check_contenders, run_head_to_head  # noqa: PLC0415
 
-        self._no_gang(axis, "The engine head to head")
+        self._no_gang(axis, "Engine compare")
         try:
             cands = check_contenders(contenders, [a["id"] for a in available()])
         except ValueError as exc:
@@ -2388,11 +2403,11 @@ class AutotuneService:
         def progress(label: str, step: int, of: int) -> None:
             self._emit({"type": "h2h.progress", "axis": axis, "message": label, "step": step, "of": of, "t": self._now()})
 
-        self._log("info", f"axis {axis}: head to head of {', '.join(c['label'] for c in cands)}")
+        self._log("info", line(axis, "engine compare", "start", *(c["label"] for c in cands)))
         try:
             result = run_head_to_head(
                 axis, cands, int(repeats),
-                snapshot=lambda label: self._save_backup(axis, label, "engine head to head"),
+                snapshot=lambda label: self._save_backup(axis, label, "engine compare"),
                 restore=lambda bid: self.restore_backup(axis, bid, _backup=False),
                 tune=tune,
                 judge=lambda ids, n: self.compare(axis, ids, n, reference=ids[0]),  # ids[0] is the start
@@ -2409,9 +2424,9 @@ class AutotuneService:
             name = datetime.now().strftime("%Y%m%d_%H%M%S") + f"_{axis}.json"
             _write_json(os.path.join(folder, re.sub(r"[^A-Za-z0-9._-]+", "_", name)), jsonable(result))
         except Exception as exc:  # noqa: BLE001
-            self._log("error", f"could not save the head to head record: {exc}")
-        self._log("info", f"axis {axis}: head to head finished. "
-                  + (result["error"] or (f"Best: {result['winner']}." if result["winner"] else "No clear winner.")))
+            self._log("error", f"{axis}  engine compare  record NOT saved  {exc}")
+        self._log("info", line(axis, "engine compare", "finished", result["error"]
+                               or (f"lowest score {result['winner']}" if result["winner"] else "no clear winner")))
         return jsonable(result)
 
     # ------------------------------------------------- rigidity preset readout
@@ -2424,7 +2439,7 @@ class AutotuneService:
         """
         from .rigidity import run_readout, to_csv  # noqa: PLC0415
 
-        self._no_gang(axis, "The rigidity readout")
+        self._no_gang(axis, "Rigidity readout")
         with self._lock:
             setup, rt, bus = self._require(axis)
             self._no_tune()
@@ -2436,8 +2451,8 @@ class AutotuneService:
             _, a = self._snap(setup.slave)
             if rt.armed or a.enabled:
                 raise ServiceError(
-                    f"disarm axis {axis} first: the readout switches the drive's own gain "
-                    "mode on, and that must not happen with the motor powered"
+                    f"disarm axis {axis} first: the readout switches on the drive's own gain "
+                    "mode, not allowed with the motor powered"
                 )
             self._readout_cancel.clear()
             self._readout_axis = axis
@@ -2462,14 +2477,14 @@ class AutotuneService:
         def progress(label: str, step: int, of: int) -> None:
             self._emit({"type": "rigidity.progress", "axis": axis, "message": label, "step": step, "of": of, "t": self._now()})
 
-        self._log("info", f"axis {axis}: reading out the rigidity presets (drive stays disabled)")
+        self._log("info", f"{axis}  rigidity readout  start  drive {setup.slave} stays disabled")
         try:
             result = run_readout(
                 axis,
                 mode_key=tm.manual_mode, level_key=tm.stiffness_level, manual_value=tm.manual_mode_value,
                 modes=tm.auto_modes, levels=range(int(level.min), int(level.max) + 1),
                 read=read, write=write,
-                snapshot=lambda label: self._save_backup(axis, label, "automatic backup before a rigidity readout"),
+                snapshot=lambda label: self._save_backup(axis, label, "before a rigidity readout"),
                 restore=restore,
                 same=lambda k, x, y: by_key[k].to_raw(float(x), cpu) == by_key[k].to_raw(float(y), cpu),
                 writable=lambda k: k in by_key and by_key[k].writable,
@@ -2490,13 +2505,13 @@ class AutotuneService:
         with open(base + ".csv", "w", encoding="utf-8") as fh:
             fh.write(to_csv(result, result["labels"]))
         if result["restored"]:
-            self._log("info", f"axis {axis}: rigidity readout finished, {len(result['keys'])} parameter(s) follow the level. Drive restored.")
+            self._log("info", f"{axis}  rigidity readout  finished  {len(result['keys'])} parameters follow the level  drive restored")
         else:
             self._log(
                 "error",
-                f"axis {axis}: rigidity readout could NOT put the drive back "
+                f"{axis}  rigidity readout  drive NOT restored "
                 f"({result['restore_error'] or str(len(result['not_restored'])) + ' parameter(s) differ'}). "
-                f"Restore backup {result['backup_id']} on the Parameters page before enabling this axis.",
+                f"Restore backup {result['backup_id']} under Drive parameters before arming the axis.",
             )
         return jsonable(result)
 
@@ -2583,9 +2598,9 @@ class AutotuneService:
         if not todo and not ftodo:
             return {"params": current, "backup_id": "", "restored": [], "failed": []}
         result = self._write_checked(axis, todo, "pre_restore", backup=_backup, follower_values=ftodo,
-                                     _in_run=_in_run)
+                                     _in_run=_in_run, before=current)
         result["restored"] = result.pop("written")
-        self._log("info", f"axis {axis}: restored {len(result['restored'])} parameter(s) from {backup_id}")
+        self._log("info", f"{axis}  backup restored  drive {setup.slave}  {len(result['restored'])} parameters  {backup_id}")
         return result
 
     def _recover_ferr_windows(self) -> None:
@@ -2611,14 +2626,14 @@ class AutotuneService:
                 os.remove(marker)
                 self._log(
                     "warn",
-                    f"axis {axis.name}: an earlier run ended without restoring the 0x6065 "
-                    f"following error window; restored it to {prior:g} {axis.unit}",
+                    line(axis.name, "0x6065 following error window", f"restored to {prior:g} {axis.unit}",
+                         "left changed by an earlier run"),
                 )
             except Exception as exc:  # noqa: BLE001
                 self._log(
                     "error",
-                    f"axis {axis.name}: could not restore the 0x6065 window left by an "
-                    f"earlier run ({exc}). Check it on the Parameters page.",
+                    line(axis.name, "0x6065 following error window", "NOT restored after an earlier run",
+                         f"{exc}. Check it under Drive parameters."),
                 )
 
     # ---------------------------------------------------------------- tuning
@@ -2748,7 +2763,7 @@ class AutotuneService:
         """The moves of a two-axes-together run and the box they sweep. Moves
         nothing. Refused while a run is in progress: it reads the drives."""
         if self._tune.running:
-            raise ServiceError("a run is in progress: the plan is shown before Start")
+            raise ServiceError("a run is in progress")
         return self._contour_plan(axes, options)
 
     def _contour_plan(self, axes: Sequence[str], options: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -2790,6 +2805,7 @@ class AutotuneService:
                                    "phase": "contour", "message": message, "step": step, "of": of})
 
         def on_move(result: Dict[str, Any]) -> None:
+            self._log_run(state, "info", contour_line(pair_name, result))
             self._emit_run(state, {"type": "tune.contour", "run_id": state.run_id, "axis": pair_name,
                                    "result": jsonable(result)})
 
@@ -2806,8 +2822,8 @@ class AutotuneService:
             finally:
                 status = out["status"]
                 if out["error"] and status != "cancelled":
-                    self._log("error", f"two axes together: {out['error']}")
-                summary = {pair_name: {"status": status, "reason": out["error"] or "Measured. Nothing was written to a drive.",
+                    self._log("error", f"{pair_name}  path check  failed  {out['error']}")
+                summary = {pair_name: {"status": status, "reason": out["error"] or "Measured. Nothing written to the drives.",
                                        "contour": out["report"]}}
                 record = {**meta, "status": status, "finished": datetime.now().isoformat(timespec="seconds"),
                           "error": out["error"] if status != "cancelled" else "", "summary": summary,
@@ -2824,7 +2840,7 @@ class AutotuneService:
                                 {"plan": out["plan"], "results": out["results"], "report": out["report"]})
                     _write_json(os.path.join(run_dir, "events.json"), state.events, indent=None)
                 except Exception as exc:  # noqa: BLE001
-                    self._log("error", f"could not write run files: {exc}")
+                    self._log("error", f"run  files NOT written  {exc}")
 
     def start_tune(self, req: TuneRequest) -> str:
         req = tune_request_from(req)
@@ -2994,7 +3010,7 @@ class AutotuneService:
         ]
         if not differ:
             return ""
-        backup = self._save_backup(name, "pre_equalise", "both drives before their gains were made equal")
+        backup = self._save_backup(name, "pre_equalise", "both drives, before their gains were made equal")
         inf = float("inf")
         softer = lead if lead.get("speed_gain_hz", inf) <= foll.get("speed_gain_hz", inf) else foll
         values = {r: v for r, v in softer.items() if io.is_writable(r)}
@@ -3009,8 +3025,8 @@ class AutotuneService:
                 self.restore_backup(name, backup, _backup=False, _in_run=True)
                 back = "both drives are back on their own gains"
             except Exception as rexc:  # noqa: BLE001
-                back = f"putting them back failed too ({rexc}): restore backup {backup} by hand"
-            self._log("error", f"axis {name}: making the two drives' gains equal failed: {exc}; {back}")
+                back = f"restoring them failed too ({rexc}): restore backup {backup}"
+            self._log("error", f"{name}  equal gains on both drives  failed  {exc}; {back}")
             raise ServiceError(
                 f"axis {name}: making the two drives' gains equal failed ({exc}); {back}. "
                 f"Backup {backup} holds the starting values."
@@ -3020,8 +3036,8 @@ class AutotuneService:
         side = axis.slave if softer is lead else axis.followers[0].slave
         self._log(
             "warn",
-            f"axis {name}: the two drives had different {', '.join(sorted(differ))}; both now "
-            f"hold drive {side}'s (softer) set. Backup {backup} has the old values.",
+            line(name, "equal gains on both drives", f"set of drive {side} (lower gains)",
+                 f"differed: {', '.join(sorted(differ))}", f"backup {backup}"),
         )
         return backup
 
@@ -3031,7 +3047,7 @@ class AutotuneService:
         axis, rt, _ = self._require(name)
         cfg, ignored = self._engine_config(axis, req)
         if ignored:
-            self._log("warn", f"ignored unknown tuning options: {', '.join(sorted(ignored))}")
+            self._log("warn", f"{name}  unknown tuning options ignored  {', '.join(sorted(ignored))}")
         io = self._io(axis, rt, cfg)
 
         def progress(phase: str, message: str, step: Optional[int], of: Optional[int]) -> None:
@@ -3049,16 +3065,18 @@ class AutotuneService:
                 },
             )
 
-        def measured(m: Measurement, detail: Dict[str, Any]) -> None:
-            self._emit_run(state, measurement_event(state.run_id, name, m, detail))
+        def param(role: str) -> Tuple[str, str]:
+            defn = rt.profile.param_by_key[io._roles.get(role, role)]
+            return param_ref(defn.label, defn.index, defn.sub), axis.unit if defn.scale == AXIS_UNIT else defn.unit
 
-        def journal_hook(entry: Dict[str, Any]) -> None:
-            if entry["kind"] in ("CRITICAL", "exception"):
-                self._log("error", f"{name}: {entry['message']}")
-            elif entry["kind"] == "warning":
-                self._log("warn", f"{name}: {entry['message']}")
-            elif entry["kind"] in ("hold", "step-back"):
-                self._log("info", f"{name}: {entry['message']}")
+        log = RunLog(name, lambda level, text: self._log_run(state, level, text), axis.slave, param, axis.unit)
+
+        def measured(m: Measurement, detail: Dict[str, Any]) -> None:
+            event = measurement_event(state.run_id, name, m, detail)
+            self._emit_run(state, event)
+            log.measured(event)
+
+        journal_hook = log.entry
 
         from .engine.algorithms import factory_for  # noqa: PLC0415
 
@@ -3072,7 +3090,7 @@ class AutotuneService:
             cancel=state.cancel,
         )
         if req.proposed_by:
-            engine.journal.event("setup", "source", f"started from a proposal via {req.proposed_by.upper()}")
+            engine.journal.event("setup", "source", f"proposal via {req.proposed_by.upper()}")
         state.engines[name] = engine
         return engine, io
 
@@ -3135,7 +3153,7 @@ class AutotuneService:
                         )
 
                     def on_coupling(event: Dict[str, Any]) -> None:
-                        self._log("warn", event["message"])
+                        self._log_run(state, "warn", event["message"])
 
                     coordinator = SimultaneousCoordinator(
                         self._bus, members, cancel=state.cancel,
@@ -3157,27 +3175,27 @@ class AutotuneService:
                             res = results[name]
                             res.backup_name = pre_equalise
                             res.notes.append(
-                                f"the two drives started with different gains; both were set to "
-                                f"the softer set before tuning. Undo goes back to {pre_equalise}."
+                                f"The two drives had different gains. Both were set to the lower set "
+                                f"before tuning. Original gains: backup {pre_equalise}."
                             )
                             if res.status in ("failed", "cancelled", "reverted", "no_change"):
                                 # Nothing new was kept: give each drive its own gains back.
                                 try:
                                     self.restore_backup(name, pre_equalise, _backup=False, _in_run=True)
-                                    res.notes.append("both drives are back on their own starting gains")
+                                    res.notes.append("Both drives restored to their original gains.")
                                 except Exception as exc:  # noqa: BLE001
                                     res.notes.append(
-                                        f"could not put the starting gains back ({exc}): "
-                                        f"restore backup {pre_equalise} on the Parameters page"
+                                        f"Original gains NOT restored ({exc}): "
+                                        f"restore backup {pre_equalise} under Drive parameters"
                                     )
-                                    self._log("error", f"axis {name}: {res.notes[-1]}")
+                                    self._log("error", f"{name}  {res.notes[-1]}")
                         elif self._axis(name).followers and req.dry_run:
                             results[name].notes.append(
-                                "dry run: the two drives were not checked for equal gains"
+                                "Dry run: the two drives were not checked for equal gains."
                             )
             except Exception as exc:  # noqa: BLE001 - never lose a run to a bug
                 error = f"{type(exc).__name__}: {exc}"
-                self._log("error", f"tuning run failed: {error}")
+                self._log("error", f"run  failed  {error}")
             finally:
                 status = overall_status(results, req.axes, error)
                 summary = {name: r.to_dict() for name, r in results.items()}
@@ -3208,7 +3226,7 @@ class AutotuneService:
                     _write_json(os.path.join(run_dir, "events.json"), state.events, indent=None)
                     self._export_run(run_dir, record, results)
                 except Exception as exc:  # noqa: BLE001
-                    self._log("error", f"could not write run files: {exc}")
+                    self._log("error", f"run  files NOT written  {exc}")
 
     def _export_run(
         self, run_dir: str, record: Dict[str, Any], results: Dict[str, OneClickResult]
@@ -3393,7 +3411,7 @@ class AutotuneService:
         state = self._tune
         live = state.running and state.run_id == run_id
         if live and source != "ui":
-            raise ServiceError("this run is in progress: its steps can be marked only in the app")
+            raise ServiceError("Run in progress: its steps can be marked only in the app")
         run = self.get_run(run_id)
         try:
             clean = feedback.clean_mark(run, mark, source)
@@ -3404,9 +3422,9 @@ class AutotuneService:
             feedback.save_marks(run["files"]["dir"], marks)
         self._log(
             "info",
-            f"run {run_id}: axis {clean['axis']} step {clean['step']} marked "
-            + ("fine" if clean["kind"] == "fine" else f"{clean['kind']} ({clean['severity']})")
-            + (" via MCP" if source == "mcp" else ""),
+            line(clean["axis"], f"step {clean['step']} marked",
+                 "fine" if clean["kind"] == "fine" else f"{clean['kind']}, {clean['severity']}",
+                 "via MCP" if source == "mcp" else "", f"run {run_id}"),
         )
         if live and clean["kind"] != "fine":
             self._hold_live(state, run, marks, clean)
@@ -3421,14 +3439,14 @@ class AutotuneService:
         ceilings = {opt: found["options"][opt] for opt, _n, _u in feedback.LADDERS.values() if opt in found["options"]}
         engine = state.engines.get(name)
         if not ceilings:
-            self._log("info", f"{name}: step {mark['step']} sets no gain ceiling")
+            self._log("info", f"{name}  step {mark['step']} marked  no gain limit from this step")
         elif engine is None or not engine.hold_below(ceilings, mark["step"]):
-            self._log("info", f"{name}: the gain ladders are over, the mark counts for a re-tune")
+            self._log("info", f"{name}  step {mark['step']} marked  gain steps are finished, applies to a re-tune only")
 
     def remove_feedback(self, run_id: str, axis: str, step: int, source: str = "ui") -> List[Dict[str, Any]]:
         """Remove a mark. A ceiling it already set on the run in progress stays."""
         if source != "ui" and self._tune.running and self._tune.run_id == run_id:
-            raise ServiceError("this run is in progress: its steps can be marked only in the app")
+            raise ServiceError("Run in progress: its steps can be marked only in the app")
         run = self.get_run(run_id)
         with self._lock:
             before = feedback.load_marks(run["files"]["dir"])
@@ -3470,8 +3488,8 @@ class AutotuneService:
             have = now.get(key)
             if cap is not None and have is not None and float(have) > float(cap) * (1 + 1e-6):
                 out.append(
-                    f"{name} on the drive is {float(have):g} {unit}, above the new ceiling. "
-                    "Undo the run that rang first: the tuner does not lower a gain to a ceiling."
+                    f"{name} on the drive {float(have):g} {unit}, limit {float(cap):g} {unit}. "
+                    "A limit does not lower a gain: restore the previous gains first."
                 )
         return out
 
@@ -3596,7 +3614,7 @@ class AutotuneService:
                 raise ServiceError("fast capture stopped")
 
         try:
-            progress(1, "reading the minimum cycle")
+            progress(1, "minimum cycle, 0x1C32 / 0x1C33")
             drives = self.drive_cycles()
             slow = fastcapture.below_minimum(drives, cycle_us)
             if slow:
@@ -3606,14 +3624,14 @@ class AutotuneService:
                 )
             unknown = [str(d["slave"]) for d in drives if d["min_cycle_us"] is None]
             if unknown:
-                self._log("warn", f"minimum cycle not reported by drive {', '.join(unknown)}")
+                self._log("warn", f"{axis}  fast capture  minimum cycle not reported by drive {', '.join(unknown)}")
             kept = self._sim_params() if snap.sim else {}
-            self._log("info", f"axis {axis}: fast capture at {cycle_us} us")
+            self._log("info", f"{axis}  fast capture  start  {cycle_us} µs")
             failure: Optional[Exception] = None
             result: Dict[str, Any] = {}
             try:
                 check()
-                progress(2, f"reopening the bus at {cycle_us} us")
+                progress(2, f"bus reopen at {cycle_us} µs")
                 self._reopen(cycle_us, kept)
                 time.sleep(FAULT_RECHECK_S)  # a sync alarm of the start shows by now, and arm resets it
                 check()
@@ -3623,10 +3641,10 @@ class AutotuneService:
                 if fast.cancel.is_set() or fast.stop_reason:
                     failure = ServiceError("fast capture stopped")
             finally:
-                progress(5, f"reopening the bus at {normal_us} us")
+                progress(5, f"bus reopen at {normal_us} µs")
                 self._fast_capture_restore(normal_us, kept)
             if failure is not None:
-                self._log("warn", f"axis {axis}: fast capture ended early: {failure}")
+                self._log("warn", f"{axis}  fast capture  aborted  {failure}")
                 if isinstance(failure, ServiceError):
                     raise failure
                 raise ServiceError(f"fast capture: {failure}") from failure
@@ -3640,9 +3658,9 @@ class AutotuneService:
         stats = result["stats"]
         self._log(
             "info",
-            f"axis {axis}: fast capture done, {stats['cycles']} cycles at {cycle_us} us, "
-            f"jitter {stats['jitter_us_max']:.0f} us peak, {stats['jitter_us_rms']:.1f} us RMS"
-            + ("" if stats["missed_frames"] is None else f", {stats['missed_frames']} missed frames"),
+            line(axis, "fast capture", "finished", f"{stats['cycles']} cycles", f"{cycle_us} µs",
+                 f"jitter {stats['jitter_us_max']:.0f} µs max", f"{stats['jitter_us_rms']:.1f} µs RMS",
+                 "" if stats["missed_frames"] is None else f"missed frames {stats['missed_frames']}"),
         )
         return jsonable(result)
 
@@ -3652,7 +3670,7 @@ class AutotuneService:
         move, standstill. The caller reopens the bus afterwards."""
         fast, bus = self._fast, self._bus
         normal_nyquist = 5e5 / self._setup.cycle_us
-        progress(3, "arming, travel check")
+        progress(3, "arm, travel check")
         warning = self.arm(axis).get("warning")
         if warning:
             raise ServiceError(warning)
@@ -3776,7 +3794,7 @@ class AutotuneService:
                 )
             result["files"] = folder
         except Exception as exc:  # noqa: BLE001 - a full disk must not lose the result
-            self._log("error", f"could not save the fast capture: {exc}")
+            self._log("error", f"{axis}  fast capture  NOT saved  {exc}")
 
 
 # ---------------------------------------------------------------------------

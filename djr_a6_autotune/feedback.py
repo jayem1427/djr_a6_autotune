@@ -327,7 +327,7 @@ def limits_from_feedback(
     }
     if not bad_steps:
         if fine_steps:
-            out["notes"].append("Nothing is marked as a problem, so there is no limit to set.")
+            out["notes"].append("No step marked as a problem, no limit set.")
         return out
 
     # --- Rule A: a ceiling on the gain the marked step raised ----------------
@@ -338,8 +338,7 @@ def limits_from_feedback(
         row = by_step[step]
         if _is_start(row):
             out["notes"].append(
-                f"Step {step} is the drive as it was before the run. Limits cannot go "
-                "below the gains the run started from."
+                f"Step {step} is the original gains. Limits cannot go below them."
             )
             continue
         key = _raised(row, rows[i - 1] if i else None)
@@ -351,11 +350,10 @@ def limits_from_feedback(
             # the last step that raised it and whose gain is still on the drive.
             culprits = _last_raises(rows, i)
             if not culprits:
-                out["notes"].append(f"Step {step} did not raise a loop gain, so it sets no gain ceiling.")
+                out["notes"].append(f"Step {step} raised no loop gain: no gain limit from it.")
                 continue
             out["notes"].append(
-                f"Step {step} did not raise a loop gain itself. Each gain is held below the last step "
-                "that raised it: "
+                f"Step {step} raised no loop gain. Limits taken from the last step that raised each gain: "
                 + ", ".join(f"step {rows[k]['step']} ({LADDERS[g][1].lower()})" for g, k in culprits)
                 + "."
             )
@@ -367,12 +365,12 @@ def limits_from_feedback(
             here = _num((rows[k].get("gains") or {}).get(key))
             if ceiling is None or here is None:
                 continue
-            why = f"because you marked step {step}"
+            why = f"step {step} marked"
             if k != i:
-                why = f"one step below step {rows[k]['step']}, because you marked step {step}"
+                why = f"one step below step {rows[k]['step']}, step {step} marked"
             if mine[step].get("severity") == "bad" and margin * here < ceiling:
                 ceiling = margin * here
-                why = f"{_g(margin)} x step {rows[k]['step']}, because you marked step {step} as bad"
+                why = f"{_g(margin)} × step {rows[k]['step']}, step {step} marked bad"
             if key not in ceilings or ceiling < ceilings[key]["value"]:
                 ceilings[key] = {"value": ceiling, "step": step, "why": why}
     for key, c in ceilings.items():
@@ -383,7 +381,7 @@ def limits_from_feedback(
             # Still sent: the profile could change before the re-tune.
             value = round(cap, 3)
             out["notes"].append(
-                f"{name}: the {profile} profile already stops at {_g(cap)} {gain_unit}."
+                f"{name}: {profile} profile limit is {_g(cap)} {gain_unit}."
             )
         out["options"][option] = value
         out["reasons"].append(
@@ -391,14 +389,14 @@ def limits_from_feedback(
                 "option": option,
                 "value": value,
                 "step": c["step"],
-                "text": f"{name} no higher than {_g(value)} {gain_unit}, {c['why']}.",
+                "text": f"{name} max {_g(value)} {gain_unit}, {c['why']}",
             }
         )
     for step in fine_steps:
         if any(step > s for s in bad_steps):
             out["notes"].append(
-                f"Step {step} is marked fine but comes after step {bad_steps[0]}, which is "
-                "marked as a problem. The earlier step decides the gain ceiling."
+                f"Step {step} is marked fine, step {bad_steps[0]} before it is marked as a problem. "
+                "The earlier step sets the gain limit."
             )
             break
 
@@ -426,17 +424,17 @@ def limits_from_feedback(
             limit, limit_step = cand, step
     if unmeasured:
         out["notes"].append(
-            "This run has no torque noise reading for "
+            "No torque noise reading for "
             + ("step " if len(unmeasured) == 1 else "steps ")
             + ", ".join(str(s) for s in unmeasured)
-            + ", so they set no noise limit."
+            + ": no noise limit."
         )
     if blind_steps:
         out["blind"] = True
         out["notes"].append(
-            "The tuner cannot see this sound: step "
+            "Torque noise at rest of step "
             + ", ".join(str(s) for s in blind_steps)
-            + " measured about the same torque noise at rest as the start. Only the gain ceiling applies."
+            + " equals the original gains: the marked sound is not in the torque signal. Only the gain limit applies."
         )
     if limit is not None and base:
         fine_noise = [(n, s) for s, n in ((s, _noise(by_step[s])) for s in fine_steps) if n is not None]
@@ -444,9 +442,8 @@ def limits_from_feedback(
         if loud_fine:
             # A fine step as loud as one that rang: rest noise cannot tell them apart.
             out["notes"].append(
-                f"Step {loud_fine[0]} is marked fine but measured more torque noise at rest than "
-                f"{_g(NOISE_FACTOR)} x step {limit_step}. The noise does not tell them apart, "
-                "so there is no noise limit. Only the gain ceiling applies."
+                f"Step {loud_fine[0]}, marked fine, has more torque noise at rest than "
+                f"{_g(NOISE_FACTOR)} × step {limit_step}: no noise limit. Only the gain limit applies."
             )
             limit = None
     if limit is not None and base:
@@ -463,13 +460,13 @@ def limits_from_feedback(
                 "option": "rest_noise_max_pct",
                 "value": round(limit, 3),
                 "step": limit_step,
-                "text": f"Torque noise at rest no higher than {limit:.2f} %, "
-                f"{_g(NOISE_FACTOR)} x what step {limit_step} measured.",
+                "text": f"Torque noise at rest max {limit:.2f} %, "
+                f"{_g(NOISE_FACTOR)} × step {limit_step}",
             }
         )
         if limit >= p_limit * (1 - 1e-9):
             out["notes"].append(
-                f"Noise: the {profile} profile stopped at {p_limit:.2f} % in this run, below what step {limit_step} allows."
+                f"Torque noise at rest: {profile} profile limit was {p_limit:.2f} % in this run, below the limit from step {limit_step}."
             )
 
     out["usable"] = bool(out["options"])
@@ -504,10 +501,9 @@ def _preview(
         return None
     eu = "m°" if unit == "deg" else "µm"
     rms, row = best
-    text = f"Expect about {rms * 1000:.1f} {eu} RMS or better"
+    text = f"Estimate {rms * 1000:.1f} {eu} RMS, from step {row['step']}"
     if final is not None:
-        text += f", instead of {final * 1000:.2f} {eu}"
-    text += f". An estimate from step {row['step']} of this one run."
+        text += f" (this run {final * 1000:.2f} {eu})"
     return {
         "step": row["step"],
         "label": row.get("label", ""),

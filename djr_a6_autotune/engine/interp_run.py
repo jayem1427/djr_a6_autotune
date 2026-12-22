@@ -197,8 +197,8 @@ def make_plan(
         plan["box"][p.setup.name] = [round(lo + p.start_units, 4), round(hi + p.start_units, 4)]
     if capped:
         plan["notes"].insert(0, (
-            f"Feed lowered to {feed_cap:.3g} mm/s: without speed feedforward the axes "
-            "would trail too close to their following-error limit."))
+            f"Feed lowered to {feed_cap:.3g} mm/s: speed feedforward is off, "
+            "expected lag too close to the following error limit."))
     check_travel(pair, plan)
     return plan
 
@@ -313,7 +313,7 @@ class InterpolationRun:
                         status, error = "cancelled", "cancelled"
                     else:
                         status = "failed"
-                        error = f"{what}: {reason}. Nothing more was played."
+                        error = f"{what}: {reason}. Remaining moves not run."
                     self._save_csv(i, meta, capture)
                     break
                 self._save_csv(i, meta, capture)

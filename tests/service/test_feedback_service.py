@@ -104,7 +104,7 @@ def test_retune_below_a_marked_step_stays_under_the_ceiling(harness):
     assert limits["options"]["speed_gain_max_hz"] == pytest.approx(ceiling, abs=0.01)
     assert f"step {step}" in limits["reasons"][0]["text"]
     # the first run was kept, so the drive is above the ceiling: say so before anything runs
-    assert any("Undo" in w for w in limits["warnings"])
+    assert any("restore the previous gains" in w for w in limits["warnings"])
 
     # undo the first run, as the warning says, then re-tune under the limits
     backup = run["summary"]["X"]["backup_before"] if "backup_before" in run["summary"]["X"] else None

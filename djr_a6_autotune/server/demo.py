@@ -9,7 +9,7 @@ from .demo_service import DemoService
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="DJR A6 Autotune UI on a synthetic four-drive bus. Nothing moves.")
+    ap = argparse.ArgumentParser(description="DJR A6 Autotune on a synthetic four-drive bus. No motion.")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-window", action="store_true", help="do not open a window or browser tab")

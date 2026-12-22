@@ -155,7 +155,7 @@ class TuneJournal:
         )
 
     def finalize(self, status: str, summary: Dict[str, Any]) -> None:
-        self.event("finalize", "result", f"campaign status: {status}", **summary)
+        self.event("finalize", "result", "  ".join(x for x in (status.replace("_", " "), str(summary.get("reason") or "")) if x), **summary)
         if self._md_path is None:
             return
         try:

@@ -27,7 +27,7 @@ def test_mark_limits_and_retune_over_http():
 
             limits = await h.get(f"/api/runs/{run_id}/feedback/limits?axis=X")
             assert limits["usable"] and limits["step"] == step and "speed_gain_max_hz" in limits["options"]
-            assert limits["reasons"][0]["text"].startswith("Speed gain no higher than")
+            assert limits["reasons"][0]["text"].startswith("Speed gain max")
 
             # refusals
             await h.post(f"/api/runs/{run_id}/feedback", {"axis": "X", "step": 999}, expect=400)
@@ -89,8 +89,8 @@ def test_replay_marks_a_recorded_step_and_previews(replay):
     limits = replay.feedback_limits("20261127-233356-X")
     assert limits["options"] == {"speed_gain_max_hz": 125.0}
     # that recording has no torque trace, so there is no noise limit, and it says so
-    assert limits["noise_limit_pct"] is None and any("no torque noise reading" in n for n in limits["notes"])
-    assert limits["preview"]["step"] == 5 and "estimate" in limits["preview"]["text"]
+    assert limits["noise_limit_pct"] is None and any("No torque noise reading" in n for n in limits["notes"])
+    assert limits["preview"]["step"] == 5 and "Estimate" in limits["preview"]["text"]
     assert replay.get_run("20261127-233356-X")["feedback"] == marks
     assert replay.remove_feedback("20261127-233356-X", "X", 6) == []
     with pytest.raises(KeyError):

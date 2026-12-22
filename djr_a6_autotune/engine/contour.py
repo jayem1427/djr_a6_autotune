@@ -67,8 +67,8 @@ TRACE_POINTS = 1500
 QUADRANT_HALF_WIDTH_DEG = 5.0
 
 CANNOT_SEE = (
-    "The drives report the motor encoder, so backlash, screw error, squareness and frame "
-    "flex are invisible here. This is servo matching, not a ballbar test."
+    "Measured at the motor encoders: backlash, screw error, squareness and frame flex are "
+    "not included. Not a ballbar test."
 )
 
 
@@ -375,7 +375,7 @@ def fit_stop_room(
                 return path, s, room
             v = path.meta["feed"] * 0.9
         s *= 0.9
-    raise ContourError("the path does not fit inside the travel windows, even much smaller")
+    raise ContourError("the path does not fit inside the travel windows at the minimum size")
 
 
 # ---------------------------------------------------------------------------
@@ -463,7 +463,7 @@ def build_plan(
         _, used, _ = fit_stop_room(maker(scored_turns), top, size, limits, travel, dt)
         sizes[name] = used
         if used < size * 0.999:
-            notes.append(f"{name}: made smaller ({used:.3g} mm instead of {size:.3g} mm) to keep room to stop.")
+            notes.append(f"{name}: size {size:.3g} → {used:.3g} mm, stopping distance.")
     moves: List[ContourPath] = []
 
     def add(name: str, maker: Callable[[float, float], ContourPath], f: float, creep: bool) -> None:
@@ -476,8 +476,7 @@ def build_plan(
             path.meta["windows"] = []
         elif path.meta["lowered"]:
             notes.append(
-                f"{name}: ran at {path.meta['feed']:.3g} mm/s, not {f:.3g}: the move is too short "
-                "or the axis limits do not allow more."
+                f"{name}: feed {f:.3g} → {path.meta['feed']:.3g} mm/s, move length or axis limits."
             )
         moves.append(path)
 
@@ -498,7 +497,7 @@ def build_plan(
             # The axis limits lowered it to a feed already measured: it adds nothing.
             del moves[start:]
             notes.append(
-                f"Feed x{factor:g} dropped: the axis limits bring it to the same feed as x{same:g}."
+                f"Feed ×{factor:g} dropped: axis limits give the same feed as ×{same:g}."
             )
             continue
         kept.append((factor, ran))
@@ -658,7 +657,7 @@ def measure_move(
 
 
 def _um(value: float) -> str:
-    return f"{value * 1000.0:.1f} um"
+    return f"{value * 1000.0:.1f} µm"
 
 
 def contour_report(results: Sequence[Dict[str, Any]], axes: Sequence[str] = ("X", "Y")) -> Dict[str, Any]:
@@ -689,7 +688,7 @@ def contour_report(results: Sequence[Dict[str, Any]], axes: Sequence[str] = ("X"
         "summary": [],
     }
     if not scored:
-        report["summary"] = ["Nothing was scored.", CANNOT_SEE]
+        report["summary"] = ["No scored move.", CANNOT_SEE]
         return report
     diags = [r for r in scored if r["kind"] == "diagonal"]
     if diags:
@@ -737,8 +736,8 @@ def contour_report(results: Sequence[Dict[str, Any]], axes: Sequence[str] = ("X"
     lin_note = ""
     if len(pts) >= 2 and not spread_ok:
         lin_note = (
-            "The feeds were too close together to tell whether the diagonal error grows with the feed"
-            f" (it needs the fastest at least {LINEARITY_MIN_SPAN:g} x the slowest)."
+            "Diagonal error against feed: not evaluated, feed range too narrow"
+            f" (fastest at least {LINEARITY_MIN_SPAN:g} × slowest)."
         )
     if len(pts) >= 2 and spread_ok:
         f = np.array([p[0] for p in pts])
@@ -750,11 +749,11 @@ def contour_report(results: Sequence[Dict[str, Any]], axes: Sequence[str] = ("X"
             "worst_dev": worst,
             "proportional": bool(worst <= max(0.25 * float(np.max(s)), 2e-4)),
         }
-    # ---- plain words
+    # ---- summary lines
     summary: List[str] = []
     top = report["feeds"][-1]
     summary.append(
-        f"Largest distance from the path: {_um(report['contour_peak'])} peak, "
+        f"Contour error {_um(report['contour_peak'])} peak, "
         f"{_um(report['contour_rms'])} RMS."
     )
     if diags:
@@ -762,34 +761,34 @@ def contour_report(results: Sequence[Dict[str, Any]], axes: Sequence[str] = ("X"
         if report["ahead"]:
             behind = name_b if report["ahead"] == name_a else name_a
             summary.append(
-                f"{behind} lags {abs(tx - ty) * 1000.0:.2f} ms more than {report['ahead']} "
+                f"Lag mismatch {abs(tx - ty) * 1000.0:.2f} ms, {report['ahead']} ahead of {behind} "
                 f"({name_a} {tx * 1000.0:.2f} ms, {name_b} {ty * 1000.0:.2f} ms)."
             )
         else:
-            summary.append(f"{name_a} and {name_b} lag by the same time ({tx * 1000.0:.2f} ms).")
+            summary.append(f"Lag mismatch 0 ms ({name_a} and {name_b} {tx * 1000.0:.2f} ms).")
         if "diagonal_shift" in top:
             summary.append(
-                f"At {top['feed']:.3g} mm/s the diagonal sits {_um(top['diagonal_shift'])} off the line; "
-                f"the lag difference predicts {_um(top['predicted_shift'])}."
+                f"Diagonal at {top['feed']:.3g} mm/s: shift {_um(top['diagonal_shift'])}, "
+                f"{_um(top['predicted_shift'])} predicted from the lag mismatch."
             )
     lin = report["linearity"]
     if lin_note:
         summary.append(lin_note)
     if lin is not None:
         summary.append(
-            "The diagonal error grows in step with the feed, as a lag difference does."
+            "Diagonal error proportional to feed: lag mismatch."
             if lin["proportional"]
-            else "The diagonal error does not grow in step with the feed: something other than a plain lag difference is at work."
+            else "Diagonal error not proportional to feed: not a pure lag mismatch."
         )
     if "lag_ellipse" in top:
         summary.append(
-            f"Circle at {top['circle_feed']:.3g} mm/s: {_um(top['lag_ellipse'])} of ellipse flips with the direction "
-            f"(lag mismatch), {_um(top['geometry_ellipse'])} does not (scale or geometry)."
+            f"Circle at {top['circle_feed']:.3g} mm/s: ellipse {_um(top['lag_ellipse'])} from lag mismatch "
+            f"(changes with direction), {_um(top['geometry_ellipse'])} from scale or geometry (does not)."
         )
     if "radius_error_mean" in top:
         summary.append(
-            f"Mean radius error {top['radius_error_mean'] * 1000.0:+.1f} um, "
-            f"largest spike at a reversal {_um(top['reversal_peak'])} (reported only)."
+            f"Mean radius error {top['radius_error_mean'] * 1000.0:+.1f} µm, "
+            f"reversal spike {_um(top['reversal_peak'])}."
         )
     summary.append("Nothing was written to a drive.")
     summary.append(CANNOT_SEE)

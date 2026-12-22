@@ -124,7 +124,7 @@ def test_fake_fallback_only_opens_the_simulator(tmp_path, monkeypatch):
     monkeypatch.setattr(service_mod, "linuxcnc_conflicts", lambda *a, **k: [])
     svc = AutotuneService(home=str(tmp_path), fake_time_scale=0.0)
     try:
-        with pytest.raises(ServiceError, match="real-time core not available"):
+        with pytest.raises(ServiceError, match="Real-time core not available"):
             svc.connect(MachineSetup(interface="enp3s0", axes=[AxisSetup("X", 0)]))
         svc.connect(two_axis_setup())
         st = svc.status()
@@ -574,7 +574,7 @@ def test_head_to_head_tunes_each_engine_from_the_same_start(harness):
     assert [c["label"] for c in out["contenders"]] == ["ladder", "careful"]
     assert all(c["run_id"] and c["backup_id"] and c["status"] for c in out["contenders"])
     labels = [c["label"] for c in out["compare"]["candidates"]]
-    assert labels == ["Start of head to head", "ladder", "careful"]
+    assert labels == ["Before engine compare", "ladder", "careful"]
     assert all(c["n"] == 2 for c in out["compare"]["candidates"])
     # each engine started from the start, and the drive ends there too
     assert h.svc.read_params("X")["params"] == start

@@ -47,12 +47,12 @@ def test_worked_example_slight_ringing_on_the_179_hz_step(balanced):
     assert r["options"]["rest_noise_max_pct"] == pytest.approx(1.11, abs=0.005)
     assert set(r["options"]) == {"speed_gain_max_hz", "rest_noise_max_pct"}
     texts = [x["text"] for x in r["reasons"]]
-    assert texts[0] == "Speed gain no higher than 143 Hz, because you marked step 12."
+    assert texts[0] == "Speed gain max 143 Hz, step 12 marked"
     assert "1.11 %" in texts[1] and "step 12" in texts[1]
     # preview: the best old step under both limits is the 143 Hz step, 3.9 um
     assert r["preview"]["step"] == 11
     assert r["preview"]["ferr_rms"] * 1000 == pytest.approx(3.88, abs=0.02)
-    assert "estimate" in r["preview"]["text"] and "0.75" in r["preview"]["text"]
+    assert "Estimate" in r["preview"]["text"] and "0.75" in r["preview"]["text"]
 
 
 def test_bad_backs_off_by_the_profile_margin(balanced):
@@ -82,7 +82,7 @@ def test_mark_on_the_position_ladder(balanced):
     assert r["options"]["pos_gain_max_rad_s"] == 223.9
     # 0.8 x 2.93 % is looser than balanced's 1.5 % floor: sent anyway, the tuner keeps the lower one
     assert r["options"]["rest_noise_max_pct"] == pytest.approx(0.8 * 2.93, abs=0.02)
-    assert any("stopped at 1.50 %" in t for t in r["notes"])
+    assert any("profile limit was 1.50 %" in t for t in r["notes"])
     assert r["preview"]["label"] == "pos_223.9rads"
 
 
@@ -102,14 +102,14 @@ def test_neighbouring_marks_walk_back_to_the_last_unmarked_step(balanced):
 def test_mark_on_the_baseline_gives_no_limit(balanced):
     r = limits_from_feedback(balanced, [mark(step_of(balanced, "baseline_2"))])
     assert not r["usable"] and r["options"] == {} and r["preview"] is None
-    assert "before the run" in r["notes"][0]
+    assert "is the original gains" in r["notes"][0]
 
 
 def test_mark_on_the_first_ladder_step_is_blind_and_holds_the_start_gain(balanced):
     n = step_of(balanced, "speed_46.9hz")
     r = limits_from_feedback(balanced, [mark(n)])
     assert r["blind"] and r["options"] == {"speed_gain_max_hz": 37.5}
-    assert any("cannot see this sound" in t for t in r["notes"])
+    assert any("not in the torque signal" in t for t in r["notes"])
 
 
 def test_mark_on_a_feedforward_or_verify_step_holds_each_gain_below_its_last_raise(balanced):
@@ -119,7 +119,7 @@ def test_mark_on_a_feedforward_or_verify_step_holds_each_gain_below_its_last_rai
         assert r["options"]["speed_gain_max_hz"] == 178.8
         assert r["options"]["pos_gain_max_rad_s"] == 322.4
         assert r["options"]["speed_ff_filter_max_hz"] == 318.0
-        note = next(t for t in r["notes"] if "did not raise a loop gain itself" in t)
+        note = next(t for t in r["notes"] if "raised no loop gain" in t)
         assert "step 13" in note and "step 21" in note and "step 22" in note
 
 
@@ -135,7 +135,7 @@ def test_fine_louder_than_a_marked_step_drops_the_noise_limit(balanced):
     assert r["noise_limit_pct"] is None and "rest_noise_max_pct" not in r["options"]
     assert any("no noise limit" in t for t in r["notes"])
     assert r["options"]["speed_gain_max_hz"] == 143.0  # the earlier, marked step still decides the gain
-    assert any("marked fine but comes after" in t for t in r["notes"])
+    assert any("before it is marked as a problem" in t for t in r["notes"])
     only_fine = limits_from_feedback(balanced, [mark(13, kind="fine")])
     assert not only_fine["usable"] and only_fine["step"] is None
 
@@ -154,7 +154,7 @@ def test_run_without_rest_noise_falls_back_to_the_ceiling(balanced):
         m["metrics"].pop("rest_noise_pct")
     r = limits_from_feedback(run, [mark(12)])
     assert r["options"] == {"speed_gain_max_hz": 143.0}
-    assert any("no torque noise reading" in t for t in r["notes"])
+    assert any("No torque noise reading" in t for t in r["notes"])
     assert r["preview"]["step"] == 11
 
 
@@ -164,7 +164,7 @@ def test_a_tighter_option_of_the_run_itself_is_respected(balanced):
     r = limits_from_feedback(run, [mark(12)])  # 143 Hz is above what that run was allowed
     # Still sent, at the run's own cap: the next run may use another profile.
     assert r["options"]["speed_gain_max_hz"] == 120.0
-    assert any("already stops at 120" in t for t in r["notes"])
+    assert any("profile limit is 120" in t for t in r["notes"])
 
 
 def test_the_noise_limit_does_not_move_with_the_next_baseline(balanced):

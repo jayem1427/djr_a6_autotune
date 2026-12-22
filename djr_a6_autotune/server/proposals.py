@@ -27,6 +27,7 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
+from ..runlog import line
 from ..contracts import TuneRequest
 from ..engine.config import PROFILES, OneClickConfig
 from ..feedback import LADDERS
@@ -80,7 +81,7 @@ class ProposalDesk:
 
     def _resolve(self, p: Dict[str, Any], status: str, reason: str = "") -> None:
         p["status"], p["reason"] = status, reason
-        self._say(f"proposal {p['id']} {status}" + (f": {reason}" if reason else ""))
+        self._say(line("proposal", p["id"], status, reason))
         self._emit({"type": "proposal", "id": p["id"], "status": status})
 
     def _say(self, message: str) -> None:
@@ -150,7 +151,7 @@ class ProposalDesk:
             self._all[p["id"]] = p
             for old in list(self._all)[:-KEEP]:
                 del self._all[old]
-            self._say(f"proposal {p['id']} via MCP: {kind} {axis}")
+            self._say(line("proposal", p["id"], "pending", f"{kind} {axis}", "from MCP"))
             self._emit({"type": "proposal", "id": p["id"], "status": "pending"})
             return self._view(p, self._clock())
 
@@ -209,7 +210,7 @@ class ProposalDesk:
             name, unit = LIMITS[key]
             reasons = [r for r in reasons if r["option"] != key]
             reasons.append({"option": key, "value": float(value), "step": None,
-                            "text": f"{name} no higher than {value:.4g} {unit}, asked for via MCP."})
+                            "text": f"{name} max {value:.4g} {unit}, from the MCP request"})
         req = TuneRequest(axes=[axis], profile=profile, options=dict(options), parent_run=run_id, proposed_by="mcp")
         self._checked(req)
         a = self._axis_setup(axis)
@@ -225,7 +226,7 @@ class ProposalDesk:
                 "unit": a.unit, "stroke": a.stimulus.get("stroke"), "feed": a.stimulus.get("feed"),
                 "cycles": a.stimulus.get("cycles"), "travel": [-a.travel_neg, a.travel_pos],
             },
-            "writes": "New gains under these limits. A backup is saved first.",
+            "writes": "New gains within these limits. Backup saved before the first write.",
             "_marks": found["options"],
         }
 

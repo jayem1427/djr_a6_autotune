@@ -56,6 +56,7 @@ from typing import Any, Callable, Dict, Generator, List, Optional, Tuple
 
 import numpy as np
 
+from ..runlog import GAIN_NAME, item_of, small
 from .config import (
     CEILING_OPTIONS,
     CORE_GAIN_KEYS,
@@ -333,6 +334,7 @@ class OneClickTuner:
             raise ValueError(f"no stimulus for axis {config.axis!r}")
         self.io = io
         self.unit: str = getattr(io, "unit", "mm")
+        self._eu = small(self.unit)
         self.journal = TuneJournal(
             journal_dir,
             config.axis,
@@ -474,10 +476,10 @@ class OneClickTuner:
         self.result = result
         session_open = False
         try:
-            self._progress("preflight", "checking drive state...")
+            self._progress("preflight", "Drive state")
             self._preflight()
 
-            self._progress("baseline", "reading drive parameters...")
+            self._progress("baseline", "Parameter read")
             self._read_baseline()
             result.baseline_values = {
                 k: self._baseline[k] for k in TOUCHABLE_KEYS if k in self._baseline
@@ -499,8 +501,7 @@ class OneClickTuner:
                 self.journal.event(
                     "baseline",
                     "ferr-window",
-                    f"6065 set to {window:g} {self.unit} for tuning "
-                    f"(was {prior_ferr:g}); it is restored when the run ends",
+                    f"0x6065  {prior_ferr:g} → {window:g} {self.unit}  until the end of the run",
                     prior=prior_ferr,
                     tuning=window,
                     abort_ferr=self._abort_ferr,
@@ -522,7 +523,7 @@ class OneClickTuner:
 
             if self.cfg.dry_run:
                 result.status = "dry_run"
-                result.reason = "dry run: measured the baseline only, wrote nothing"
+                result.reason = "dry run, baseline only, nothing written"
                 result.final_values = dict(result.baseline_values)
                 result.final_score = base_m.score
                 result.final_metrics = base_m.metrics()
@@ -576,7 +577,7 @@ class OneClickTuner:
             if verify_outcome == "revert_baseline":
                 result.final_score = final_m.score if final_m is not None else None
                 result.status = "reverted"
-                result.reason = "verify stayed unstable after backoff: baseline restored"
+                result.reason = "final check unstable after back-off, original gains restored"
             elif verify_outcome == "keep_best":
                 result.final_score = self._best_score
                 improvement = None
@@ -589,10 +590,9 @@ class OneClickTuner:
                 result.improvement_pct = improvement
                 result.status = "improved"
                 result.reason = (
-                    f"verify/backoff failed but best stable step kept "
-                    f"({improvement:.1f}% better than baseline)"
+                    f"final check failed, best stable step kept, score {-improvement:+.1f} %"
                     if improvement is not None
-                    else "verify/backoff failed but best stable step kept"
+                    else "final check failed, best stable step kept"
                 )
                 if self.cfg.save_presets:
                     result.preset_name = self._save_final_preset()
@@ -608,10 +608,10 @@ class OneClickTuner:
                 result.improvement_pct = improvement
                 if baseline_unstable and final_m is not None and not final_m.unstable:
                     result.status = "improved"
-                    result.reason = "baseline was unstable; final tune is stable"
+                    result.reason = "baseline unstable, final tune stable"
                 elif improvement is not None and improvement >= 1.0:
                     result.status = "improved"
-                    result.reason = f"score improved {improvement:.1f}%"
+                    result.reason = f"score {-improvement:+.1f} %"
                 elif self._first_unstable and any(
                     abs(result.final_values.get(k, 0.0) - result.baseline_values.get(k, 0.0))
                     > 1e-6
@@ -622,17 +622,16 @@ class OneClickTuner:
                     # got worse. Safer, so keep and save it.
                     result.status = "margin_limited"
                     result.reason = (
-                        "baseline was within the stability margin; gains lowered "
-                        "to "
+                        "baseline above the stability margin, gains lowered: "
                         + ", ".join(
-                            f"{k}={self._current[k]:g} ({self.cfg.margin_ratio:g} x "
-                            f"first ring {v:g})"
+                            f"{GAIN_NAME.get(k, k)} {self._current[k]:g} ({self.cfg.margin_ratio:g} × "
+                            f"first ringing {v:g})"
                             for k, v in self._first_unstable.items()
                         )
                     )
                 else:
                     result.status = "no_change"
-                    result.reason = "no meaningful improvement found beyond the baseline"
+                    result.reason = "no step above the improvement limit"
                 if self.cfg.save_presets and result.status in ("improved", "margin_limited"):
                     result.preset_name = self._save_final_preset()
 
@@ -640,10 +639,10 @@ class OneClickTuner:
             return result
 
         except (OneClickCancelled, KeyboardInterrupt, GeneratorExit) as exc:
-            self.journal.event("cancel", "cancelled", "cancelled: reverting")
+            self.journal.event("cancel", "cancelled", "cancelled, restoring original gains")
             self._revert_to_baseline("cancel")
             result.status = "cancelled"
-            result.reason = "cancelled by operator; baseline restored"
+            result.reason = "cancelled, original gains restored"
             result.final_values = dict(result.baseline_values)
             self._finalize(result)
             if isinstance(exc, GeneratorExit):
@@ -662,16 +661,16 @@ class OneClickTuner:
                 try:
                     self.io.restore_ferr_window()
                     self.journal.event(
-                        "finalize", "ferr-window", "6065 restored to its value before the run"
+                        "finalize", "ferr-window", "0x6065  restored"
                     )
                 except Exception as exc:  # noqa: BLE001
                     self.journal.event(
                         "finalize",
                         "CRITICAL",
-                        f"could not restore 6065 following error window: {exc}. "
-                        "Restore it from the pre_one_click backup.",
+                        f"0x6065 following error window NOT restored: {exc}. "
+                        "Restore the pre_one_click backup.",
                     )
-                    result.notes.append(f"6065 NOT restored: {exc}")
+                    result.notes.append(f"0x6065 NOT restored: {exc}")
                 self._ferr_relaxed = False
             if session_open:
                 try:
@@ -710,13 +709,13 @@ class OneClickTuner:
             self.journal.event(
                 "preflight",
                 "info",
-                f"drive torque limit 0x6072 = {drive_lim:g}% -> guard {guard:g}%",
+                f"0x6072 torque limit {drive_lim:g} %  guard {guard:g} %",
             )
         else:
             self.journal.event(
                 "preflight",
                 "info",
-                f"0x6072 not readable; torque guard stays {self._torque_guard:g}%",
+                f"0x6072 torque limit unreadable  guard {self._torque_guard:g} %",
             )
 
         stim = cfg.stimulus
@@ -736,14 +735,13 @@ class OneClickTuner:
             raise OneClickError(
                 f"preflight failed: no room for a {stim.stroke:g} {self.unit} "
                 f"stroke inside the travel window [{lo:g}, {hi:g}] from {pos:g}"
-                + (" (a vertical axis only moves up first)" if self._vertical else "")
+                + (" (vertical axis: first move is up)" if self._vertical else "")
             )
         self._signed_stroke = direction * abs(stim.stroke)
         self.journal.event(
             "preflight",
             "stimulus",
-            f"stimulus direction {'+' if direction > 0 else '-'}"
-            f"{abs(stim.stroke):g} {self.unit}",
+            f"test move {direction * abs(stim.stroke):+g} {self.unit}  F{stim.feed:g}  {stim.cycles} cycles",
             direction=direction,
             spec=stim.describe(),
         )
@@ -771,8 +769,8 @@ class OneClickTuner:
         stroke = self._signed_stroke
         self._progress(
             "sweep",
-            f"travel check: {stroke:+g} {self.unit} and back at F{feed:g} "
-            f"(stops at {limit:.3f} {self.unit} of following error)",
+            f"{stroke:+g} {self.unit} and back at F{feed:g}, "
+            f"following error limit {limit:.3f} {self.unit}",
         )
         self._check_cancel()
         answer = yield SweepRequest(stroke, feed, limit)
@@ -788,9 +786,9 @@ class OneClickTuner:
             self.journal.event(
                 "sweep",
                 "ok",
-                "travel check passed: the test stroke is free"
+                f"passed  {stroke:+g} {self.unit}  F{feed:g}"
                 + "".join(
-                    f"; {leg} torque {v['torque_mean_pct']:+.1f}% mean, {v['torque_peak_pct']:.1f}% peak"
+                    f"  {leg} trq {v['torque_mean_pct']:+.1f} % mean {v['torque_peak_pct']:.1f} % peak"
                     for leg, v in legs.items()
                 ),
                 feed=feed,
@@ -803,15 +801,15 @@ class OneClickTuner:
         why = str(answer.get("reason") or "the move was stopped")
         if answer.get("obstruction"):
             text = (
-                f"travel check stopped{at}: the axis hit something inside its test stroke "
+                f"travel check stopped{at}: obstruction inside the test stroke "
                 f"({why}). Nothing was changed. Shorten the travel window or move the axis "
-                "away from the end stop, then clear the stop and arm it again"
+                "away from the end stop, clear the stop, arm again"
             )
         else:
             text = (
                 f"travel check stopped{at} on the {answer.get('leg') or 'first'} leg: {why}. "
-                "Nothing was changed. The axis could not follow a slow move over its test "
-                "stroke: look for a limit switch, a tight spot or a brake before tuning"
+                "Nothing was changed. The axis did not follow a slow move over its test "
+                "stroke: check for a limit switch, a tight spot or a closed brake"
             )
         self.journal.event(
             "sweep", "stopped", text, feed=feed, ferr_limit=limit, legs=legs,
@@ -826,7 +824,7 @@ class OneClickTuner:
             self.journal.event(
                 "baseline",
                 "warning",
-                f"{len(failed)} parameter reads failed (they will never be written)",
+                f"{len(failed)} parameters unreadable, excluded from writes",
                 failed=failed,
             )
         missing_core = [k for k in CORE_GAIN_KEYS if k not in values]
@@ -847,8 +845,7 @@ class OneClickTuner:
             self.journal.event(
                 "baseline",
                 "warning",
-                "drive 6065 window unreadable; using fallback FERR abort "
-                f"limit {self._abort_ferr:g} {self.unit}",
+                f"0x6065 unreadable  following error abort limit {self._abort_ferr:g} {self.unit}",
             )
 
         notch_missing = [k for k in NOTCH_KEYS if k not in self._baseline]
@@ -857,7 +854,7 @@ class OneClickTuner:
             self.journal.event(
                 "baseline",
                 "warning",
-                "notch objects unread or not mapped; automatic notch disabled",
+                "notch objects unreadable or not mapped  automatic notch off",
                 missing=notch_missing,
             )
         self.journal.event(
@@ -873,17 +870,16 @@ class OneClickTuner:
             return None
         try:
             name = self.io.save_backup(
-                "pre_one_click", "automatic backup before one-click tuning"
+                "pre_one_click", "before tune run"
             )
-            self.journal.event("baseline", "backup", f"baseline backup saved: {name}")
+            self.journal.event("baseline", "backup", f"backup saved  {name}")
             return name
         except Exception as exc:  # noqa: BLE001
             # Not fatal (the journal holds the values), but say so.
             self.journal.event(
                 "baseline",
                 "warning",
-                f"could not save the backup ({exc}); the journal still has "
-                "the baseline values",
+                f"backup NOT saved ({exc})  baseline values are in the run journal",
             )
             return None
 
@@ -894,27 +890,20 @@ class OneClickTuner:
             self.journal.event(
                 "setup",
                 "warning",
-                "drive auto-tuning mode unread or not mapped; assuming manual; the drive "
-                "may fight gain writes if its auto-tune is active",
+                "drive auto-tuning mode unreadable or not mapped, assumed manual",
             )
             return
         manual = float(self.io.manual_mode_value)
         if abs(float(mode) - manual) > 1e-9:
-            self.journal.event(
-                "setup",
-                "write",
-                f"drive auto-tuning mode {mode:g} -> {manual:g} (manual) so the "
-                "drive does not overwrite our gains",
-            )
             self._write_values("setup", {MODE_KEY: manual})
 
     def _phase_rescue(self, base_m: Measurement) -> MeasureGen:
         """Baseline already rings: soften speed gain / notch until stable."""
-        self._progress("rescue", "baseline unstable; softening first...")
+        self._progress("rescue", "Baseline unstable, reducing gains")
         self.journal.event(
             "rescue",
             "start",
-            f"baseline unstable ({base_m.unstable_why}); rescue before ladder",
+            f"baseline unstable, reducing gains  max {self.cfg.rescue_max_steps} steps",
         )
         m = base_m
         for attempt in range(1, self.cfg.rescue_max_steps + 1):
@@ -925,7 +914,7 @@ class OneClickTuner:
                 m = yield from self._measure(f"rescue_notch_{attempt}")
                 if not m.unstable:
                     self.journal.event(
-                        "rescue", "ok", "notch stabilized the baseline"
+                        "rescue", "ok", "baseline stable with notch"
                     )
                     self._update_best(m)
                     return m
@@ -938,17 +927,16 @@ class OneClickTuner:
                 "rescue",
                 "backoff",
                 f"speed gain {self._current['speed_gain_hz']:.1f} -> "
-                f"{new_speed:.1f} Hz (attempt {attempt})",
+                f"{new_speed:.1f} Hz, attempt {attempt}",
             )
             self._write_values("rescue", {"speed_gain_hz": new_speed})
             m = yield from self._measure(f"rescue_soften_{attempt}")
         if m.unstable:
             raise OneClickError(
-                "rescue failed: axis still unstable after "
-                f"{self.cfg.rescue_max_steps} soften steps; check mechanics "
-                "(coupling, notch on the drive panel) before auto-tuning"
+                f"baseline unstable after {self.cfg.rescue_max_steps} gain reductions: "
+                "check the coupling and the drive's notch filters"
             )
-        self.journal.event("rescue", "ok", "baseline stabilized")
+        self.journal.event("rescue", "ok", "baseline stable")
         self._update_best(m)
         return m
 
@@ -971,9 +959,9 @@ class OneClickTuner:
             self.journal.event(
                 "speed",
                 "filter",
-                f"torque filter {start_filter:g} Hz follows the speed gain: raised to "
-                f"{max(cfg.torque_filter_ratio, 1 / cfg.speed_vs_filter_cap):g} x the speed gain when needed, "
-                f"never lowered, at most {filt:g} Hz",
+                f"torque filter {start_filter:g} Hz  tracks "
+                f"{max(cfg.torque_filter_ratio, 1 / cfg.speed_vs_filter_cap):g} × speed gain  "
+                f"range {start_filter:g} to {filt:g} Hz",
             )
         # END torque filter follows speed
         if cfg.speed_vs_filter_cap > 0 and filt:
@@ -983,17 +971,15 @@ class OneClickTuner:
                 self.journal.event(
                     "speed",
                     "cap",
-                    f"speed gain capped at {cap:.1f} Hz "
-                    f"({cfg.speed_vs_filter_cap:g} x torque filter "
-                    f"{filt:g} Hz)",
+                    f"cap {cap:.1f} Hz  {cfg.speed_vs_filter_cap:g} × torque filter {filt:g} Hz",
                 )
         cur = self._current[key]
         self.journal.event(
-            "speed", "start", f"speed ladder from {cur:.1f} Hz, cap {cap:.1f} Hz"
+            "speed", "start", f"start {cur:.1f} Hz  cap {cap:.1f} Hz  step ×{cfg.speed_step_ratio:g}"
         )
         if cur >= cap:
             self.journal.event(
-                "speed", "skip", "already at or above the cap; nothing to climb"
+                "speed", "skip", "at the cap, skipped"
             )
             return ref
 
@@ -1007,14 +993,13 @@ class OneClickTuner:
                 self.journal.event(
                     "speed",
                     "done",
-                    "reached cap"
+                    "cap reached"
                     if limit >= cap
-                    else f"reached {limit:.1f} Hz: the notch must stay above "
-                    f"{cfg.notch_speed_ratio:g} x the speed gain",
+                    else f"cap {limit:.1f} Hz reached  notch / {cfg.notch_speed_ratio:g}",
                 )
                 break
             self._progress(
-                "speed", f"step {step}: trying {cand:.1f} Hz (was {cur:.1f})"
+                "speed", f"step {step}: speed gain {cur:.1f} → {cand:.1f} Hz"
             )
             prev_filter = self._current.get(FILTER_KEY)
             self._write_values("speed", self._speed_update(cand, start_filter, movable))
@@ -1027,7 +1012,7 @@ class OneClickTuner:
                         self.journal.event(
                             "speed",
                             "notch-ok",
-                            "notch cleared the ring; continuing ladder",
+                            "notch kept",
                         )
                         if self._improved(m2, ref, self._improve_pct):
                             ref = m2
@@ -1049,8 +1034,8 @@ class OneClickTuner:
                     ref = yield from self._measure(f"speed_margin_{target:.1f}hz")
                     if ref.unstable:
                         raise OneClickError(
-                            f"still unstable at the margin gain {target:.1f} Hz "
-                            f"({ref.unstable_why}); check mechanics"
+                            f"unstable at the margin gain {target:.1f} Hz "
+                            f"({ref.unstable_why}): check the mechanics"
                         )
                     self._update_best(ref)
                 break
@@ -1058,7 +1043,7 @@ class OneClickTuner:
             loud = self._too_loud(m)
             if loud:
                 self.journal.event(
-                    "speed", "noise", f"{cand:.1f} Hz refused: {loud}; staying at {cur:.1f} Hz"
+                    "speed", "noise", f"{cand:.1f} Hz rejected: {loud}; back to {cur:.1f} Hz", why=loud
                 )
                 self._write_values("speed", self._speed_back(cur, prev_filter, movable))
                 break
@@ -1080,6 +1065,7 @@ class OneClickTuner:
                     f"{cand:.1f} Hz stable but no {self._improve_pct:.1f}% "
                     f"improvement ({m.summary(False)}); reverting to {cur:.1f} Hz "
                     f"(stall {stalls}/{cfg.max_stall_steps})",
+                    why=f"improvement < {self._improve_pct:.1f} %",
                 )
                 self._write_values("speed", self._speed_back(cur, prev_filter, movable))
                 if stalls >= cfg.max_stall_steps:
@@ -1100,12 +1086,11 @@ class OneClickTuner:
         self.journal.event(
             "position",
             "start",
-            f"position ladder from {cur:.1f} rad/s toward ~{target:.1f} "
-            f"(cap {cap:.1f})",
+            f"start {cur:.1f} rad/s  target {target:.1f} rad/s  cap {cap:.1f} rad/s  step ×{cfg.pos_step_ratio:g}",
         )
         if cur >= cap:
             self.journal.event(
-                "position", "skip", "already at or above the cap; leaving it alone"
+                "position", "skip", "at the cap, skipped"
             )
             return ref
 
@@ -1115,11 +1100,11 @@ class OneClickTuner:
             cur = self._current[key]
             cand = min(cap, max(cur * cfg.pos_step_ratio, cur + 2.0))
             if cand <= cur + 0.05:
-                self.journal.event("position", "done", "reached cap")
+                self.journal.event("position", "done", "cap reached")
                 break
             self._progress(
                 "position",
-                f"step {step}: trying {cand:.1f} rad/s (was {cur:.1f})",
+                f"step {step}: Kp {cur:.1f} → {cand:.1f} rad/s",
             )
             self._write_values("position", {key: cand})
             m = yield from self._measure(f"pos_{cand:.1f}rads")
@@ -1140,15 +1125,15 @@ class OneClickTuner:
                     ref = yield from self._measure(f"pos_margin_{target:.1f}rads")
                     if ref.unstable:
                         raise OneClickError(
-                            f"still unstable at the margin gain {target:.1f} "
-                            f"rad/s ({ref.unstable_why}); check mechanics"
+                            f"unstable at the margin gain {target:.1f} "
+                            f"rad/s ({ref.unstable_why}): check the mechanics"
                         )
                     self._update_best(ref)
                 break
             loud = self._too_loud(m)
             if loud:
                 self.journal.event(
-                    "position", "noise", f"{cand:.1f} rad/s refused: {loud}; staying at {cur:.1f}"
+                    "position", "noise", f"{cand:.1f} rad/s rejected: {loud}; back to {cur:.1f}", why=loud
                 )
                 self._write_values("position", {key: cur})
                 break
@@ -1167,6 +1152,7 @@ class OneClickTuner:
                     f"{cand:.1f} rad/s stable but no improvement "
                     f"({m.summary(False)}); reverting to {cur:.1f} "
                     f"(stall {stalls}/{cfg.max_stall_steps})",
+                    why=f"improvement < {self._improve_pct:.1f} %",
                 )
                 self._write_values("position", {key: cur})
                 if stalls >= cfg.max_stall_steps:
@@ -1196,18 +1182,16 @@ class OneClickTuner:
                 self.journal.event(
                     "integral",
                     "skip",
-                    f"best already {imp:.1f}% better than baseline "
-                    f"(>={cfg.integral_skip_improved_pct:g}%); skipping integral tighten",
+                    f"skipped  score {-imp:+.1f} %  limit {-cfg.integral_skip_improved_pct:+g} %",
                 )
                 return ref
         self.journal.event(
             "integral",
             "start",
-            f"integral tighten from {cur:.2f} ms toward {floor:.2f} ms "
-            "(lower = stronger)",
+            f"start {cur:.2f} ms  floor {floor:.2f} ms  step ×{cfg.integral_step_ratio:g}",
         )
         if cur <= floor:
-            self.journal.event("integral", "skip", "already at or below the floor")
+            self.journal.event("integral", "skip", "at the floor, skipped")
             return ref
 
         steps = self._ladder_steps(floor, cur, 1.0 / max(cfg.integral_step_ratio, 1e-6))
@@ -1216,10 +1200,10 @@ class OneClickTuner:
             cur = self._current[key]
             cand = max(floor, cur * cfg.integral_step_ratio)
             if cand >= cur - 0.01:
-                self.journal.event("integral", "done", "reached floor")
+                self.journal.event("integral", "done", "floor reached")
                 break
             self._progress(
-                "integral", f"step {step}: trying {cand:.2f} ms (was {cur:.2f})"
+                "integral", f"step {step}: Ti {cur:.2f} → {cand:.2f} ms"
             )
             self._write_values("integral", {key: cand})
             m = yield from self._measure(f"integral_{cand:.2f}ms")
@@ -1242,7 +1226,7 @@ class OneClickTuner:
             loud = self._too_loud(m)
             if loud:
                 self.journal.event(
-                    "integral", "noise", f"{cand:.2f} ms refused: {loud}; staying at {cur:.2f} ms"
+                    "integral", "noise", f"{cand:.2f} ms rejected: {loud}; back to {cur:.2f} ms", why=loud
                 )
                 self._write_values("integral", {key: cur})
                 break
@@ -1253,7 +1237,7 @@ class OneClickTuner:
                 self.journal.event(
                     "integral",
                     "accept",
-                    f"{cand:.2f} ms accepted (rms {rms_gain:+.1f}%, "
+                    f"{cand:.2f} ms accepted (rms {-rms_gain:+.1f}%, "
                     f"peak {peak_regress:+.1f}%)",
                 )
                 ref = m
@@ -1262,9 +1246,9 @@ class OneClickTuner:
                 self.journal.event(
                     "integral",
                     "stall",
-                    f"{cand:.2f} ms: rms {rms_gain:+.1f}% / peak "
-                    f"{peak_regress:+.1f}%; not worth it, reverting to "
-                    f"{cur:.2f} ms",
+                    f"{cand:.2f} ms: rms {-rms_gain:+.1f}% / peak "
+                    f"{peak_regress:+.1f}%; back to {cur:.2f} ms",
+                    why=f"RMS {-rms_gain:+.1f} %  peak {peak_regress:+.1f} %",
                 )
                 self._write_values("integral", {key: cur})
                 break
@@ -1299,10 +1283,8 @@ class OneClickTuner:
         self.journal.event(
             "baseline",
             "stimulus",
-            f"speed feedforward is {ff:g}%: at F{stim.feed:g} the axis would trail "
-            f"by about {lag:.3f} {self.unit} (speed / position gain), too close to "
-            f"the {self._abort_ferr:g} {self.unit} abort limit. Test speed lowered "
-            f"to F{feed:g} for this run",
+            f"feed lowered F{stim.feed:g} → F{feed:g}  speed FF {ff:g} %  "
+            f"expected lag {lag:.3f} {self.unit}  abort limit {self._abort_ferr:g} {self.unit}",
             expected_lag=lag,
             feed_before=stim.feed,
             feed=feed,
@@ -1344,11 +1326,7 @@ class OneClickTuner:
             if rt.move_score > 0
             else 0.0
         )
-        word = "better" if gain >= 0 else "worse"
-        text = (
-            f"error while moving {abs(gain):.1f}% {word}, lag {mt.cruise_lag:+.5f}, "
-            f"past target {mt.overshoot:.5f} (allowed {allowed_overshoot:.5f})"
-        )
+        text = f"score while moving {-gain:+.1f} %, overshoot limit {allowed_overshoot * 1000:.1f} {self._eu}"
         if mt.overshoot > allowed_overshoot:
             return "overshoot", text
         loud = self._too_loud(m)
@@ -1381,11 +1359,11 @@ class OneClickTuner:
         if not self._writable([key]) or skey not in self._current:
             if not trim:
                 self.journal.event(
-                    phase, "skip", "this drive profile maps no speed feedforward"
+                    phase, "skip", "skipped, not mapped in the drive profile"
                 )
             return ref
         if ref.tracking is None:
-            self.journal.event(phase, "skip", "no usable move in the last capture")
+            self.journal.event(phase, "skip", "skipped, no usable move in the last capture")
             return ref
 
         if not self._current.get(skey):
@@ -1394,8 +1372,7 @@ class OneClickTuner:
                     self.journal.event(
                         phase,
                         "skip",
-                        "speed FF is switched off on the drive and "
-                        "speed_ff_switch_on is false; left alone",
+                        "skipped, off on the drive and speed_ff_switch_on is false",
                     )
                 return ref
             on = float(getattr(self.io, "speed_ff_source_on", 1.0))
@@ -1404,7 +1381,7 @@ class OneClickTuner:
             self.journal.event(
                 phase,
                 "switch-on",
-                f"speed FF was off: source set to {on:g} at 0% (no effect yet)",
+                f"source 0 → {on:g} at 0 %",
             )
 
         lo = max(0.0, self._pmin(key))
@@ -1420,10 +1397,10 @@ class OneClickTuner:
         self.journal.event(
             phase,
             "start",
-            f"speed FF {'trim' if trim else 'first pass'} from {self._current[key]:g}% "
-            f"(lag {ref.tracking.cruise_lag:+.5f} {self.unit} at "
-            f"{ref.tracking.v_cruise:g} {self.unit}/s, limit {hi:g}%, may end a move "
-            f"{allowed:.5f} {self.unit} past the target)",
+            f"speed FF {'trim' if trim else 'first pass'}  start {self._current[key]:g} %  "
+            f"lag {ref.tracking.cruise_lag * 1000:+.1f} {self._eu} at "
+            f"{ref.tracking.v_cruise:g} {self.unit}/s  cap {hi:g} %  overshoot limit "
+            f"{allowed * 1000:.1f} {self._eu}",
         )
 
         reduced = False
@@ -1435,7 +1412,7 @@ class OneClickTuner:
                     break
                 self._check_cancel()
                 cand = round(max(lo, cur - down), 1)
-                self._progress(phase, f"step {step}: speed FF {cand:g}% (was {cur:g})")
+                self._progress(phase, f"step {step}: speed FF {cur:g} → {cand:g} %")
                 self._write_values(phase, {key: cand})
                 m = yield from self._measure(f"sff_{cand:g}pct")
                 if (
@@ -1448,6 +1425,7 @@ class OneClickTuner:
                         "stall",
                         f"{cand:g}% did not shorten the overshoot "
                         f"({m.summary(False)}); back to {cur:g}%",
+                        why="overshoot not reduced",
                     )
                     self._write_values(phase, {key: cur})
                     break
@@ -1476,10 +1454,10 @@ class OneClickTuner:
             cand = min(cur + cfg.speed_ff_step_pct, max(cur - cfg.speed_ff_step_pct, target))
             cand = round(min(hi, max(lo, cand)), 1)
             if abs(cand - cur) < 0.5:
-                self.journal.event(phase, "done", f"speed FF settled at {cur:g}%")
+                self.journal.event(phase, "done", f"speed FF {cur:g} %  settled")
                 break
             while True:
-                self._progress(phase, f"step {step}: speed FF {cand:g}% (was {cur:g})")
+                self._progress(phase, f"step {step}: speed FF {cur:g} → {cand:g} %")
                 self._write_values(phase, {key: cand})
                 m = yield from self._measure(f"sff_{cand:g}pct")
                 verdict, text = self._speed_ff_verdict(m, ref, allowed)
@@ -1487,7 +1465,7 @@ class OneClickTuner:
                     # Half the step, once: the limit is somewhere in between.
                     bisected = True
                     self.journal.event(
-                        phase, "overshoot", f"{cand:g}%: {text}; trying half the step"
+                        phase, "overshoot", f"{cand:g}%: {text}; half step next", why=text
                     )
                     cand = round((cur + cand) / 2.0, 1)
                     continue
@@ -1504,6 +1482,7 @@ class OneClickTuner:
                 phase,
                 "backoff" if verdict in ("unstable", "overshoot", "loud") else "stall",
                 f"{cand:g}%: {text}; back to {cur:g}%",
+                why=text,
             )
             self._write_values(phase, {key: cur})
             break
@@ -1511,7 +1490,7 @@ class OneClickTuner:
         if self._current[key] <= 0.05 and not self._baseline.get(skey):
             # Nothing gained: leave the drive's switch as it was found.
             self._write_values(phase, {skey: self._baseline[skey], key: self._baseline[key]})
-            self.journal.event(phase, "switch-off", "no speed FF kept: source switched off again")
+            self.journal.event(phase, "switch-off", "speed FF not kept  source back to 0")
             self._sff_gave_up = True
             return ref
         if trim and cfg.speed_ff_filter_tune and self._writable([fkey]):
@@ -1535,7 +1514,7 @@ class OneClickTuner:
                 cand = float(round(min(hi, max(lo, cur * r))))
                 if abs(cand - cur) < 1.0:
                     break
-                self._progress(phase, f"speed FF filter {cand:g} Hz (was {cur:g})")
+                self._progress(phase, f"speed FF filter {cur:g} → {cand:g} Hz")
                 self._write_values(phase, {key: cand})
                 m = yield from self._measure(f"sff_filter_{cand:g}hz")
                 verdict, text = self._speed_ff_verdict(m, ref, allowed)
@@ -1549,6 +1528,7 @@ class OneClickTuner:
                     phase,
                     "backoff" if verdict in ("unstable", "overshoot", "loud") else "stall",
                     f"filter {cand:g} Hz: {text}; back to {cur:g} Hz",
+                    why=text,
                 )
                 self._write_values(phase, {key: cur})
                 break
@@ -1566,15 +1546,14 @@ class OneClickTuner:
             self.journal.event(
                 "feedforward",
                 "skip",
-                "torque FF source is off or torque_ff_pct unreadable; "
-                "the tuner does not switch FF on",
+                "torque FF skipped, source is off on the drive or unreadable",
             )
             return ref
         lo = max(cfg.ff_min_pct, self._pmin(key))
         hi = min(cfg.ff_max_pct, self._pmax(key))
         self.journal.event(
             "feedforward", "start",
-            f"torque FF {self._current[key]:g}% (search {lo:g}-{hi:g}%)",
+            f"torque FF  start {self._current[key]:g} %  range {lo:g} to {hi:g} %",
         )
         for ratio in (cfg.ff_step_ratio, 1.0 / cfg.ff_step_ratio):
             moved = False
@@ -1585,7 +1564,7 @@ class OneClickTuner:
                 if abs(cand - cur) < 0.5:
                     break
                 self._progress(
-                    "feedforward", f"step {step}: torque FF {cand:g}% (was {cur:g})"
+                    "feedforward", f"step {step}: torque FF {cur:g} → {cand:g} %"
                 )
                 self._write_values("feedforward", {key: cand})
                 m = yield from self._measure(f"ff_{cand:g}pct")
@@ -1607,7 +1586,8 @@ class OneClickTuner:
                 else:
                     self.journal.event(
                         "feedforward", "stall",
-                        f"{cand:g}% no better; back to {cur:g}%",
+                        f"{cand:g}% not improved; back to {cur:g}%",
+                        why=f"improvement < {max(cfg.ff_improve_min_pct, self._improve_pct):.1f} %",
                     )
                     self._write_values("feedforward", {key: cur})
                     break
@@ -1625,7 +1605,7 @@ class OneClickTuner:
         lo, hi = state.get("min_limit"), state.get("max_limit")
         if start is None or lo is None or hi is None:
             self.journal.event(
-                "verify", "skip", "multi-position verify needs a travel window"
+                "verify", "skip", "offsets skipped, no travel window"
             )
             return final_m, outcome
         reach = abs(self._signed_stroke) + 1.0
@@ -1636,18 +1616,18 @@ class OneClickTuner:
                 self._check_cancel()
                 if self._vertical and off < 0:
                     self.journal.event(
-                        "verify", "skip", f"offset {off:g} refused (down on a vertical axis)"
+                        "verify", "skip", f"offset {off:g} {self.unit} skipped, downward on a vertical axis"
                     )
                     continue
                 target = start + off
                 if not (lo + reach <= target <= hi - reach):
                     self.journal.event(
                         "verify", "skip",
-                        f"offset {off:+g} -> {target:.2f} outside limits "
-                        f"less stroke [{lo + reach:.2f}, {hi - reach:.2f}]",
+                        f"offset {off:+g} {self.unit} skipped, {target:.2f} is outside "
+                        f"{lo + reach:.2f} to {hi - reach:.2f} {self.unit}",
                     )
                     continue
-                self._progress("verify", f"moving to {cfg.axis}{target:.2f}")
+                self._progress("verify", f"Move to {target:.2f} {self.unit}")
                 yield MoveRequest(target, feed)
                 m = yield from self._measure(f"verify_pos{off:+g}")
                 self.journal.event("verify", "position", m.summary(), offset=off)
@@ -1664,8 +1644,7 @@ class OneClickTuner:
         if failed is None:
             return final_m, outcome
         self.journal.event(
-            "verify", "revert", failed + "; restoring baseline (tune only "
-            "held at one spot)"
+            "verify", "revert", failed + "  restoring original gains"
         )
         self._revert_to_baseline("verify")
         m3 = yield from self._measure("verify_baseline")
@@ -1675,7 +1654,7 @@ class OneClickTuner:
         self, ref: Measurement
     ) -> Tuple[Optional[Measurement], str]:
         """Final confirmation measure; one backoff attempt, else salvage best."""
-        self._progress("verify", "verifying final tune...")
+        self._progress("verify", "Final gains")
         m = yield from self._measure("verify")
         if not m.unstable:
             self.journal.event("verify", "ok", m.summary())
@@ -1685,8 +1664,7 @@ class OneClickTuner:
         self.journal.event(
             "verify",
             "warning",
-            f"final tune unstable on verify ({m.unstable_why}); backing off "
-            f"speed & position by {self.cfg.backoff_ratio:g}x",
+            f"final gains unstable  speed gain and Kp × {self.cfg.backoff_ratio:g}",
         )
         soft = {
             "speed_gain_hz": max(
@@ -1724,14 +1702,13 @@ class OneClickTuner:
             self.journal.event(
                 "verify",
                 "best-rejected",
-                "best step failed its re-check: " + "; ".join(hard),
+                "best step failed the re-check: " + "; ".join(hard),
             )
 
         self.journal.event(
             "verify",
             "revert",
-            "still unstable after backoff and no salvageable best step; "
-            "restoring baseline",
+            "unstable after back-off, no stable step to keep  restoring original gains",
         )
         self._revert_to_baseline("verify")
         m3 = yield from self._measure("verify_baseline")
@@ -1773,8 +1750,8 @@ class OneClickTuner:
             self.journal.event(
                 "baseline",
                 "noise",
-                f"baseline spread {spread_pct:.1f}% over {n} runs -> a step must "
-                f"improve the score by >= {self._improve_pct:.1f}%",
+                f"score {med * 1000:.2f}  spread {spread_pct:.1f} %  n {n}  "
+                f"improvement limit {self._improve_pct:.1f} %",
                 scores=scores,
                 spread_pct=spread_pct,
                 improve_pct=self._improve_pct,
@@ -1786,12 +1763,8 @@ class OneClickTuner:
             self.journal.event(
                 "baseline",
                 "rest-noise",
-                f"torque noise at standstill {self._rest_noise_ref:.2f}% of rated"
-                + (
-                    f" -> a step louder than {limit:.2f}% is refused"
-                    if limit is not None
-                    else " (gate off)"
-                ),
+                f"torque noise at rest {self._rest_noise_ref:.2f} %  "
+                + (f"limit {limit:.2f} %" if limit is not None else "no limit"),
                 rest_noise_pct=self._rest_noise_ref,
                 limit_pct=limit,
             )
@@ -1803,8 +1776,8 @@ class OneClickTuner:
             self.journal.event(
                 "baseline",
                 "racking",
-                f"racking peak {self._racking_ref * 1000:.1f} thousandths of {self.unit}"
-                + (f" -> a step above {limit * 1000:.1f} is refused" if limit is not None else " (gate off)"),
+                f"racking peak {self._racking_ref * 1000:.1f} {self._eu}  "
+                + (f"limit {limit * 1000:.1f} {self._eu}" if limit is not None else "no limit"),
                 racking_peak=self._racking_ref,
                 limit=limit,
             )
@@ -1858,14 +1831,14 @@ class OneClickTuner:
         cap = float(getattr(self.cfg, "rest_noise_max_pct", 0.0) or 0.0)
         ref = getattr(self, "_rest_noise_ref", None)
         if cap > 0 and limit >= cap - 1e-12:
-            how = "the limit from your feedback"
+            how = "limit from the marks"
         else:
             how = (
-                f"{self.cfg.rest_noise_max_ratio:g} x the baseline's "
-                f"{ref:.2f}%, at least {self.cfg.rest_noise_floor_pct:g}%"
+                f"{self.cfg.rest_noise_max_ratio:g} × baseline "
+                f"{ref:.2f}%, minimum {self.cfg.rest_noise_floor_pct:g}%"
             )
         return (
-            f"torque noise at standstill {m.rest_noise_pct:.2f}% is above "
+            f"torque noise at rest {m.rest_noise_pct:.2f}% > "
             f"{limit:.2f}% ({how})"
         )
 
@@ -1882,7 +1855,7 @@ class OneClickTuner:
         limit = self._racking_limit()
         if limit is None or racking_peak is None or racking_peak <= limit:
             return ""
-        return f"racking {racking_peak * 1000:.1f} above {limit * 1000:.1f} (baseline {self._racking_ref * 1000:.1f})"
+        return f"racking {racking_peak * 1000:.1f} > {limit * 1000:.1f} {self._eu} (baseline {self._racking_ref * 1000:.1f})"
     # END racking gate
 
     def _ladder_steps(self, cur: float, cap: float, ratio: float) -> int:
@@ -1907,8 +1880,7 @@ class OneClickTuner:
             self.journal.event(
                 "margin",
                 "best-reset",
-                f"best step had {key}={self._best_values[key]:g} above the "
-                f"margin {target:g}; it can no longer be kept",
+                f"best step discarded, {GAIN_NAME.get(key, key)} {self._best_values[key]:g} is above the margin {target:g}",
             )
             self._best_values = {}
             self._best_score = math.inf
@@ -1938,9 +1910,8 @@ class OneClickTuner:
         self.journal.event(
             "rest",
             "standstill",
-            f"{label}: rest FERR rms {stats['ferr_rms']:.5f} {self.unit}, "
-            f"torque rms {stats['torque_rms_pct']:.2f}% "
-            f"(about mean {stats['torque_mean_pct']:.1f}%)",
+            f"{label.replace('_', ' ')}  following error {stats['ferr_rms'] * 1000:.2f} {self._eu} RMS  "
+            f"trq {stats['torque_rms_pct']:.2f} % RMS  mean {stats['torque_mean_pct']:.1f} %",
             **stats,
         )
         return stats
@@ -2125,8 +2096,8 @@ class OneClickTuner:
             self.journal.event(
                 "verify",
                 "no-salvage",
-                f"verify failed but best only improved {improvement:.1f}% "
-                f"(need >={self.cfg.keep_best_min_improve_pct:g}%); reverting",
+                f"final check failed  best step score {-improvement:+.1f} %  "
+                f"limit {-self.cfg.keep_best_min_improve_pct:+g} %  not kept",
             )
             return False
         backoff_note = (
@@ -2137,9 +2108,8 @@ class OneClickTuner:
         self.journal.event(
             "verify",
             "keep-best",
-            f"verify unstable ({verify_m.unstable_why}); "
-            f"backoff failed ({backoff_note}); restoring best stable step "
-            f"({improvement:.1f}% better than baseline)",
+            f"unstable after back-off ({backoff_note})  "
+            f"restoring best stable step  score {-improvement:+.1f} %",
             best_score=self._best_score,
             baseline_score=self._baseline_score,
             best_values={k: self._best_values[k] for k in sorted(self._best_values)},
@@ -2172,9 +2142,9 @@ class OneClickTuner:
             self.journal.event(
                 phase,
                 "notch-skip",
-                f"a notch at {m.dominant_hz:.0f} Hz would hold the speed gain under "
-                f"{m.dominant_hz / cfg.notch_speed_ratio:.1f} Hz, lower than backing off "
-                f"to {cfg.margin_ratio:g} x {ringing_gain:g} Hz; not placed",
+                f"notch {m.dominant_hz:.0f} Hz not placed  speed gain cap would be "
+                f"{m.dominant_hz / cfg.notch_speed_ratio:.1f} Hz, below the margin "
+                f"{cfg.margin_ratio:g} × {ringing_gain:g} Hz",
             )
             return False
         current_freq = self._current.get("notch_freq_hz", self._notch_off)
@@ -2182,8 +2152,7 @@ class OneClickTuner:
             self.journal.event(
                 phase,
                 "notch-skip",
-                f"the manual notch is already in use at {current_freq:g} Hz; "
-                "not overwriting it",
+                f"notch not placed, 3rd notch already in use at {current_freq:g} Hz",
             )
             self._notch_attempted = True
             return False
@@ -2197,8 +2166,7 @@ class OneClickTuner:
         self.journal.event(
             phase,
             "notch",
-            f"trying a notch at {m.dominant_hz:.0f} Hz "
-            f"(width {cfg.notch_width_pct:g}%, depth {cfg.notch_depth_pct:g}%)",
+            f"notch {m.dominant_hz:.0f} Hz  width {cfg.notch_width_pct:g} %  depth {cfg.notch_depth_pct:g} %",
             suggestion=suggestion,
         )
         self._write_values(phase, suggestion)
@@ -2213,7 +2181,7 @@ class OneClickTuner:
         }
         if restore:
             self.journal.event(
-                phase, "notch-revert", "notch did not help; restoring", **restore
+                phase, "notch-revert", "notch removed, still unstable", **restore
             )
             self._write_values(phase, restore)
         self._notch_applied = False
@@ -2233,12 +2201,12 @@ class OneClickTuner:
         self.journal.event(
             phase,
             "revert",
-            "restoring baseline values for touched keys",
+            "restoring original gains",
             values=restore,
         )
         try:
             self._write_values(phase, restore)
-            self.journal.event(phase, "revert-ok", "baseline restored")
+            self.journal.event(phase, "revert-ok", "original gains restored")
         except ReenableError as exc:
             failed = list((exc.result or {}).get("failed") or [])
             if not failed:
@@ -2246,7 +2214,7 @@ class OneClickTuner:
                 for key, value in restore.items():
                     self._current[key] = float(value)
                 self.journal.event(
-                    phase, "revert-ok", f"baseline restored; the drive was left off ({exc})"
+                    phase, "revert-ok", f"original gains restored  drive left off ({exc})"
                 )
                 return
             self._revert_failed(phase, restore, exc)
@@ -2258,9 +2226,8 @@ class OneClickTuner:
         self.journal.event(
             phase,
             "CRITICAL",
-            "REVERT FAILED; drive may hold a mixed tune. Restore these "
-            "values by hand (Parameters page, or restore the "
-            "pre_one_click backup): "
+            "RESTORE FAILED: the drive may hold a mix of old and new gains. Restore the "
+            "pre_one_click backup, or write these values under Drive parameters: "
             + ", ".join(f"{k}={v:g}" for k, v in restore.items())
             + f" | error: {exc}",
         )
@@ -2268,12 +2235,12 @@ class OneClickTuner:
     def _save_final_preset(self) -> Optional[str]:
         try:
             name = self.io.save_backup(
-                "one_click", f"one-click auto-tune result ({self.cfg.profile})"
+                "one_click", f"tune result, {self.cfg.profile}"
             )
-            self.journal.event("finalize", "preset", f"final tune saved as backup {name}")
+            self.journal.event("finalize", "preset", f"backup saved  {name}")
             return name
         except Exception as exc:  # noqa: BLE001
-            self.journal.event("finalize", "warning", f"could not save final backup: {exc}")
+            self.journal.event("finalize", "warning", f"result backup NOT saved: {exc}")
             return None
 
     def _finalize(self, result: OneClickResult) -> None:
@@ -2328,19 +2295,22 @@ class OneClickTuner:
             self.journal.event(
                 phase,
                 "warning",
-                f"skipping non-writable / unread keys: {', '.join(dropped)}",
+                f"not written, read-only or unreadable: {', '.join(dropped)}",
             )
         if not keys:
-            raise OneClickError(f"nothing writable in update {sorted(updates)}; aborting")
+            raise OneClickError(f"no writable parameter in {sorted(updates)}")
         # Touched from the moment a write is attempted: a write can put the value
         # on the drive and still raise (lost reply, stop latched while the drive
         # was off for the write), and the revert must cover that key.
         self._touched.update(keys)
+        before = {k: self._current.get(k) for k in keys}
         result = self.io.write_params({k: float(updates[k]) for k in keys})
         self.journal.event(
             phase,
             "write",
             "SDO write " + ", ".join(f"{k}={updates[k]:g}" for k in keys),
+            before=before,
+            values={k: float(updates[k]) for k in keys},
             written=result.get("written"),
             failed=result.get("failed"),
             skipped=result.get("skipped"),
@@ -2399,11 +2369,11 @@ class OneClickTuner:
                     continue
                 self._held[key] = value
                 setattr(self.cfg, option, min(float(getattr(self.cfg, option)), value))
-                news.append(f"{name} held at {value:.4g} {unit} or less")
+                news.append(f"{name.lower()} limit {value:.4g} {unit}")
         if not news:
             return
         self.journal.event(
-            self._phase_name(), "hold", f"step {step} marked: " + ", ".join(news), step=step, held=dict(self._held)
+            self._phase_name(), "hold", f"step {step} marked  " + "  ".join(news), step=step, held=dict(self._held)
         )
         if self._best_values and self._above_held(self._best_values):
             self._best_values, self._best_score = {}, math.inf
@@ -2424,7 +2394,7 @@ class OneClickTuner:
             raise OneClickError(f"step {step} marked: no measured step is below it")
         back, phase = min(fits, key=lambda f: f[0].score)
         self.journal.event(
-            self._phase_name(), "step-back", f"step {step} marked: back to the gains of {back.label}",
+            self._phase_name(), "step-back", f"step {step} marked  back to {item_of(back.label)}",
             step=step, values=back.gains,
         )
         # The tuning mode stays manual: only the gains go back.
@@ -2470,12 +2440,15 @@ class OneClickTuner:
         if fatal and meta.get("machine_fault"):
             self.journal.record_samples(label + "_FAULT", columns, fs)
             self.journal.event(
-                "measure", "fault", f"drive fault / bus stop during {label}", meta=meta_journal
+                "measure",
+                "fault",
+                f"{item_of(label)}  aborted  {meta.get('machine_state') or meta.get('abort_reason')}",
+                meta=meta_journal,
             )
             raise OneClickError(
-                f"drive fault or bus stop during {label!r} "
-                f"({meta.get('machine_state') or meta.get('abort_reason')}); "
-                "stopping the campaign; clear the fault before retrying"
+                f"drive fault or bus stop during {item_of(label)} "
+                f"({meta.get('machine_state') or meta.get('abort_reason')}). "
+                "Clear the fault before the next run"
             )
         torque_peak = (
             float(np.max(np.abs(torque))) if torque is not None and len(torque) else None

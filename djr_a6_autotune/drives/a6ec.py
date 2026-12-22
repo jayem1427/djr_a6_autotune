@@ -39,7 +39,7 @@ def _p(key: str, label: str, index: int, sub: int, **kw: Any) -> ParamDef:
 
 
 _PARAMS = [
-    _p("stiffness_level", "C00.05 stiffness level", 0x2000, 0x06, group="Rigidity", min=0, max=31, default=12, help="Only acts while C00.04 is 1 or 2. 0 = softest (StepperOnline help page)."),
+    _p("stiffness_level", "C00.05 stiffness level", 0x2000, 0x06, group="Rigidity", min=0, max=31, default=12, help="Active only with C00.04 = 1 or 2. 0 = softest (StepperOnline help page)."),
     _p("manual_mode", "C00.04 auto-tuning mode", 0x2000, 0x05, group="Rigidity", min=0, max=2, default=0, help="0=manual 1=standard 2=positioning"),
     _p("inertia_ratio_pct", "C00.06 load inertia ratio", 0x2000, 0x07, unit="%", group="Rigidity", min=0, max=12000, default=100),
     _p("pos_gain_rad_s", "C01.00 1st position loop gain", 0x2001, 0x01, scale=0.1, unit="rad/s", group="1st Gains", min=0.1, max=2000.0, default=30.0, decimals=1),
@@ -56,21 +56,21 @@ _PARAMS = [
     _p("torque_ff_source", "C01.16 torque FF source", 0x2001, 0x17, group="Feed-forward", min=0, max=5, default=0, help="0=off (disabled). Non-zero enables torque FF (typical 1)."),
     _p("torque_ff_pct", "C01.17 torque FF percent", 0x2001, 0x18, scale=0.1, unit="%", group="Feed-forward", min=0.0, max=200.0, default=0.0, decimals=1),
     _p("torque_ff_filter_hz", "C01.18 torque FF filter", 0x2001, 0x19, unit="Hz", group="Feed-forward", min=5, max=16000, default=318),
-    _p("speed_fb_filter", "C01.10 speed feedback filter", 0x2001, 0x11, group="Advanced", min=0, max=4, default=0, writable=False, help="Read-only on this drive firmware — shown for reference only."),
+    _p("speed_fb_filter", "C01.10 speed feedback filter", 0x2001, 0x11, group="Advanced", min=0, max=4, default=0, writable=False, help="Read-only on this drive firmware."),
     _p("speed_fb_lpf_hz", "C01.11 speed feedback LPF", 0x2001, 0x12, unit="Hz", group="Advanced", min=10, max=16000, default=8000),
     _p("pdff_pct", "C01.1B PDFF coefficient", 0x2001, 0x1C, scale=0.1, unit="%", group="Advanced", min=0.0, max=100.0, default=100.0, decimals=1),
     _p("damping_pct", "C01.1C damping coefficient", 0x2001, 0x1D, scale=0.1, unit="%", group="Advanced", min=0.0, max=100.0, default=0.0, decimals=1),
     _p("adaptive_notch", "C01.30 adaptive notch mode", 0x2001, 0x31, group="Notch", min=0, max=4, default=0, help="0=off 1=once 2=persistent 3=reset 4=resonance test only"),
     _p("adaptive_notch_times", "C01.31 adaptive notch test times", 0x2001, 0x32, group="Notch", min=0, max=65535, default=0),
-    _p("adaptive_notch_freq_hz", "C01.32 adaptive notch test frequency", 0x2001, 0x33, unit="Hz", group="Notch", min=0, max=8000, default=0, writable=False, help="Read-only — result of C01.30 mode 4 / adaptive detection."),
+    _p("adaptive_notch_freq_hz", "C01.32 adaptive notch test frequency", 0x2001, 0x33, unit="Hz", group="Notch", min=0, max=8000, default=0, writable=False, help="Read-only, result of C01.30 mode 4 / adaptive detection."),
     _p("adaptive_notch_amp_pct", "C01.33 adaptive notch test amplitude", 0x2001, 0x34, scale=0.1, unit="%", group="Notch", min=0.0, max=500.0, default=0.0, decimals=1, writable=False, help="Read-only adaptive test amplitude."),
-    _p("notch1_freq_hz", "C01.40 1st notch frequency", 0x2001, 0x41, unit="Hz", group="Notch", min=10, max=8000, default=8000, help="8000 Hz disables this notch. Adaptive may overwrite 1st/2nd."),
+    _p("notch1_freq_hz", "C01.40 1st notch frequency", 0x2001, 0x41, unit="Hz", group="Notch", min=10, max=8000, default=8000, help="8000 Hz = off. Adaptive mode may overwrite notch 1 and 2."),
     _p("notch1_width_pct", "C01.41 1st notch width", 0x2001, 0x42, scale=0.1, unit="%", group="Notch", min=0.0, max=400.0, default=0.0, decimals=1),
     _p("notch1_depth_pct", "C01.42 1st notch depth", 0x2001, 0x43, scale=0.1, unit="%", group="Notch", min=1.0, max=100.0, default=100.0, decimals=1, help="Lower % = deeper notch (stronger suppression)."),
     _p("notch2_freq_hz", "C01.43 2nd notch frequency", 0x2001, 0x44, unit="Hz", group="Notch", min=10, max=8000, default=8000),
     _p("notch2_width_pct", "C01.44 2nd notch width", 0x2001, 0x45, scale=0.1, unit="%", group="Notch", min=0.0, max=400.0, default=0.0, decimals=1),
     _p("notch2_depth_pct", "C01.45 2nd notch depth", 0x2001, 0x46, scale=0.1, unit="%", group="Notch", min=1.0, max=100.0, default=100.0, decimals=1),
-    _p("notch3_freq_hz", "C01.46 3rd notch frequency", 0x2001, 0x47, unit="Hz", group="Notch", min=10, max=8000, default=8000, help="Preferred manual notch — adaptive uses 1st/2nd."),
+    _p("notch3_freq_hz", "C01.46 3rd notch frequency", 0x2001, 0x47, unit="Hz", group="Notch", min=10, max=8000, default=8000, help="Set by a tune run. Adaptive mode uses notch 1 and 2."),
     _p("notch3_width_pct", "C01.47 3rd notch width", 0x2001, 0x48, scale=0.1, unit="%", group="Notch", min=0.0, max=400.0, default=0.0, decimals=1),
     _p("notch3_depth_pct", "C01.48 3rd notch depth", 0x2001, 0x49, scale=0.1, unit="%", group="Notch", min=1.0, max=100.0, default=100.0, decimals=1),
     _p("notch4_freq_hz", "C01.49 4th notch frequency", 0x2001, 0x4A, unit="Hz", group="Notch", min=10, max=8000, default=8000),
@@ -79,7 +79,7 @@ _PARAMS = [
     _p("notch5_freq_hz", "C01.4C 5th notch frequency", 0x2001, 0x4D, unit="Hz", group="Notch", min=10, max=8000, default=8000),
     _p("notch5_width_pct", "C01.4D 5th notch width", 0x2001, 0x4E, scale=0.1, unit="%", group="Notch", min=0.0, max=400.0, default=0.0, decimals=1),
     _p("notch5_depth_pct", "C01.4E 5th notch depth", 0x2001, 0x4F, scale=0.1, unit="%", group="Notch", min=1.0, max=100.0, default=100.0, decimals=1),
-    _p("gain_sw_mode", "C01.38 gain switchover mode", 0x2001, 0x39, group="Advanced", min=0, max=8, default=0, writable=False, help="Read-only on this drive firmware — shown for reference only."),
+    _p("gain_sw_mode", "C01.38 gain switchover mode", 0x2001, 0x39, group="Advanced", min=0, max=8, default=0, writable=False, help="Read-only on this drive firmware."),
     _p("gain_sw_time_ms", "C01.39 gain switchover time", 0x2001, 0x3A, scale=0.1, unit="ms", group="Advanced", min=1.0, max=1000.0, default=5.0, decimals=1),
     _p("gain_sw_thresh", "C01.3A gain switchover threshold", 0x2001, 0x3B, group="Advanced", min=0, max=65535, default=10),
     _p("gain_sw_width", "C01.3B gain switchover width", 0x2001, 0x3C, group="Advanced", min=0, max=65535, default=10),]
@@ -144,21 +144,20 @@ class A6EC(DriveProfile):
     # jayem1427/lemontart_lcnc_config). Others fall back to the CiA402 class.
     fault_names = {
         0x8611: (
-            "following error too large (Er47.0 on the mill)",
-            "The motor fell behind the command by more than 0x6065 for longer than 0x6066. "
-            "Check for binding, a low torque limit, or gains that are too soft.",
+            "following error too large (Er47.0)",
+            "Position error above 0x6065 for longer than 0x6066. "
+            "Causes: binding, low torque limit, low gains.",
         ),
         0x8700: (
             "EtherCAT sync lost",
-            "The drive missed the bus sync signal. On the lemontart mill the A6 kept this alarm after "
-            "LinuxCNC stopped or a cable was pulled, and showed it for a moment while a bus started. "
-            "A reset clears it. If it comes back, the PC's timing is too loose or a cable is bad.",
+            "Drive missed the bus sync signal. Also occurs after LinuxCNC stops, after a cable is pulled, "
+            "and briefly at bus start. Cleared by a reset. If it returns: PC cycle jitter too high or faulty cable.",
         ),
     }
 
     stores_writes_in_eeprom = True
     notes = (
-        "Every SDO write is stored to drive EEPROM. Undo = restore a backup. "
+        "Every SDO write is stored to drive EEPROM. Restore a backup to undo. "
         "DI1..DI5 are DB15/CN1 pins 10, 9, 8, 7, 11."
     )
 

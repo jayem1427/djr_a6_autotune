@@ -102,6 +102,6 @@ def test_a_mark_during_the_run_steps_back_and_holds(svc):
     # the gains it went back to were measured before the mark, all of them together
     back = next(e for e in run["journals"]["X"]["events"] if e["kind"] == "step-back")["data"]["values"]
     assert any(m["gains"] == back for m in run["measurements"] if m["step"] <= marked["at"] + 1)
-    assert any("marked: speed gain held at" in line for line in logs)
+    assert any("marked  speed gain" in line for line in logs)
     assert run["feedback"][0]["step"] == marked["step"]
     assert run["measurements"][-1]["label"].startswith("verify")

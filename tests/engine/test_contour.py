@@ -213,7 +213,7 @@ def test_plan_order_feeds_and_box():
     assert names[3:7] == ["diagonal +45", "diagonal -45", "circle ccw", "circle cw"]
     # x2 is dropped: on an 8 mm stroke the diagonal cannot go faster than at x1
     assert len(names) == 3 + 4 * 2
-    assert any("Feed x2 dropped" in n for n in plan["notes"])
+    assert any("Feed ×2 dropped" in n for n in plan["notes"])
     assert plan["stroke"] == 8.0 and plan["radius"] == 4.0
     creep = plan["moves"][:3]
     assert all(m.meta["creep"] and m.meta["windows"] == [] for m in creep)
@@ -237,7 +237,7 @@ def test_plan_moves_toward_the_roomier_side_and_shrinks_to_fit():
     circle = next(m for m in plan["moves"] if m.meta["name"] == "circle ccw")
     assert circle.x.min() < -4.0 and circle.x.max() <= 1e-9
     small = build_plan(axis("X", 0), axis("Y", 1, travel_neg=1.5, travel_pos=10.0), {"stroke": 8.0, "feed": 40.0})
-    assert small["radius"] < 4.0 and any("smaller" in n for n in small["notes"])
+    assert small["radius"] < 4.0 and any("stopping distance" in n for n in small["notes"])
     for m in small["moves"]:
         assert m.y.min() >= -1.5
 
@@ -357,8 +357,8 @@ def test_report_table_linearity_and_words():
     assert report["ahead"] == "Y"
     assert report["tau"] == pytest.approx([0.003, 0.001], rel=0.03)
     text = " ".join(report["summary"])
-    assert "X lags 2.00 ms more than Y" in text
-    assert "not a ballbar test" in text and "Nothing was written" in text
+    assert "Lag mismatch 2.00 ms, Y ahead of X (X 3.00 ms, Y 1.00 ms)" in text
+    assert "Not a ballbar test" in text and "Nothing was written" in text
     import json
 
     json.dumps(report)
@@ -373,7 +373,7 @@ def test_report_flags_an_error_that_is_not_proportional_to_feed():
                      "contour_rms": shift, "shift": shift, "predicted_shift": 0.0, "tau": [0.0, 0.0]})
     report = contour_report(rows)
     assert report["linearity"]["proportional"] is False
-    assert contour_report([])["summary"][0] == "Nothing was scored."
+    assert contour_report([])["summary"][0] == "No scored move."
 
 
 def test_ellipse_is_fitted_against_the_measured_angle_so_lag_does_not_turn_it():
@@ -402,7 +402,7 @@ def test_linearity_needs_distinct_feeds_that_span_enough():
     for feeds in ((40.0, 40.0, 40.0), (40.0, 50.0)):  # lowered to one feed; or too close together
         report = contour_report(rows(feeds))
         assert report["linearity"] is None, feeds
-        assert any("feeds were too close" in s for s in report["summary"])
+        assert any("feed range too narrow" in s for s in report["summary"])
     assert contour_report(rows((20.0, 40.0)))["linearity"] is not None
 
 

@@ -43,7 +43,7 @@ def test_a_proposal_moves_nothing_and_only_the_page_can_start_it():
             await h.post(url, {"at_machine": True}, token=False, headers=MCP, expect=403)
             await h.post(url, {"at_machine": True}, headers=MCP, expect=403)             # MCP, even with the token
             for flag in ({}, {"at_machine": False}, {"at_machine": 1}, {"at_machine": "true"}):
-                assert "at the machine" in (await h.post(url, flag, expect=400))["error"]
+                assert "at-the-machine confirmation missing" in (await h.post(url, flag, expect=400))["error"]
             await h.post(f"/api/proposals/{p['id']}/refuse", {}, token=False, expect=403)
             assert (await h.get("/api/proposals"))["proposal"]["status"] == "pending"
             assert not (await h.get("/api/status"))["tune"]["running"]

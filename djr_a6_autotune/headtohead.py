@@ -43,7 +43,7 @@ PROFILES = ("conservative", "balanced", "aggressive")
 def check_contenders(contenders: Any, known_algorithms: List[str]) -> List[Dict[str, Any]]:
     """Validate and normalise ``[{"algorithm", "profile"?, "options"?, "label"?}]``."""
     if not isinstance(contenders, list) or not 1 <= len(contenders) <= MAX_CONTENDERS:
-        raise ValueError(f"choose 1 to {MAX_CONTENDERS} engines")
+        raise ValueError(f"select 1 to {MAX_CONTENDERS} engines")
     out: List[Dict[str, Any]] = []
     for c in contenders:
         if not isinstance(c, dict):
@@ -64,7 +64,7 @@ def check_contenders(contenders: Any, known_algorithms: List[str]) -> List[Dict[
         out.append({"algorithm": algo, "profile": profile, "options": options, "label": label[:60]})
     labels = [c["label"] for c in out]
     if len(set(labels)) != len(labels):
-        raise ValueError("two engines have the same name: give one a label")
+        raise ValueError("two engines have the same name, one needs a label")
     return out
 
 
@@ -80,7 +80,7 @@ def run_head_to_head(
     progress: Callable[[str, int, int], None] = lambda label, step, of: None,
 ) -> Dict[str, Any]:
     started = datetime.now().isoformat(timespec="seconds")
-    start_id = snapshot("Start of head to head")
+    start_id = snapshot("Before engine compare")
     rows: List[Dict[str, Any]] = []
     error = ""
     judged: Dict[str, Any] = {}
@@ -92,7 +92,7 @@ def run_head_to_head(
             if cancelled():
                 row["message"] = "stopped before this engine started"
                 continue
-            progress(f"{c['label']}: tuning from the start", i + 1, of)
+            progress(f"{c['label']}, tune from the original gains", i + 1, of)
             restore(start_id)
             try:
                 out = tune(c)
@@ -107,9 +107,9 @@ def run_head_to_head(
         if cancelled():
             error = "stopped"
         elif len(ids) < 2:
-            error = "no engine finished a tune, so there is nothing to judge"
+            error = "no engine finished a tune"
         else:
-            progress("judging every result on the same test move", of, of)
+            progress("test moves of every result", of, of)
             restore(start_id)
             judged = judge(ids, repeats)
     except Exception as exc:  # noqa: BLE001 - report it, after the drive is put back
@@ -119,7 +119,7 @@ def run_head_to_head(
             restore(start_id)
         except Exception as exc:  # noqa: BLE001
             raise RuntimeError(
-                f"head to head ended but the starting gains could not be put back ({exc}). "
+                f"engine compare ended, original gains NOT restored ({exc}). "
                 f"Restore the backup {start_id!r} on the Drive parameters screen."
             ) from exc
     winner_backup = ""
@@ -128,7 +128,7 @@ def run_head_to_head(
             winner_backup = cand.get("backup_id", "")
     winner = next((r["label"] for r in rows if r["backup_id"] and r["backup_id"] == winner_backup), "")
     if winner_backup and winner_backup == start_id:
-        winner = "the start"
+        winner = "original gains"
     return {
         "axis": axis,
         "started": started,

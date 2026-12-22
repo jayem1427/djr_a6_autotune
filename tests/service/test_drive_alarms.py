@@ -38,8 +38,8 @@ def test_idle_alarm_shows_with_its_code_and_is_not_a_stop(harness):
     assert a["slave"] == 0 and a["label"] == "axis X" and a["active"] and not a["stop"]
     assert a["code_hex"] == "0x8700" and a["vendor_code_hex"] == "0x0C11"
     assert a["name"] == "EtherCAT sync lost" and "reset" in a["hint"].lower()
-    line = wait_for(lambda: [m for m in logs(h, "warn") if "Drive 0" in m])
-    assert "EtherCAT sync lost (code 0x8700, A6 code 0x0C11)" in line[0]
+    line = wait_for(lambda: [m for m in logs(h, "warn") if "drive 0" in m])
+    assert line[0] == "alarm  drive 0  axis X  0x8700 EtherCAT sync lost, A6 code 0x0C11"
 
 
 def test_a_blip_that_clears_quickly_is_never_shown(harness):
@@ -60,7 +60,7 @@ def test_reset_faults_clears_the_drive_and_logs_what_it_was(harness):
     h.svc.reset_faults()
     assert not h.axis("Y")["fault"]
     wait_for(lambda: alarms(h) == [])
-    assert any("Drive 1 (axis Y): alarm reset. It was: EtherCAT sync lost (code 0x8700)." in m for m in logs(h))
+    assert any("alarm  reset  drive 1  axis Y  0x8700 EtherCAT sync lost" in m for m in logs(h))
     assert not any("cleared by itself" in m for m in logs(h))
 
 
@@ -68,7 +68,7 @@ def test_reset_faults_reports_a_drive_that_stays_in_alarm(harness):
     h = harness().connect()
     h.bus.inject_fault(0, 0x7380, sticky=True)
     wait_for(lambda: alarms(h))
-    with pytest.raises(ServiceError, match=r"Drive 0 \(axis X\) is still in alarm after a reset: encoder or sensor error \(code 0x7380\)"):
+    with pytest.raises(ServiceError, match=r"Drive 0 \(axis X\) is still in alarm after a reset: 0x7380 encoder or sensor error"):
         h.svc.reset_faults()
     assert h.axis("X")["fault"]
 
@@ -103,7 +103,7 @@ def test_arm_resets_an_idle_alarm_and_logs_it(harness):
     h.bus.inject_fault(0, 0x8700)
     h.svc.arm("X")
     assert h.axis("X")["armed"] and not h.axis("X")["fault"]
-    assert any("Drive 0 (axis X): alarm reset. It was: EtherCAT sync lost (code 0x8700)." in m for m in logs(h))
+    assert any("alarm  reset  drive 0  axis X  0x8700 EtherCAT sync lost" in m for m in logs(h))
 
 
 def test_arm_refuses_when_the_alarm_will_not_reset(harness):
@@ -154,8 +154,8 @@ def test_a_read_in_flight_at_disconnect_is_dropped(harness, monkeypatch):
     h.svc.disconnect()
     gate.set()
     wait_for(lambda: h.svc._alarms.readers() == 0)
-    after = logs(h)[logs(h).index("disconnected"):]
-    assert not [m for m in after if "Drive 0" in m]
+    after = logs(h)[logs(h).index("bus  disconnected  drives off"):]
+    assert not [m for m in after if "drive 0" in m]
 
 
 def test_a_stop_whose_fault_cleared_at_once_still_shows_the_code(harness):
@@ -180,7 +180,7 @@ def test_clear_stop_says_so_when_it_cannot_reset_yet(harness):
     finally:
         h.svc._motion.release()
     assert h.axis("X")["fault"]
-    assert any("Drives in alarm were not reset" in m for m in logs(h))
+    assert any("drives in alarm not reset" in m for m in logs(h))
 
 
 def test_an_old_stop_tag_does_not_stick_to_a_drive_still_in_alarm(harness):

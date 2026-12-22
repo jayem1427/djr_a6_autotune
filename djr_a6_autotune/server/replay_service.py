@@ -40,6 +40,7 @@ import numpy as np
 from ..contracts import AxisSetup, LimitInput, MachineSetup, TuneRequest
 from ..drives.a6ec import PROFILE as A6EC
 from ..engine.resonance import compute_spectrum
+from ..runlog import GAP, RunLog, item_of, line, param_ref, spaced
 from .demo_service import GAIN_KEYS, GAIN_TEXT, DemoService
 
 DATA_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "replay_data", "lemontart_mill"))
@@ -51,8 +52,8 @@ LIVE_RUNS = {"X": "20261127_233356_X", "Y": "20261127_233216_Y", "Z": "20261127_
 
 # Things the mill's owner wrote down about a run that its journal cannot know.
 RUN_NOTES = {
-    "20261127_234614_Z": "After this run Z whined audibly at the new gains, above what a 1 kHz capture can see. "
-                         "Z was put back to 26 Hz and 50 rad/s by hand.",
+    "20261127_234614_Z": "Audible noise at the new gains, above the 500 Hz limit of a 1 kHz capture. "
+                         "Z set back to 26 Hz and 50 rad/s by hand.",
 }
 
 STATUS = {"improved": "improved", "no-change": "no_change", "reverted": "reverted", "failed": "failed",
@@ -63,11 +64,62 @@ LABEL_PHASE = (("warmup", "baseline"), ("baseline", "baseline"), ("rescue", "res
                ("pos", "position"), ("integral", "integral"), ("ff", "feedforward"), ("verify", "verify"))
 
 VERIFY_TEXT = {
-    "verify": "Measuring the final gains, then 1 s at standstill",
-    "verify_backoff": "Not clean. Backing off and checking again",
-    "verify_best": "Checking the best gains seen earlier in the run",
-    "verify_baseline": "Checking the original gains again",
+    "verify": "final gains, then 1 s at rest",
+    "verify_backoff": "unstable, speed gain and Kp reduced",
+    "verify_best": "best stable step",
+    "verify_baseline": "original gains",
 }
+
+# The recorded engine's sentences -> this app's log fields.
+_REWORD = [(re.compile(p), t) for p, t in (
+    (r"^stimulus direction (\S+) mm$", r"test move \1 mm"),
+    (r"^(\d+) SDO reads failed.*$", r"\1 parameters unreadable, excluded from writes"),
+    (r"^baseline preset saved: (.*)$", r"backup saved  \1"),
+    (r"^speed gain capped at (\S+) Hz \((\S+) x (C01\.03) torque filter (\S+) Hz\)$", r"cap \1 Hz  \2 × torque filter \3 \4 Hz"),
+    (r"^speed ladder from (\S+) Hz, cap (\S+) Hz$", r"start \1 Hz  cap \2 Hz"),
+    (r"^position ladder from (\S+) rad/s toward ~(\S+) \(cap (\S+)\)$", r"start \1 rad/s  target \2 rad/s  cap \3 rad/s"),
+    (r"^integral tighten from (\S+) ms toward (\S+) ms.*$", r"start \1 ms  floor \2 ms"),
+    (r"^torque FF (\S+)% \(search (\S+)-(\S+)%\)$", r"torque FF  start \1 %  range \2 to \3 %"),
+    (r"^reached (cap|floor)$", r"\1 reached"),
+    (r"^already at/above cap.*$", "at the cap, skipped"),
+    (r"^already at/below floor$", "at the floor, skipped"),
+    (r"^best already ([\d.]+)% better than baseline \(≥([\d.]+)%\).*$", r"skipped  score -\1 %  limit -\2 %"),
+    (r"^baseline unstable \((.*)\) — rescue before ladder$", r"baseline unstable, reducing gains  \1"),
+    (r"^speed gain (\S+) -> (\S+) Hz \(attempt (\d+)\)$", r"speed gain \1 → \2 Hz, attempt \3"),
+    (r"^baseline stabilized$", "baseline stable"),
+    (r"^trying 3rd notch at (\S+) Hz \(width (\S+)%, depth (\S+)%\)$", r"notch 3 at \1 Hz  width \2 %  depth \3 %"),
+    (r"^notch did not help.*$", "notch removed, no effect"),
+    (r"^final tune unstable on verify \((.*)\) — backing off speed & position by (\S+)x$", r"final gains unstable  \1  speed gain and Kp × \2"),
+    (r"^verify unstable \((.*)\); backoff failed \((.*)\) — restoring best stable step \((.*)% better than baseline\)$",
+     r"final gains unstable  restoring the best stable step  score -\3 %"),
+    (r"^still unstable after backoff and no salvageable best step.*$", "unstable after back-off"),
+    (r"^still unstable after backoff.*$", "unstable after back-off"),
+    (r"^restoring baseline values for touched keys$", "restoring original gains"),
+    (r"^baseline restored$", "original gains restored"),
+    (r"^verify failed but best only improved (\S+)% \(need ≥(\S+)%\).*$", r"best stable step -\1 %  limit -\2 %  not kept"),
+    (r"^best step failed its re-check: (.*)$", r"best step unstable on re-check  \1"),
+    (r"^drive torque limit 0x6072 = (\S+)% -> guard (\S+)%$", r"0x6072 torque limit \1 %  guard \2 %"),
+    (r"^6065 set to (\S+) mm for tuning \(was ([\d.]{1,5})\d*\).*$", r"0x6065  \2 → \1 mm  until the end of the run"),
+    (r"^6065 restored to (\S+) production window$", r"0x6065  restored  \1 mm"),
+    (r"^baseline spread (\S+)% over (\d+) runs -> .* >= (\S+)%$", r"spread \1 % over \2 moves  improvement limit \3 %"),
+    (r"^(\w+): rest FERR rms (\S+) um, torque rms (\S+)%(?: \(about mean (\S+)%\))?$",
+     lambda m: line(item_of(m[1]), f"following error {m[2]} µm RMS", f"torque {m[3]} % RMS", f"mean {m[4]} %" if m[4] else "")),
+    (r"^OneClickError: machine fault during '([\w.]+)' \((.*)\).*$", lambda m: f"machine fault during {item_of(m[1])}  {m[2]}"),
+    (r"^score improved (\S+)%$", r"score -\1 %"),
+    (r"^no meaningful improvement found beyond the baseline$", "no step above the improvement limit"),
+    (r"^verify/backoff failed but best stable step kept \((\S+)% better than baseline\)$", r"final check unstable, best stable step kept  score -\1 %"),
+    (r"^baseline was unstable; final tune is stable$", "baseline unstable, final gains stable"),
+    (r"^verify stayed unstable after backoff — baseline restored$", "final check unstable after back-off, original gains restored"),
+    (r"^final tune saved as preset (.*)$", r"backup saved  \1"),
+)]
+
+
+def _reworded(message: str) -> str:
+    for pattern, text in _REWORD:
+        if pattern.match(message):
+            return spaced(pattern.sub(text, message))
+    return spaced(message).replace(" — ", GAP)
+
 
 _CODE = re.compile(r"^C\d\d\.[0-9A-F]{2}$")
 
@@ -244,8 +296,8 @@ class RecordedRun:
                 final = [m for m in measurements if m["label"].startswith("verify") and m["verdict"] == "stable"]
                 if final:
                     after["metrics"] = dict(final[-1]["metrics"])
-        reason = str(res.get("reason") or "").strip()
-        notes = [reason[:1].upper() + reason[1:]] if reason else []
+        reason = _reworded(str(res.get("reason") or "").strip())
+        notes = [reason.replace(GAP, ", ")] if reason else []
         if self.name in RUN_NOTES:
             notes.append(RUN_NOTES[self.name])
         notes.append(f"Recorded on the {MACHINE} by {self.source}")
@@ -267,8 +319,21 @@ class RecordedRun:
             return {"type": "tune.progress", "axis": axis, "phase": ph, "message": message,
                     "step": step, "of": of, "t": t}
 
-        def log(level: str, message: str, t: float) -> Dict[str, Any]:
-            return {"type": "log", "level": level, "message": f"{axis}: {message}", "t": t}
+        out: List[Dict[str, Any]] = []
+        slave = sorted(LIVE_RUNS).index(axis) if axis in LIVE_RUNS else 0
+        now = 0.0
+        gains = dict(self.baseline)
+
+        def param(key: str) -> Tuple[str, str]:
+            pd = A6EC.param_by_key[key]
+            return param_ref(pd.label, pd.index, pd.sub), pd.unit
+
+        log = RunLog(axis, lambda level, text: out.append({"type": "log", "level": level, "message": text, "t": now}),
+                     slave, param)
+
+        def said() -> List[Dict[str, Any]]:
+            lines, out[:] = list(out), []
+            return lines
 
         def next_csv() -> str:
             nonlocal used
@@ -280,56 +345,70 @@ class RecordedRun:
             n = seen_labels[label] = seen_labels.get(label, 0) + 1
             return label if n == 1 else f"{label}_{n}"
 
-        yield log("info", f"replaying the run recorded by {self.source}. Nothing moves.", 0.0)
+        yield {"type": "log", "level": "info", "message": line(axis, "replay", self.source, "no motion"), "t": 0.0}
         for entry in self.events:
             kind, jphase, msg, t = entry.get("kind"), entry.get("phase"), entry.get("message", ""), entry.get("t", 0.0)
             data = entry.get("data") or {}
+            now = t
             if kind in ("config", "params"):
                 continue
             if kind == "write":
-                m = re.match(r"SDO write (\w+)=([-0-9.]+)", msg)
-                if m and m.group(1) in GAIN_TEXT:
-                    name, unit = GAIN_TEXT[m.group(1)]
-                    last_write = f"{name} to {float(m.group(2)):g} {unit}"
+                values = {k: float(v) for k, v in re.findall(r"(\w+)=([-0-9.]+\d)", msg)}
+                log.entry(dict(entry, data={"values": values, "before": dict(gains)}))
+                yield from said()
+                for key, value in values.items():
+                    if key in GAIN_TEXT:
+                        name, unit = GAIN_TEXT[key]
+                        old = gains.get(key)
+                        last_write = f"{name} {'' if old is None else f'{old:.5g} → '}{value:.5g} {unit}"
+                gains.update(values)
                 continue
             if kind == "measurement":
                 raw = msg.split(":", 1)[0].strip()
                 ph = _phase_of(raw, phase)
                 steps[ph] = steps.get(ph, 0) + 1
                 if raw.startswith("warmup"):
-                    text, of = "Warm-up move (not scored)", 0
+                    text, of = "warm-up, not scored", 0
                 elif ph == "baseline":
-                    text, of = f"Baseline move {steps[ph] - (1 if 'warmup_1' in seen_labels else 0)} of {repeats}", repeats
+                    text, of = f"move {steps[ph] - (1 if 'warmup_1' in seen_labels else 0)} of {repeats}", repeats
                 elif ph == "verify":
-                    text, of = VERIFY_TEXT.get(raw, "Checking the final gains"), 0
+                    text, of = VERIFY_TEXT.get(raw, "final gains"), 0
                 elif ph == "rescue":
-                    text, of = "Baseline unstable. Softening the gains first", 0
+                    text, of = last_write or "baseline unstable, reducing gains", 0
                 else:
-                    text, of = last_write or raw, max_steps
+                    text, of = last_write or item_of(raw), max_steps
                 phase = ph
                 yield progress(ph, text, steps[ph], of, t)
-                yield dict(self._measurement(entry, unique(raw), next_csv()), t=t)
+                event = self._measurement(entry, unique(raw), next_csv())
+                yield dict(event, t=t)
+                log.measured(event, item_of(raw))
+                yield from said()
                 continue
             if kind == "fault" and data.get("meta"):
-                raw = msg.rsplit(" ", 1)[-1] + "_FAULT"
+                raw = msg.rsplit(" ", 1)[-1]
                 ph = _phase_of(raw, phase)
                 phase = ph
-                yield progress(ph, last_write or raw, steps.get(ph, 0) + 1, max_steps, t)
+                yield progress(ph, last_write or item_of(raw), steps.get(ph, 0) + 1, max_steps, t)
                 meta = data["meta"]
-                yield dict(self._measurement({"message": msg, "data": {"gains": {}, "meta": meta}}, unique(raw),
-                                             next_csv(), torque=meta.get("torque_pct"),
-                                             fault=str(meta.get("abort_reason") or "machine fault")), t=t)
+                event = self._measurement({"message": msg, "data": {"gains": {}, "meta": meta}}, unique(raw + "_FAULT"),
+                                          next_csv(), torque=meta.get("torque_pct"),
+                                          fault=str(meta.get("abort_reason") or "machine fault"))
+                yield dict(event, t=t)
+                log.measured(event, item_of(raw))
+                log.flush("rejected")
+                yield from said()
                 continue
+            text = _reworded(msg)
             if jphase in ("speed", "position", "integral", "feedforward", "rescue", "verify") \
                     and kind in ("start", "skip") and jphase != phase:
                 phase = jphase
-                yield progress(jphase, msg[:1].upper() + msg[1:], 0, 0, t)
+                yield progress(jphase, text.replace("  ", ", "), 0, 0, t)
             if kind == "result":
-                yield progress("finalize", (str(data.get("reason") or msg)).capitalize(), 1, 1, t)
-                continue
-            level = "error" if kind in ("fault", "exception", "CRITICAL") else \
-                "warn" if kind in ("warning", "revert", "best-rejected", "no-salvage") else "info"
-            yield log(level, msg, t)
+                reason = _reworded(str(data.get("reason") or ""))
+                yield progress("finalize", reason or self.status.replace("_", " "), 1, 1, t)
+                text = line(self.status.replace("_", " "), reason)
+            log.entry(dict(entry, message=text))
+            yield from said()
 
 
 def load_runs(data_dir: str = DATA_DIR) -> List[RecordedRun]:
@@ -374,7 +453,7 @@ class ReplayService(DemoService):
 
     def _interface_list(self) -> List[Dict[str, Any]]:
         return [{"name": INTERFACE, "is_sim": True, "mac": "",
-                 "description": "Replay: tuning runs recorded on a real mill. Nothing moves."}]
+                 "description": "Replay: runs recorded on a mill, no motion"}]
 
     def _start_positions(self) -> Dict[str, float]:
         return {a: float(r.position or 0.0) for a, r in self._live.items()}
@@ -418,7 +497,7 @@ class ReplayService(DemoService):
             self._params[a.name] = self._default_params(a.name)
             self._backups[a.name] = [{
                 "id": run.backup_name or f"{a.name}-recorded", "created": run.started.isoformat(),
-                "label": "Read from the drive before the recorded run", "params": dict(self._params[a.name]),
+                "label": "Before the recorded run", "params": dict(self._params[a.name]),
             }]
 
     # -- tuning ----------------------------------------------------------------
@@ -426,9 +505,9 @@ class ReplayService(DemoService):
     def start_tune(self, req: TuneRequest) -> str:
         missing = [a for a in req.axes if a not in self._live]
         if missing:
-            raise RuntimeError(f"There is no recorded run for {', '.join(missing)}")
+            raise RuntimeError(f"No recorded run for {', '.join(missing)}")
         if req.mode != "sequential" and len(req.axes) > 1:
-            raise RuntimeError("The recorded runs were made one axis at a time. Choose one at a time to replay them.")
+            raise RuntimeError("The recorded runs are one axis at a time. Set Order to one at a time.")
         return super().start_tune(req)
 
     def _axis_plan(self, axis: str, req: TuneRequest, summary: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
@@ -442,7 +521,7 @@ class ReplayService(DemoService):
         block = run.summary(measurements)
         block["backup_before"] = None if req.dry_run else self._run_backups.get(axis)
         if req.dry_run:
-            block["notes"].append("Dry run: nothing was written")
+            block["notes"].append("dry run, nothing written")
         summary[axis] = block
 
     def test_move(self, axes: List[str]) -> Dict[str, Any]:
@@ -459,12 +538,10 @@ class ReplayService(DemoService):
         return {"measurements": out}
 
     def compare(self, axis: str, candidates: List[str], repeats: int = 3) -> Dict[str, Any]:
-        raise RuntimeError("No back-to-back comparison was recorded on the mill, so there is nothing to replay here. "
-                           "Try Compare on the simulator.")
+        raise RuntimeError("No comparison in the recording. Compare runs on the simulator or a connected machine.")
 
     def head_to_head(self, axis: str, contenders: Any, repeats: int = 3) -> Dict[str, Any]:
-        raise RuntimeError("No engine head to head was recorded on the mill, so there is nothing to replay here. "
-                           "Try it on the simulator.")
+        raise RuntimeError("No engine compare in the recording. It runs on the simulator or a connected machine.")
 
     # -- history: every recorded run -----------------------------------------------
 
