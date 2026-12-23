@@ -23,7 +23,7 @@ run on GitHub (Actions tab), or build it: `packaging/build-deb.sh`.
 No compiler, no `git`, no download and no log out. It needs Ubuntu 24.04 or
 Debian 13 or newer (Debian 12's `python3-aiohttp` is 3.8; the app needs 3.9).
 
-To check the PC afterwards: `djr_a6_autotune check`. The Connect screen shows
+To check the PC afterwards: `djr_a6_autotune check`. The Machine screen shows
 the same list when something is missing, with the command that fixes it.
 
 ### What the package changes
@@ -108,7 +108,7 @@ Options:
 
 ### 3. Try it on the simulator
 
-![Connected to the simulator](screenshots/02-connect-1920.png)
+![Connected to the simulator](screenshots/01-machine-1920.png)
 
 *What you should see once the simulator is connected.*
 
@@ -124,7 +124,7 @@ terminal, or run `~/.local/bin/djr_a6_autotune`.
 
 The installer ends by printing these with the right paths for your machine,
 and marks the ones already done. `install.sh --steps` prints them again, and
-`djr_a6_autotune check` (or the Connect screen) says which are still missing.
+`djr_a6_autotune check` (or the Machine screen) says which are still missing.
 [PERMISSIONS.md](PERMISSIONS.md) explains each one and the alternatives.
 
 1. **Raw socket.** Lets DJR A6 Autotune's private Python open the EtherCAT port.
@@ -164,7 +164,7 @@ and marks the ones already done. `install.sh --steps` prints them again, and
 djr_a6_autotune
 ```
 
-Press Scan for drives on the Connect screen (it connects when it finds them) and set up the axes. Start with
+Press Scan for drives on the Machine screen (it connects when it finds them) and fill in the axis rows. Start with
 short travel limits and a dry run.
 
 ### Updating

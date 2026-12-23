@@ -1,6 +1,6 @@
 # Using DJR A6 Autotune next to LinuxCNC
 
-![Set up offers the LinuxCNC configs found on the PC](screenshots/03a-setup-first-1366.png)
+![Machine screen: Import LinuxCNC INI fills the axis table](screenshots/03-setup-1366.png)
 
 Short version: the app and LinuxCNC take turns on the EtherCAT cable, the
 tuned gains live **in the drives**, and neither program writes gains when it
@@ -12,7 +12,7 @@ choose which result to keep with a backup, not by editing a config.
 | Situation | Use it? |
 |---|---|
 | New machine or new drives, nothing tuned | Yes. This is what it is for: it needs no LinuxCNC config, no HAL and no `ethercat-conf.xml` |
-| Building the LinuxCNC config and you want to know which drive is which, check scale, direction and limit switches | Yes: Connect, Set up, Jog and Limits work on their own and move nothing until you arm an axis |
+| Building the LinuxCNC config and you want to know which drive is which, check scale, direction and limit switches | Yes: Machine, Jog and Limits work on their own and move nothing until you arm an axis |
 | Something changed mechanically: new ballscrew or coupling, a vise or fixture that changes the load a lot, belts re-tensioned, a motor swapped | Yes, on the axis that changed |
 | An axis started to whine, ring or throw following errors | Yes. A **dry run** measures and changes nothing, which tells you whether the gains or the mechanics moved |
 | Already tuned and cutting well, and you want to know if it could be better | Yes: this is A/B testing. Save your tune as candidate A, let the app (or another algorithm, or an old preset) produce B, and the Compare screen plays the same moves on both and says which has the lowest score, or that there is no clear winner. Nothing is kept unless you press Write to drive. See [COMPARE.md](COMPARE.md) |

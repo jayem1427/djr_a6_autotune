@@ -17,6 +17,9 @@ emulator only.
 
 ### Changed
 
+- Connect and Set up are one screen, **Machine**: scan, then one row per axis
+  with only axis letter, type, scale, travel and Vertical. Limit switches and the
+  rest are under each row's **More**; the LinuxCNC import is a header button.
 - Jog is slow by default and set per axis. The default profile is conservative.
 - Compare, Engine compare and feedforward steps also judge standstill noise.
 - The two serval engines run on the simulator bench only.

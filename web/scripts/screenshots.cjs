@@ -76,43 +76,42 @@ async function main() {
       await shot('00-start');
 
       // 1. Scan: tries each interface, stops at the one with drives
-      // (one of them unknown) and connects to them in the same step
+      // (one of them unknown), connects, and shows the axes on the same screen
       await click('Scan for drives');
-      await page.getByText(/\d drives connected/).waitFor();
-      await shot('01-connect-scan');
-      await click('Show hardware IDs');
-      await shot('01b-connect-details');
-      await click('Hide hardware IDs');
+      await page.getByRole('heading', { name: 'Machine' }).waitFor();
+      await sleep(600);
+      await shot('01-machine');
+      await page.locator('summary', { hasText: 'Machine and bus' }).click();
+      await shot('01b-machine-bus');
+      await page.locator('summary', { hasText: 'Machine and bus' }).click();
 
       // 2. The simulator, connected
       await click('Disconnect');
       await click('New scan');
       await click('Open simulator');
-      await page.getByText('Import sets axes').waitFor(); // connected, and moved on to Set up by itself
-      await go('connect');
-      await page.getByText('4 drives connected').waitFor();
+      await page.getByRole('heading', { name: 'Machine' }).waitFor();
       await sleep(600);
-      await shot('02-connect');
 
-      // 3. Set up: the import offer on a first visit, then saved so the warnings show
-      await go('setup');
-      await page.getByText('Import sets axes').waitFor();
-      await shot('03a-setup-first');
-      await page.getByLabel('Positive limit').fill('30');
-      await click('Save', { exact: true });
+      // 3. Machine: saved with a short travel so the warnings show
+      const firstRow = () => page.getByRole('row').nth(1);
+      await firstRow().getByLabel('Positive travel').fill('30');
+      await click('Save and open Tune');
       await page.getByText(/\d warnings?/).first().waitFor();
       await shot('03-setup');
-      await page.getByLabel('Positive limit').fill('60');
-      await click('Save', { exact: true });
-      await sleep(300);
-      // the advanced rows open in place
+      await firstRow().getByLabel('Positive travel').fill('60');
+      await click('Save and open Tune');
+      await sleep(800);
+      await go('setup');
+      await page.getByRole('heading', { name: 'Machine' }).waitFor();
+      // one axis open with everything else: limit switches, speeds, test move
+      await page.getByRole('button', { name: /^More/ }).first().click();
       await page.locator('summary', { hasText: 'Speed and acceleration' }).click();
       await shot('03c-setup-more');
-      await page.locator('summary', { hasText: 'Speed and acceleration' }).click();
+      await page.getByRole('button', { name: /^More/ }).first().click();
       // a change the bus has to be reopened for: the prompt, then back out
-      await page.locator('summary', { hasText: 'Bus cycle' }).click();
+      await page.locator('summary', { hasText: 'Machine and bus' }).click();
       await page.getByLabel('Bus cycle').selectOption('2000');
-      await click('Save', { exact: true });
+      await click('Save and open Tune');
       await page.getByText('Takes effect only when the bus is reopened').waitFor();
       await shot('03b-setup-reconnect');
       await click('Back');
@@ -261,8 +260,8 @@ async function replayPass(browser, base, vp) {
   await page.goto(base + '/');
   await click('Scan for drives');
   await page.waitForURL(/#\/(setup|tune)/); // connected, and moved on by itself
-  await go('connect');
-  await page.getByText('3 drives connected').waitFor();
+  await go('setup');
+  await page.getByRole('heading', { name: 'Machine' }).waitFor();
   await sleep(600);
   await shot('20-replay-connect');
 

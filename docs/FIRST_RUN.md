@@ -77,9 +77,9 @@ text, so a forgotten LinuxCNC cannot end in two masters on one wire.
 
 ## Stage 1: who is on the bus
 
-![The bus after a scan](screenshots/01-connect-scan-1920.png)
+![The bus after a scan](screenshots/01-machine-1920.png)
 
-*The Connect screen after Scan for drives (simulated drives shown here).*
+*The Machine screen after Scan for drives (simulated drives shown here).*
 
 ```sh
 rd scan <if>
@@ -359,7 +359,7 @@ before running it again.
 
 The Lemontart mill has no ganged axis, so none of the stages above use one.
 A gantry axis (a motor at each end of the beam) is set up as one axis with a
-second drive: Set up, the axis, More settings, Second drive (gantry). A
+second drive: Machine, the axis row's More, Second drive (gantry). A
 LinuxCNC config with two joints on one letter imports that way.
 
 **Plumbing test on the mill (X and Y as a pretend gantry).** X and Y are not
@@ -407,7 +407,7 @@ direction twists the beam on the first move.
 
 ## Giving the bus back to LinuxCNC
 
-Press **Release bus to LinuxCNC** on the Connect screen, or:
+Press **Release bus to LinuxCNC** on the Machine screen, or:
 
 ```sh
 djr_a6_autotune bus give

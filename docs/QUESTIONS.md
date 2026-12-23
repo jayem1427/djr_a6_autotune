@@ -8,7 +8,7 @@ drives, 400 W motors, 10 mm ballscrews, LinuxCNC on the same PC), December
 ## Handing the bus over
 
 **Can the app do the EtherCAT start and stop itself, so nobody needs a terminal?**
-Yes. **Take bus** and **Release bus to LinuxCNC** on the Connect screen call
+Yes. **Take bus** and **Release bus to LinuxCNC** on the Machine screen call
 a small root helper through one sudo rule. Installing the helper takes two
 sudo commands, once ([PERMISSIONS.md](PERMISSIONS.md)). Take refuses while
 LinuxCNC runs, and Give refuses while an axis is armed.
@@ -102,8 +102,8 @@ only hard acceleration excites, and feedforward at speed are not seen.
 ±50 mm gives the largest move (40 mm cap, 135 mm/s, about 2000 mm/s²).
 
 **Should the default be larger?** Not for other people's machines. The app
-does not home, so the window is the end-stop protection. Widen it per axis in
-Set up when you know there is room.
+does not home, so the window is the end-stop protection. Widen it per axis on
+the Machine screen when you know there is room.
 
 **Can we test maximum speed and acceleration?** Not as a tune. It would be a
 separate test that steps speed and acceleration up and stops at a torque

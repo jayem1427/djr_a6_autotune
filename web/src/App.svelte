@@ -3,7 +3,6 @@
   import { alarmGroups, jitterLevel, num, stopReason, trim } from './lib/fmt';
   import { progress } from './lib/draft.svelte';
   import Readouts from './components/Readouts.svelte';
-  import Connect from './screens/Connect.svelte';
   import Setup from './screens/Setup.svelte';
   import Jog from './screens/Jog.svelte';
   import Tune from './screens/Tune.svelte';
@@ -12,11 +11,11 @@
   import Runs from './screens/Runs.svelte';
   import Compare from './screens/Compare.svelte';
 
-  // The three steps are the first-time path, in order. The tools stand apart.
+  // The two steps are the first-time path, in order. The tools stand apart.
+  // Machine finds the drives and, once connected, asks for the few values per axis.
   const ROUTES = [
-    { id: 'connect', label: 'Connect', view: Connect, step: 1 },
-    { id: 'setup', label: 'Set up', view: Setup, step: 2 },
-    { id: 'tune', label: 'Tune', view: Tune, step: 3 },
+    { id: 'setup', label: 'Machine', view: Setup, step: 1 },
+    { id: 'tune', label: 'Tune', view: Tune, step: 2 },
     { id: 'compare', label: 'Compare', view: Compare, step: 0 },
     { id: 'jog', label: 'Jog', view: Jog, step: 0 },
     { id: 'params', label: 'Drive parameters', view: Params, step: 0 },
@@ -26,11 +25,12 @@
   const STEPS = ROUTES.filter((r) => r.step);
   const TOOLS = ROUTES.filter((r) => !r.step);
   const done = (id: string) =>
-    id === 'connect' ? live.connected : id === 'setup' ? live.connected && progress.setupSaved : id === 'tune' ? !!live.tuneDone : false;
+    id === 'setup' ? live.connected && progress.setupSaved : id === 'tune' ? !!live.tuneDone : false;
 
   const parse = () => {
-    const [id, arg] = location.hash.replace(/^#\/?/, '').split('/');
-    return { id: ROUTES.some((r) => r.id === id) ? id : 'connect', arg: arg ? decodeURIComponent(arg) : '' };
+    let [id, arg] = location.hash.replace(/^#\/?/, '').split('/');
+    if (id === 'connect') id = 'setup'; // the old first step, now part of Machine
+    return { id: ROUTES.some((r) => r.id === id) ? id : 'setup', arg: arg ? decodeURIComponent(arg) : '' };
   };
   let route = $state(parse());
   window.addEventListener('hashchange', () => (route = parse()));
@@ -74,7 +74,7 @@
 
 <div class="shell">
   <header class="bar">
-    <a class="mark" href="#/connect" aria-label="DJR A6 Autotune">
+    <a class="mark" href="#/setup" aria-label="DJR A6 Autotune">
       <svg viewBox="0 0 54 24" width="54" height="24" aria-hidden="true">
         <path d="M1 12 C4 -9 7 -9 10 12 S15.500 29 18 12 S22.500 0 25 12 S29 20 31 12 S34.500 7.500 36.500 12 S39.500 14.800 41 12 S43.500 10.800 45 12 H53"
           fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
@@ -204,7 +204,7 @@
         <summary>Remedy</summary>
         <p>
           Grant real-time permissions (<a href={PERMISSIONS_URL} target="_blank" rel="noreferrer">docs/PERMISSIONS.md</a>),
-          or set the bus cycle to 2000 &micro;s in Set up.{bus.realtime_note ? ` Core: ${bus.realtime_note}.` : ''}
+          or set the bus cycle to 2000 &micro;s under Machine, Machine and bus.{bus.realtime_note ? ` Core: ${bus.realtime_note}.` : ''}
         </p>
       </details>
       <span class="spacer"></span>

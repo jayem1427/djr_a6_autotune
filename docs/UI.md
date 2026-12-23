@@ -115,7 +115,7 @@ Sizes: 16 px body, 14 px labels, 17 px section headings, 22 px page titles,
 
 ```
 +-----------------------------------------------------------------------------+
-| ~ DJR A6 Autotune | 1 Connect - 2 Set up - 3 Tune | tools  (4 drives) |  STOP   |  panel
+| ~ DJR A6 Autotune | 1 Machine - 2 Tune          | tools  (4 drives) |  STOP   |  panel
 +-----------------------------------------------------------------------------+
 | X +12.3456 mm  err trq | Y ...            | Z ...            | A ...        |  glass
 +-----------------------------------------------------------------------------+
@@ -135,15 +135,16 @@ dialog, and the result of a save is one line in the page head.
 
 ## The first-time path
 
-The top bar is the path: **1 Connect, 2 Set up, 3 Tune**, each with a tick
-when it is done. Compare, Jog, Drive parameters, Limits and History sit beside them as
+The top bar is the path: **1 Machine, 2 Tune**, each with a tick
+when it is done. Machine was two screens (Connect, then Set up) until
+2026-12-23: finding the drives and naming the axes are one screen now. Compare, Jog, Drive parameters, Limits and History sit beside them as
 tools. The rules the screens follow:
 
 - One main action per screen, in the same place (top right, or the centre of
   an empty screen): Scan for drives, Save and open Tune, Start run, New run.
 - No step that only repeats the one before it. Scan for drives connects when it
-  finds them and opens the next step by itself: Set up on a new machine, Tune
-  on one that is set up. It stays on Connect only when the scan found
+  finds them: on a new machine the axis table appears in its place, on one
+  that is set up Tune opens by itself. It stays on Machine also when the scan found
   something to look at (a drive the app cannot tune, a device that is not a
   drive). Save and open Tune goes on to Tune unless the save came back with
   warnings to read. Tune remembers the axes ticked last time. Start run arms the
@@ -155,10 +156,14 @@ tools. The rules the screens follow:
   and when a stop latches, so it is given fresh for each run.
 - Clicks from launch to a moving axis, counted by walking the screens in the
   simulator: first run 5 (Scan for drives, Save and open Tune, tick the axis, the
-  confirmation, Start), or 6 when Set up has warnings to read. A machine that
+  confirmation, Start), or 6 when Machine has warnings to read. A machine that
   is set up: 3 (Scan for drives, the confirmation, Start). It was 10 and 9.
 - Ask only what cannot be guessed. Everything else has a safe starting value
   and sits one click away, showing its current value while closed.
+- Assume no LinuxCNC config. The axis table asks per axis only: axis letter,
+  linear or rotary, scale, travel each way, vertical. Limit switches and every
+  other setting sit under the row's **More**. Importing an INI is a quiet
+  header button, not an offer on the screen.
 - The result first, the detail behind it: RMS before and after ahead of the
   gain table, the profile name ahead of its full limits, "4 drives" ahead of
   jitter and working counter (click the chip in the top bar).
@@ -171,10 +176,9 @@ tools. The rules the screens follow:
 
 | Screen | Route | What it is for |
 |---|---|---|
-| Connect | `#/connect` | Step 1. **Scan for drives** scans each real network card in turn, stops at the first with a servo drive and connects to it (connecting makes the app the EtherCAT master; it enables no drive and changes no setting). Choosing a card by hand keeps a separate connect key. The simulator and a manual card chooser are below it. The bus is drawn as a rail of drives in cable order. Identity numbers and bus health are behind *Show hardware IDs*; bus health is also in the chip in the top bar |
-| Set up | `#/setup` | Step 2. Offers a LinuxCNC import first (configs found on the PC are listed, `GET /api/import/linuxcnc/configs`). Per axis, three things are in view: the axis (name, drive, linear or rotary, scale with a calculator behind a disclosure), its travel window, and its limit switches with live lamps and a *Wired to* choice for a switch on another drive (`LimitInput.source_slave`). Motion limits, test move, following-error trip, direction and bus cycle are rows under *More settings* that show their value closed and open in place. A motor turned by hand marks its row "moving". A prompt when a change needs the bus reopened. Warnings from the service appear on the axis they belong to |
+| Machine | `#/setup` (`#/connect` opens it too) | Step 1. Not connected: **Scan for drives** scans each real network card in turn, stops at the first with a servo drive and connects to it (connecting makes the app the EtherCAT master; it enables no drive and changes no setting). The simulator, a manual card chooser, LinuxCNC bus handover and the system check are below it. Connected: one row per axis with only what a run needs (drive, axis letter, linear or rotary, scale, travel each way, Vertical), devices no axis uses listed under them, and **Save and open Tune**. Each row's **More** opens that axis in place: scale calculator, travel bar, limit switches with live lamps and *Wired to* (`LimitInput.source_slave`), then speed and acceleration, test move, following-error trip, direction and second drive, each showing its value closed. *Machine and bus* holds the machine name, bus cycle and hardware IDs. **Import LinuxCNC INI** (`GET /api/import/linuxcnc/configs`) is a quiet button in the header, not offered by default. A motor turned by hand turns its row green. A prompt when a change needs the bus reopened. Warnings from the service appear under the row they belong to |
 | Jog | `#/jog` | Arm and disarm, position from origin on the travel dimension, step jogs with a step and speed per axis (0.1 at 2 mm/s or 2 °/s to start, speeds listed up to a quarter of the axis maximum, choices kept until the app closes), a live error/torque strip, and a single test move with its trace |
-| Tune | `#/tune` | Step 3. Choose axes in one list (an axis does not have to be armed: Start arms the chosen ones after the confirmation, and disarms them again if the run is refused), one at a time or all together when there are several, and one of three profiles, each with its stability margin and gain caps, the rest under *Advanced*; the panel on the right lists every move and holds the at-the-machine tick and Start; then the live run: phase timeline per axis (short names such as "Speed FF" on the chevrons, the full name on hover), gain ladder, a full-width **Live** scope of the moving axis (commanded and actual position on one lane, the following error under it, torque on request, all building up as the axis moves), and under it three smaller cells: the gain ladder, the measured move or its spectrum (one cell, two tabs), and the event log. A finished run and History keep the four-cell layout without the live scope with resonance and notch, event log, Cancel; then one headline per axis (RMS before and after), **Restore previous gains**, and the full before and after behind a disclosure |
+| Tune | `#/tune` | Step 2. Choose axes in one list (an axis does not have to be armed: Start arms the chosen ones after the confirmation, and disarms them again if the run is refused), one at a time or all together when there are several, and one of three profiles, each with its stability margin and gain caps, the rest under *Advanced*; the panel on the right lists every move and holds the at-the-machine tick and Start; then the live run: phase timeline per axis (short names such as "Speed FF" on the chevrons, the full name on hover), gain ladder, a full-width **Live** scope of the moving axis (commanded and actual position on one lane, the following error under it, torque on request, all building up as the axis moves), and under it three smaller cells: the gain ladder, the measured move or its spectrum (one cell, two tabs), and the event log. A finished run and History keep the four-cell layout without the live scope with resonance and notch, event log, Cancel; then one headline per axis (RMS before and after), **Restore previous gains**, and the full before and after behind a disclosure |
 | Tune, marks and proposals | `#/tune` | During a run, a **Mark ringing** row under the live scope: the last step, the step moving now (key R), or the one picked on the ladder. A re-tune or restore asked for over MCP ([MCP.md](MCP.md)) shows at the top of the setup view as "MCP proposal: ..." with its limits or a table of old and new values, when it expires, and Refuse. A re-tune uses the same tick and Start as any run, with the dry run and Advanced settings locked out, because the server starts what it holds. A restore has its own tick |
 | Tune, two axes together | `#/tune` | Shown as a third mode, **Two-axis path (measure only)**, only when exactly two linear axes on different drives are chosen. The profile section is replaced by one paragraph on what the run does. The right panel shows the box each axis sweeps from where it sits (from `GET /api/contour/plan`), a one-line warning that both axes move at once so the tool sweeps an area, the moves made smaller or slower behind a disclosure, and the tick and Start. The run view is a top view of one move on glass (`ContourPlot.svelte`: CH1 the commanded path, CH2 the measured path with its distance square to the path multiplied by a round factor printed in the label, "off path ×50"), buttons to pick any move, a table per feed (diagonal shift next to the prediction, circle peak and RMS, which axis is ahead, lag time per axis) that fills in as moves finish, and the run's summary sentences when it ends. History shows the same view (`ContourView.svelte`) |
 | Compare | `#/compare` | A/B. Pick an axis and two to four gain sets (what is on the drive, any backup, imported tuning-tab presets), run the same test move on each in both orders, read them side by side, write one to the drive. Details: [COMPARE.md](COMPARE.md) |
@@ -191,8 +195,8 @@ pictures come from" says exactly what is real in each.
 
 | | |
 |---|---|
-| ![Start](screenshots/00-start-1366.png) | ![Drives found](screenshots/01-connect-scan-1366.png) |
-| ![Set up, first visit](screenshots/03a-setup-first-1366.png) | ![Set up](screenshots/03-setup-1366.png) |
+| ![Start](screenshots/00-start-1366.png) | ![Drives found](screenshots/01-machine-1366.png) |
+| ![One axis opened](screenshots/03c-setup-more-1366.png) | ![Machine, saved with warnings](screenshots/03-setup-1366.png) |
 | ![Tune, arming in place](screenshots/08a-tune-arm-1366.png) | ![Tune, ready](screenshots/08-tune-setup-1366.png) |
 | ![Jog](screenshots/04-jog-1366.png) | ![Limits with a latched stop](screenshots/05-limits-1366.png) |
 | ![Drive parameters](screenshots/06-params-1366.png) | ![Confirm before a run](screenshots/09-tune-confirm-1366.png) |
@@ -267,9 +271,9 @@ pictures come from" says exactly what is real in each.
   `replay` puts a "replay" tag there and a strip saying the runs were recorded;
   `fallback` with `fallback_reason` adds a one-line notice that only the
   simulator can be opened, with the reason behind "Why". Per axis,
-  `profile_name` is shown on Tune and Set up, `tunable: false` makes
+  `profile_name` is shown on Tune and Machine, `tunable: false` makes
   the axis jog-and-monitor only (it cannot be ticked on Tune), and `di_labels`
-  name the inputs on Set up and Limits. `unit` is used when the saved
+  name the inputs on Machine and Limits. `unit` is used when the saved
   setup has not arrived yet. The UI works without any of them.
 
 ## The server side

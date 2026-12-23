@@ -378,7 +378,7 @@
       {/each}
     </div>
     <p class="small muted under">
-      {#if !live.connected && drives.length}Axis letters are provisional. Assign them in Set up.{/if}
+      {#if !live.connected && drives.length}Axis letters provisional until saved.{/if}
       {#if slaves?.some((s) => s.vendor_id !== undefined)}
         <button class="link inline" onclick={() => (showIds = !showIds)}>{showIds ? 'Hide hardware IDs' : 'Show hardware IDs'}</button>
       {/if}

@@ -52,7 +52,7 @@ stop at the first one that fails. Send back the run folder and the event log
 1. **Install.** `packaging/build-deb.sh`, then `sudo apt install ./dist/*.deb`
    (or `packaging/install.sh` as before). Run `djr_a6_autotune check`.
    **Pass:** every line OK or a clear fix to run. The same list is on
-   Connect ([docs/INSTALL.md](docs/INSTALL.md)).
+   the Machine screen ([docs/INSTALL.md](docs/INSTALL.md)).
 2. **Stages 0 to 3 as before** (no drive is enabled).
 3. **Drive alarm at connect** (issue #12). Close LinuxCNC, take the bus,
    connect. **Pass:** no red "Stop latched" bar. If a drive kept an alarm, an
@@ -112,13 +112,11 @@ To see real tuning runs instead of simulated ones, run
 
 | | |
 |---|---|
-| ![Start](docs/screenshots/00-start-1366.png) | **1. Connect.** One button: **Scan for drives** looks on each network card, stops at the one with servo drives on it, connects and opens the next step. No hardware? The simulator is one click away. |
-| ![Found drives](docs/screenshots/01-connect-scan-1366.png) | The drives appear in cable order with a first guess at their axis letters. Vendor, product and serial numbers are behind *Show hardware IDs*. |
-| ![Set up, first visit](docs/screenshots/03a-setup-first-1366.png) | **2. Set up.** A LinuxCNC user imports their config in one click: the app finds the INI files on the PC and fills in axes, scale, speeds and limit switches. |
-| ![Set up](docs/screenshots/03-setup-1366.png) | By hand, only three things need an answer per axis: what it is, how far it may move, and where its limit switches are (including a switch wired to another drive). Speeds, the test move, the following-error trip, direction and bus cycle have safe starting values under *More settings*. Turn a motor by hand and its row says "moving", which settles which drive is which. |
+| ![Start](docs/screenshots/00-start-1366.png) | **1. Machine.** One button: **Scan for drives** looks on each network card, stops at the one with servo drives on it and connects. No hardware? The simulator is one click away. |
+| ![Machine](docs/screenshots/03-setup-1366.png) | The same screen then lists one row per drive, in cable order: axis letter, linear or rotary, scale, and travel each way, plus a Vertical tick. That is all a run needs. Turn a motor by hand and its row turns green, which settles which drive is which. Limit switches, speeds, the test move, the following-error trip, direction and a second gantry drive have safe starting values under each row's **More**. A LinuxCNC user can fill the table from an INI file with **Import LinuxCNC INI**. |
 | ![Jog](docs/screenshots/04-jog-1366.png) | **Jog.** Arm an axis where it stands (that spot becomes zero for the session, there is no homing) and nudge it to check direction and scale before anything automatic runs. |
 | ![Limits](docs/screenshots/05-limits-1366.png) | **Limits.** Live view of every drive input and end stop, with a log of each edge. Useful on its own when wiring a machine. |
-| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **3. Tune.** Tick the axes, pick a profile (Conservative is the default), confirm you are at the machine, and start. The motors are switched on when you press Start run. On a machine that is already set up this is three clicks from launch: Scan for drives, the confirmation, Start run. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. The numbers behind each profile are under *Advanced*. |
+| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **2. Tune.** Tick the axes, pick a profile (Conservative is the default), confirm you are at the machine, and start. The motors are switched on when you press Start run. On a machine that is already set up this is three clicks from launch: Scan for drives, the confirmation, Start run. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. The numbers behind each profile are under *Advanced*. |
 | ![Tune finished](docs/screenshots/11-tune-finished-1366.png) | The result in one line per axis (following error 2.1 → 0.67 µm RMS), with **Restore previous gains** to put the old gains back. Every gain and measurement, before and after, is one click below. |
 | ![Compare](docs/screenshots/14-compare-result-1366.png) | **Compare.** A/B testing for a machine that is already tuned: the same test move on up to four saved gain sets (your current tune, a tune run's result, a preset from the LinuxCNC tuning tab), back to back in both orders, scored side by side. The drive ends as it started; **Write to drive** writes the winner. [docs/COMPARE.md](docs/COMPARE.md) |
 | ![Engine compare](docs/screenshots/16-engines-result-1366.png) | **Engine against engine.** Each tuning engine tunes the axis from the same start, then all results are judged on the same moves. Plus a simulator bench (`python3 -m djr_a6_autotune.bench`) that runs every engine on eight simulated machines. [docs/ENGINES.md](docs/ENGINES.md) |
@@ -284,8 +282,8 @@ Linux and Windows, the core under AddressSanitizer, and the UI type check.
 
 | | |
 |---|---|
-| ![Hardware details](docs/screenshots/01b-connect-details-1920.png) Hardware details: every drive in bus order, with its identity and the matched drive profile | ![Setup, reconnect prompt](docs/screenshots/03b-setup-reconnect-1920.png) Setup changes that need a reconnect say so |
-| ![Advanced setup rows](docs/screenshots/03c-setup-more-1920.png) Advanced settings open in place | ![Safety confirmation](docs/screenshots/09-tune-confirm-1920.png) What will move, how far and how fast, before anything does |
+| ![Machine and bus](docs/screenshots/01b-machine-bus-1920.png) Machine name, bus cycle and every device's hardware IDs, under *Machine and bus* | ![Setup, reconnect prompt](docs/screenshots/03b-setup-reconnect-1920.png) Setup changes that need a reconnect say so |
+| ![One axis opened](docs/screenshots/03c-setup-more-1920.png) One axis opened with **More**: scale calculator, limit switches, motion and safety | ![Safety confirmation](docs/screenshots/09-tune-confirm-1920.png) What will move, how far and how fast, before anything does |
 | ![Live run](docs/screenshots/10-tune-running-1920.png) A run in progress | ![Ladder from the keyboard](docs/screenshots/10b-tune-ladder-keyboard-1920.png) Stepping through ladder points from the keyboard |
 | ![Finished](docs/screenshots/11-tune-finished-1920.png) Before and after for every axis | ![Parameter write](docs/screenshots/07-params-confirm-1920.png) Every hand edit shows its diff and makes a backup first |
 
@@ -329,7 +327,7 @@ Replay pictures: Drive parameters (06), Tune (08 to 11c), History (12 to 12e)
 and 20.
 
 **Simulator.** Everything the recordings say nothing about: finding drives
-(00 to 02), Set up (03), Jog (04), Limits (05), the parameter write dialog
+and the Machine screen (00 to 03), Jog (04), Limits (05), the parameter write dialog
 (07), Compare (13, 14), Engine compare (15, 16), the rigidity readout (13) and Fast capture (17). No back-to-back comparison was ever recorded on
 the mill.
 

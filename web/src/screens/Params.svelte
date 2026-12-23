@@ -130,7 +130,7 @@
     <!-- before the connected check: a capture reopens the bus twice -->
     <FastCapture {axis} onclose={() => (fast = false)} />
   {:else if !live.connected}
-    <div class="empty"><p>Not connected</p><a class="btn primary" href="#/connect">Open Connect</a></div>
+    <div class="empty"><p>Not connected</p><a class="btn primary" href="#/setup">Scan for drives</a></div>
   {:else}
     {#if loadError}<p class="note error gap">{loadError}</p>{/if}
     {#if note}<p class="note ok gap">{note}</p>{/if}

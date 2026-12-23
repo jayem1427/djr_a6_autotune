@@ -3,10 +3,11 @@
   import { api, msg } from '../lib/api';
   import { live } from '../lib/live.svelte';
   import { AXIS_NAMES, blankAxis, progress, scanCache, setupDraft as sd } from '../lib/draft.svelte';
-  import { diLabel, trim, unitLabel } from '../lib/fmt';
+  import { diLabel, hex, revision, trim, unitLabel } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
+  import Connect from './Connect.svelte';
   import TravelBar from '../components/TravelBar.svelte';
-  import type { AxisSetup, IniCandidate, LimitInput, MachineSetup } from '../lib/types';
+  import type { AxisSetup, BusHandover, IniCandidate, LimitInput, MachineSetup } from '../lib/types';
 
   const _props: { arg?: string } = $props();
 
@@ -61,12 +62,44 @@
     } catch (e) { sd.error = msg(e); } finally { loading = false; }
   }
   let candidates = $state<IniCandidate[]>([]);
+  let handover = $state<BusHandover | null>(null);
   onMount(() => {
     load();
     api.linuxcncConfigs().then((c) => (candidates = c)).catch(() => {});
+    api.busHandover().then((h) => (handover = h)).catch(() => { /* an older server: no handover */ });
   });
-  // Offer the import up front until a setup has come from a file or been saved by hand.
-  const fresh = $derived(!!draft && (!draft.source || draft.source === 'manual') && !progress.setupSaved);
+  // Connecting writes the axes it found into the setup: read it again, unless there are edits.
+  let wasConnected = live.connected;
+  $effect(() => {
+    const c = live.connected;
+    if (c && !wasConnected && !sd.dirty) load(true);
+    wasConnected = c;
+  });
+
+  // One axis open at a time for its full settings. Everything else is a row.
+  let expanded = $state(-1);
+  function toggle(i: number) { sd.selected = i; expanded = expanded === i ? -1 : i; }
+
+  // Disconnect, and hand the port back to LinuxCNC's master on a shared PC.
+  let busWorking = $state('');
+  let busError = $state('');
+  const canGive = $derived(!!handover?.supported && !!handover?.relevant && !!handover?.installed && !live.status?.sim);
+  async function disconnect() {
+    busWorking = 'off'; busError = '';
+    try { await api.disconnect(); } catch (e) { busError = msg(e); } finally { busWorking = ''; }
+  }
+  async function giveBus() {
+    busWorking = 'give'; busError = '';
+    try { handover = (await api.busGive()).handover; scanCache.slaves = null; } catch (e) { busError = msg(e); } finally { busWorking = ''; }
+  }
+
+  // Devices on the bus that no axis uses: an unknown drive, a coupler, a spare drive.
+  const extras = $derived.by(() => {
+    const used = new Set<number>();
+    for (const a of draft?.axes ?? []) { used.add(a.slave); for (const f of a.followers ?? []) used.add(f.slave); }
+    return (scanCache.slaves ?? []).filter((s) => !used.has(s.position));
+  });
+  const ids = $derived((scanCache.slaves ?? []).filter((s) => s.vendor_id !== undefined));
 
   // Which drive is which: a motor turned by hand shows up as a moving position.
   const lastPos = new Map<number, number>();
@@ -203,7 +236,6 @@
     await load(true);
   }
 
-  function importFrom(path: string) { iniPath = path; return importIni(); }
   async function importIni() {
     importing = true; importError = ''; sd.importNotes = [];
     const from = live.log.length ? live.log[live.log.length - 1] : null;
@@ -223,6 +255,7 @@
 
   function addAxis() {
     if (!draft) return;
+    expanded = draft.axes.length;
     const used = new Set(draft.axes.map((a) => a.name));
     const usedSlaves = new Set(draft.axes.map((a) => a.slave));
     const name = AXIS_NAMES.find((n) => !used.has(n)) ?? `J${draft.axes.length}`;
@@ -234,6 +267,7 @@
     if (!draft || !axis) return;
     draft.axes.splice(sd.selected, 1);
     sd.selected = Math.max(0, sd.selected - 1);
+    expanded = -1;
   }
   function addLimit() {
     if (!axis) return;
@@ -266,12 +300,14 @@
   const fixedGains = $derived(liveAxis?.tunable === false || scanCache.slaves?.find((s) => s.position === axis?.slave)?.tunable === false);
 </script>
 
-<div class="page">
+{#if !live.connected}
+  <!-- Not connected: the scan is the only thing to do. -->
+  <Connect />
+{:else}
+<div class="page machine">
   <div class="page-head">
-    <h1>Set up</h1>
-    {#if draft}
-      <label class="field inline"><span class="sr">Machine name</span><input class="input" bind:value={draft.name} style="width: 220px" aria-label="Machine name" /></label>
-    {/if}
+    <h1>Machine</h1>
+    <span class="bus-line num">{live.status?.interface}{#if live.status?.replay}, replay{:else if live.status?.sim}, simulator{/if}</span>
     <span class="spacer"></span>
     {#if sd.dirty}
       <span class="tag warn">{needsReconnect ? 'Unsaved, reconnect required' : 'Unsaved'}</span>
@@ -280,33 +316,17 @@
     {:else if draft?.source && draft.source !== 'manual'}
       <span class="saved src" title={draft.source}>Imported from {draft.source.split(/[\\/]/).pop()}</span>
     {/if}
-    {#if !fresh}<button class="btn" onclick={() => { importError = ''; importOpen = true; }}>Import LinuxCNC config</button>{/if}
+    <button class="btn quiet" onclick={() => { importError = ''; importOpen = true; }}>Import LinuxCNC INI</button>
     {#if sd.dirty}<button class="btn" onclick={discard} disabled={saving}>Discard</button>{/if}
-    {#if !sd.dirty && progress.setupSaved && live.connected}
-      <a class="btn primary" href="#/tune">Open Tune</a>
-    {:else if live.connected}
-      <button class="btn" onclick={save} disabled={!draft || saving}>Save</button>
-      <button class="btn primary" onclick={(e) => save(e, true)} disabled={!draft || saving}>{saving ? 'Saving…' : 'Save and open Tune'}</button>
+    {#if !sd.dirty && progress.setupSaved}
+      <a class="btn primary big" href="#/tune">Open Tune</a>
     {:else}
-      <button class="btn primary" onclick={save} disabled={!draft || saving}>{saving ? 'Saving…' : 'Save'}</button>
+      <button class="btn primary big" onclick={(e) => save(e, true)} disabled={!draft || saving}>{saving ? 'Saving…' : 'Save and open Tune'}</button>
     {/if}
   </div>
 
-  {#if fresh}
-    <div class="import">
-      <div class="txt">
-        <strong>LinuxCNC config</strong>
-        <span>Import sets axes, scale, speeds and limit switches.</span>
-      </div>
-      {#each candidates.slice(0, 2) as c}
-        <button class="btn" onclick={() => importFrom(c.path)} disabled={importing} title={c.path}>Import {c.name}</button>
-      {/each}
-      <button class="btn" class:primary={!candidates.length} onclick={() => { importError = ''; importOpen = true; }}>{candidates.length ? 'Other file…' : 'Import config…'}</button>
-    </div>
-    {#if importError && !importOpen}<p class="note error gap">{importError}</p>{/if}
-  {/if}
-
   {#if sd.error}<p class="note error gap">{sd.error}</p>{/if}
+  {#if busError}<p class="note error gap">{busError}</p>{/if}
   {#if generalWarnings.length}
     <div class="note warn gap"><ul>{#each generalWarnings as w}<li>{w}</li>{/each}</ul></div>
   {/if}
@@ -317,64 +337,57 @@
   {#if loading && !draft}
     <p class="empty">Reading setup</p>
   {:else if draft}
-    <div class="body">
-      <div class="axes">
-        <div class="tabs" role="tablist" aria-label="Axes" aria-orientation="vertical">
-          {#each draft.axes as a, i}
-            {@const n = warningsFor(a.name).length}
-            <button role="tab" aria-selected={i === sd.selected} onclick={() => (sd.selected = i)} class:turning={turning(a.slave)}>
-              <span class="nm">{a.name || '?'}</span>
-              <span class="sub">drive {a.slave}{#if a.followers?.length} + {a.followers[0].slave}{/if}{#if turning(a.slave)} <em>moving</em>{/if}</span>
-              {#if n}<span class="tag warn" title="{n} warning(s)">{n}</span>{/if}
-            </button>
-          {/each}
-        </div>
-        <button class="btn sm" onclick={addAxis}>Add axis</button>
-        {#if axis}<button class="btn sm quiet" onclick={removeAxis}>Remove {axis.name}</button>{/if}
-        {#if live.connected && draft.axes.length > 1}
-          <p class="small muted which"><strong>Identify:</strong> turn a motor by hand. Its row reads "moving".</p>
-        {/if}
+    <div class="table" role="table" aria-label="Axes">
+      <div class="tr th" role="row">
+        <span role="columnheader">Drive</span>
+        <span role="columnheader">Axis</span>
+        <span role="columnheader">Type</span>
+        <span role="columnheader">Scale</span>
+        <span role="columnheader">Travel &minus;</span>
+        <span role="columnheader">Travel +</span>
+        <span role="columnheader" title="Gravity-loaded: test moves start upward, holding torque excluded from the noise value">Vertical</span>
+        <span role="columnheader"><span class="sr">Settings</span></span>
       </div>
-
-      {#if !axis}
-        <p class="empty">No axes. Add an axis, or connect to create one per drive.</p>
-      {:else}
-        <div class="form" role="tabpanel">
-          {#if warningsFor(axis.name).length}
-            <div class="note warn span"><ul>{#each warningsFor(axis.name) as w}<li>{w}</li>{/each}</ul></div>
-          {/if}
-
-          <section class="section">
-            <h2 class="with-side">Axis{#if driveName(axis.slave)}<span class="side">{driveName(axis.slave)}</span>{/if}</h2>
-            <div class="g2">
-              <label class="field"><span>Name</span><input class="input" bind:value={axis.name} maxlength="8" /></label>
-              <label class="field"><span>Drive</span>
-                <select class="input num" bind:value={axis.slave} aria-label="Drive (bus position)">
-                  {#each slaveChoices as s}<option value={s}>{s}</option>{/each}
-                </select>
-              </label>
-            </div>
-            <div class="field"><span>Type</span>
-              <div class="seg">
-                <button aria-pressed={axis.unit === 'mm'} onclick={() => (axis.unit = 'mm')}>Linear, mm</button>
-                <button aria-pressed={axis.unit === 'deg'} onclick={() => (axis.unit = 'deg')}>Rotary, deg</button>
-              </div>
-            </div>
-            {#if fixedGains}<p class="small muted">No gain map: jog and monitor only.</p>{/if}
-            <label class="check"><input type="checkbox" bind:checked={axis.vertical} /> Vertical axis, gravity-loaded</label>
-            {#if axis.vertical}<p class="small muted">Test moves start upward. Holding torque is excluded from the noise value.</p>{/if}
-
-            <h2 class="sub-h">Scale</h2>
-            <label class="field"><span>Encoder counts per {axis.unit === 'mm' ? 'mm' : 'degree'}</span>
-              <div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.counts_per_unit} /><span class="unit">counts/{u}</span></div>
-            </label>
-            <details class="calc">
-              <summary>Calculate from {axis.unit === 'mm' ? 'screw pitch' : 'gear ratio'}</summary>
+      {#each draft.axes as a, i}
+        {@const ua = unitLabel(a.unit)}
+        {@const w = warningsFor(a.name)}
+        <div class="tr" role="row" class:turning={turning(a.slave)} class:open={expanded === i}>
+          <span class="drv" role="cell">
+            <select class="input num" bind:value={a.slave} aria-label="Drive of axis {a.name} (bus position)">
+              {#each slaveChoices as s}<option value={s}>{s}</option>{/each}
+            </select>
+            {#if a.followers?.length}<span class="small num">+{a.followers[0].slave}</span>{/if}
+            {#if turning(a.slave)}<em>moving</em>{/if}
+          </span>
+          <span role="cell"><input class="input nm" bind:value={a.name} maxlength="8" aria-label="Axis name" /></span>
+          <span role="cell">
+            <span class="seg">
+              <button aria-pressed={a.unit === 'mm'} onclick={() => (a.unit = 'mm')}>Linear</button>
+              <button aria-pressed={a.unit === 'deg'} onclick={() => (a.unit = 'deg')}>Rotary</button>
+            </span>
+          </span>
+          <span role="cell" class="with-unit scale"><input class="input num" type="number" step="any" min="0" bind:value={a.counts_per_unit} aria-label="Encoder counts per {a.unit === 'mm' ? 'mm' : 'degree'}" /><span class="unit">counts/{ua}</span></span>
+          <span role="cell" class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={a.travel_neg} aria-label="Negative travel" /><span class="unit">{ua}</span></span>
+          <span role="cell" class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={a.travel_pos} aria-label="Positive travel" /><span class="unit">{ua}</span></span>
+          <span role="cell" class="vert"><input type="checkbox" bind:checked={a.vertical} aria-label="Vertical axis {a.name}" /></span>
+          <span role="cell" class="end">
+            <button class="btn sm more-btn" aria-expanded={expanded === i} onclick={() => toggle(i)}>
+              More{#if w.length}<span class="tag warn">{w.length}</span>{/if}
+            </button>
+          </span>
+        </div>
+        {#if w.length}
+          <div class="row-note note warn"><ul>{#each w as m}<li>{m}</li>{/each}</ul></div>
+        {/if}
+        {#if expanded === i && axis}
+          <div class="detail" role="region" aria-label="Axis {axis.name} settings">
+            <section class="section">
+              <h2 class="with-side">Scale{#if driveName(axis.slave)}<span class="side">{driveName(axis.slave)}</span>{/if}</h2>
               <div class="g3">
-                <label class="field"><span>Counts per motor rev</span><input class="input num" type="number" min="1" bind:value={encCounts} /></label>
+                <label class="field"><span>Counts/rev</span><input class="input num" type="number" min="1" bind:value={encCounts} /></label>
                 {#if axis.unit === 'mm'}
-                  <label class="field"><span>Screw lead <span class="unit">mm/rev</span></span><input class="input num" type="number" step="any" min="0" bind:value={lead} /></label>
-                  <label class="field"><span>Motor revs / screw rev</span><input class="input num" type="number" step="any" min="0" bind:value={ratio} /></label>
+                  <label class="field"><span>Lead <span class="unit">mm/rev</span></span><input class="input num" type="number" step="any" min="0" bind:value={lead} /></label>
+                  <label class="field"><span>Gear ratio</span><input class="input num" type="number" step="any" min="0" bind:value={ratio} /></label>
                 {:else}
                   <label class="field wide"><span>Motor revs per table rev</span><input class="input num" type="number" step="any" min="0" bind:value={ratio} /></label>
                 {/if}
@@ -382,149 +395,175 @@
               <div class="row">
                 <span class="num res">{Number.isFinite(computed) ? trim(computed, 4) : '--'}<span class="unit">counts/{u}</span></span>
                 <span class="grow"></span>
-                <button class="btn sm" disabled={!Number.isFinite(computed)} onclick={() => (axis.counts_per_unit = Number(computed.toFixed(6)))}>Apply</button>
+                <button class="btn sm" disabled={!Number.isFinite(computed)} onclick={() => (axis.counts_per_unit = Number(computed.toFixed(6)))}>Apply scale</button>
               </div>
-            </details>
-          </section>
+              <h2 class="sub-h">Travel</h2>
+              <p class="small muted lead">Zero = axis position when armed (no homing). All moves stay inside this window.</p>
+              <TravelBar travel={[-(axis.travel_neg || 0), axis.travel_pos || 0]} rel={0} unit={axis.unit} live={false} />
+              {#if fixedGains}<p class="small muted">No gain map: jog and monitor only.</p>{/if}
+            </section>
 
-          <section class="section">
-            <h2>Travel</h2>
-            <p class="small muted lead">Zero = axis position when armed (no homing). All moves stay inside this window.</p>
-            <div class="g2">
-              <label class="field"><span>Negative limit</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.travel_neg} /><span class="unit">{u}</span></div></label>
-              <label class="field"><span>Positive limit</span><div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={axis.travel_pos} /><span class="unit">{u}</span></div></label>
-            </div>
-            <TravelBar travel={[-(axis.travel_neg || 0), axis.travel_pos || 0]} rel={0} unit={axis.unit} live={false} />
-
-            <h2 class="sub-h">Limit switches</h2>
-            <p class="small muted lead">
-              {#if liveAxis}Drive inputs, live. Press a switch by hand to identify its input.{:else}Drive inputs are live when connected.{/if}
-            </p>
-            <div class="di" class:dead={!liveAxis} aria-label="Drive digital inputs, live">
-              {#each Array(diCount) as _, bit}
-                {@const m = axis.limit_inputs.find((l) => l.bit === bit && sourceOf(l) === axis.slave)}
-                <div class="dibit" class:mapped={!!m}>
-                  <span class="lamp" class:on={liveAxis?.di[bit]} class:red={!!m}></span>
-                  <span class="num">{diLabel(diNames, bit)}</span>
-                  <span class="use">{m ? (m.side === 'both' ? 'both ends' : m.side === 'neg' ? 'negative' : 'positive') : ''}</span>
-                </div>
-              {/each}
-            </div>
-            {#each axis.limit_inputs as li, i}
-              <div class="lim">
-                <label class="field"><span>Input</span>
-                  <select class="input num" bind:value={li.bit}>{#each Array(diCount) as _, b}<option value={b}>{diLabel(diNames, b)}</option>{/each}</select>
-                </label>
-                <label class="field"><span>Wired to</span>
-                  <select class="input" value={li.source_slave ?? axis.slave} aria-label="Drive this switch is wired to"
-                    onchange={(e) => { const v = Number((e.currentTarget as HTMLSelectElement).value); li.source_slave = v === axis.slave ? null : v; }}>
-                    {#each slaveChoices as s}<option value={s}>{s === axis.slave ? 'This drive' : `Drive ${s}` + (draft.axes.find((a) => a.slave === s) ? ` (${draft.axes.find((a) => a.slave === s)?.name})` : '')}</option>{/each}
-                  </select>
-                </label>
-                <label class="field"><span>Stops</span>
-                  <select class="input" bind:value={li.side}>
-                    <option value="neg">Negative end</option><option value="pos">Positive end</option><option value="both">Both ends</option>
-                  </select>
-                </label>
-                <label class="field"><span>Active when</span>
-                  <select class="input" bind:value={li.active_high}><option value={true}>Input on</option><option value={false}>Input off</option></select>
-                </label>
-                <label class="field lbl"><span>Label</span><input class="input" bind:value={li.label} placeholder="e.g. X end stops" /></label>
-                <div class="limfoot">
-                  {#if live.connected}
+            <section class="section">
+              <h2>Limit switches</h2>
+              <p class="small muted lead">Drive inputs, live. Press a switch by hand to identify its input.</p>
+              <div class="di" aria-label="Drive digital inputs, live">
+                {#each Array(diCount) as _, bit}
+                  {@const m = axis.limit_inputs.find((l) => l.bit === bit && sourceOf(l) === axis.slave)}
+                  <div class="dibit" class:mapped={!!m}>
+                    <span class="lamp" class:on={liveAxis?.di[bit]} class:red={!!m}></span>
+                    <span class="num">{diLabel(diNames, bit)}</span>
+                    <span class="use">{m ? (m.side === 'both' ? 'both ends' : m.side === 'neg' ? 'negative' : 'positive') : ''}</span>
+                  </div>
+                {/each}
+              </div>
+              {#each axis.limit_inputs as li, j}
+                <div class="lim">
+                  <label class="field"><span>Input</span>
+                    <select class="input num" bind:value={li.bit}>{#each Array(diCount) as _, b}<option value={b}>{diLabel(diNames, b)}</option>{/each}</select>
+                  </label>
+                  <label class="field"><span>Wired to</span>
+                    <select class="input" value={li.source_slave ?? axis.slave} aria-label="Drive this switch is wired to"
+                      onchange={(e) => { const v = Number((e.currentTarget as HTMLSelectElement).value); li.source_slave = v === axis.slave ? null : v; }}>
+                      {#each slaveChoices as s}<option value={s}>{s === axis.slave ? 'This drive' : `Drive ${s}` + (draft.axes.find((x) => x.slave === s) ? ` (${draft.axes.find((x) => x.slave === s)?.name})` : '')}</option>{/each}
+                    </select>
+                  </label>
+                  <label class="field"><span>Stops</span>
+                    <select class="input" bind:value={li.side}>
+                      <option value="neg">Negative end</option><option value="pos">Positive end</option><option value="both">Both ends</option>
+                    </select>
+                  </label>
+                  <label class="field"><span>Active when</span>
+                    <select class="input" bind:value={li.active_high}><option value={true}>Input on</option><option value={false}>Input off</option></select>
+                  </label>
+                  <label class="field lbl"><span>Label</span><input class="input" bind:value={li.label} placeholder="e.g. X end stops" /></label>
+                  <div class="limfoot">
                     <span class="lamp red" class:on={inputOn(li) === li.active_high}></span>
                     <span class="small">{inputOn(li) === undefined ? 'not on the bus' : inputOn(li) === li.active_high ? 'active' : 'clear'}</span>
-                  {/if}
-                  <button class="btn sm quiet" onclick={() => axis.limit_inputs.splice(i, 1)} aria-label="Remove this limit input">Remove</button>
-                </div>
-              </div>
-            {/each}
-            {#if !axis.limit_inputs.length}
-              <p class="note warn">No limit switch. The travel window is the only protection on this axis.</p>
-            {/if}
-            <div><button class="btn sm" onclick={addLimit}>Add limit switch</button></div>
-          </section>
-
-          <section class="section more">
-            <h2>More settings</h2>
-            <details class="set">
-              <summary><span>Speed and acceleration</span><span class="val num">{fmtv(axis.max_vel)} {u}/s, {fmtv(axis.max_accel)} {u}/s&sup2;</span></summary>
-              <div class="g3">
-                <label class="field"><span>Velocity <span class="unit">{u}/s</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.max_vel} /></label>
-                <label class="field"><span>Acceleration <span class="unit">{u}/s&sup2;</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.max_accel} /></label>
-                <label class="field"><span>Jerk <span class="unit">{u}/s&sup3;</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.max_jerk} /></label>
-              </div>
-              {#if axis.unit === 'mm' && axis.max_vel > 0}
-                <p class="small muted">{trim(axis.max_vel * 0.06, 2)} m/min, {trim(axis.max_accel / 9806.65, 2)} g</p>
-              {/if}
-            </details>
-            <details class="set">
-              <summary><span>Test move</span><span class="val num">{axis.stimulus.stroke ? `${fmtv(axis.stimulus.stroke)} ${u} at ${fmtv(axis.stimulus.feed, 0)} ${u}/min` : 'automatic'}</span></summary>
-              <div class="g3">
-                <label class="field"><span>Stroke <span class="unit">{u}</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.stroke} placeholder="auto" /></label>
-                <label class="field"><span>Feed <span class="unit">{u}/min</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.feed} placeholder="auto" /></label>
-                <label class="field"><span>Cycles</span><input class="input num" type="number" min="1" max="20" bind:value={axis.stimulus.cycles} placeholder="auto" /></label>
-              </div>
-              <p class="small muted">Empty = automatic.</p>
-            </details>
-            <details class="set">
-              <summary><span>Following error trip</span><span class="val num">{fmtv(axis.ferr_trip)} {u}</span></summary>
-              <label class="field"><span>Stop above</span>
-                <div class="with-unit" style="max-width: 190px"><input class="input num" type="number" step="any" min="0" bind:value={axis.ferr_trip} /><span class="unit">{u}</span></div>
-              </label>
-              <p class="small muted">Checked by the PC every bus cycle, in addition to the drive's own window (0x6065).</p>
-            </details>
-            <details class="set" open={!!follower}>
-              <summary><span>Second drive (gantry)</span><span class="val">{follower ? `drive ${follower.slave}, ${follower.direction < 0 ? 'reversed' : 'same direction'}` : 'none'}</span></summary>
-              <label class="field"><span>Second drive</span>
-                <select class="input num" style="width: 190px" value={follower ? String(follower.slave) : ''} aria-label="Second drive"
-                  onchange={(e) => setFollower((e.currentTarget as HTMLSelectElement).value)}>
-                  <option value="">None</option>
-                  {#each [...new Set([...(follower ? [follower.slave] : []), ...followerChoices])] as s}<option value={String(s)}>Drive {s}</option>{/each}
-                </select>
-              </label>
-              {#if follower}
-                <div class="field"><span>Direction of drive {follower.slave}</span>
-                  <div class="seg">
-                    <button aria-pressed={follower.direction === 1} onclick={() => (follower.direction = 1)}>Same as drive {axis.slave}</button>
-                    <button aria-pressed={follower.direction === -1} onclick={() => (follower.direction = -1)}>Reversed</button>
+                    <button class="btn sm quiet" onclick={() => axis.limit_inputs.splice(j, 1)} aria-label="Remove this limit input">Remove</button>
                   </div>
                 </div>
-                <label class="field"><span>Racking limit</span>
-                  <div class="with-unit" style="max-width: 190px"><input class="input num" type="number" step="any" min="0" bind:value={axis.racking_limit} /><span class="unit">{u}</span></div>
-                </label>
-                {#if follower.limit_inputs.length}
-                  <p class="small muted">{follower.limit_inputs.length} limit switch{follower.limit_inputs.length > 1 ? 'es' : ''} on drive {follower.slave}, imported. Each stops the whole axis.</p>
-                {/if}
-                <p class="small muted">Both drives are armed, jogged, tuned and stopped together, with the same gains. Squaring is done by LinuxCNC's homing.</p>
-                <p class="note warn">Verify the direction with a 0.1 mm jog before faster moves. A wrong direction twists the beam.</p>
-              {:else}
-                <p class="small muted">Gantry with one motor at each end of the beam.</p>
+              {/each}
+              {#if !axis.limit_inputs.length}
+                <p class="small muted">None. Travel window only.</p>
               {/if}
-            </details>
-            <details class="set">
-              <summary><span>Direction</span><span class="val">{axis.direction === -1 ? 'Reversed' : 'Normal'}</span></summary>
-              <div class="seg">
-                <button aria-pressed={axis.direction === 1} onclick={() => (axis.direction = 1)}>Normal</button>
-                <button aria-pressed={axis.direction === -1} onclick={() => (axis.direction = -1)}>Reversed</button>
-              </div>
-              <p class="small muted">Reversed: positive jog turns the motor the other way.</p>
-            </details>
-            <details class="set">
-              <summary><span>Bus cycle <em>all axes</em></span><span class="val num">{draft.cycle_us} &micro;s</span></summary>
-              <label class="field"><span>Bus cycle</span>
-                <select class="input num" bind:value={draft.cycle_us} style="width: 130px">
-                  {#each [500, 1000, 2000, 4000] as c}<option value={c}>{c} &micro;s</option>{/each}
-                </select>
-              </label>
-              <p class="small muted">Default 1000 &micro;s. A change reconnects the bus.</p>
-            </details>
-          </section>
+              <div><button class="btn sm" onclick={addLimit}>Add limit switch</button></div>
+            </section>
+
+            <section class="section more">
+              <h2>Motion and safety</h2>
+              <details class="set">
+                <summary><span>Speed and acceleration</span><span class="val num">{fmtv(axis.max_vel)} {u}/s, {fmtv(axis.max_accel)} {u}/s&sup2;</span></summary>
+                <div class="g3">
+                  <label class="field"><span>Velocity <span class="unit">{u}/s</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.max_vel} /></label>
+                  <label class="field"><span>Acceleration <span class="unit">{u}/s&sup2;</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.max_accel} /></label>
+                  <label class="field"><span>Jerk <span class="unit">{u}/s&sup3;</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.max_jerk} /></label>
+                </div>
+                {#if axis.unit === 'mm' && axis.max_vel > 0}
+                  <p class="small muted">{trim(axis.max_vel * 0.06, 2)} m/min, {trim(axis.max_accel / 9806.65, 2)} g</p>
+                {/if}
+              </details>
+              <details class="set">
+                <summary><span>Test move</span><span class="val num">{axis.stimulus.stroke ? `${fmtv(axis.stimulus.stroke)} ${u} at ${fmtv(axis.stimulus.feed, 0)} ${u}/min` : 'automatic'}</span></summary>
+                <div class="g3">
+                  <label class="field"><span>Stroke <span class="unit">{u}</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.stroke} placeholder="auto" /></label>
+                  <label class="field"><span>Feed <span class="unit">{u}/min</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.stimulus.feed} placeholder="auto" /></label>
+                  <label class="field"><span>Cycles</span><input class="input num" type="number" min="1" max="20" bind:value={axis.stimulus.cycles} placeholder="auto" /></label>
+                </div>
+                <p class="small muted">Empty = automatic.</p>
+              </details>
+              <details class="set">
+                <summary><span>Following error trip</span><span class="val num">{fmtv(axis.ferr_trip)} {u}</span></summary>
+                <label class="field"><span>Stop above</span>
+                  <div class="with-unit" style="max-width: 190px"><input class="input num" type="number" step="any" min="0" bind:value={axis.ferr_trip} /><span class="unit">{u}</span></div>
+                </label>
+                <p class="small muted">Checked by the PC every bus cycle, in addition to the drive's own window (0x6065).</p>
+              </details>
+              <details class="set">
+                <summary><span>Direction</span><span class="val">{axis.direction === -1 ? 'Reversed' : 'Normal'}</span></summary>
+                <div class="seg">
+                  <button aria-pressed={axis.direction === 1} onclick={() => (axis.direction = 1)}>Normal</button>
+                  <button aria-pressed={axis.direction === -1} onclick={() => (axis.direction = -1)}>Reversed</button>
+                </div>
+                <p class="small muted">Reversed: positive jog turns the motor the other way.</p>
+              </details>
+              <details class="set" open={!!follower}>
+                <summary><span>Second drive (gantry)</span><span class="val">{follower ? `drive ${follower.slave}, ${follower.direction < 0 ? 'reversed' : 'same direction'}` : 'none'}</span></summary>
+                <label class="field"><span>Second drive</span>
+                  <select class="input num" style="width: 190px" value={follower ? String(follower.slave) : ''} aria-label="Second drive"
+                    onchange={(e) => setFollower((e.currentTarget as HTMLSelectElement).value)}>
+                    <option value="">None</option>
+                    {#each [...new Set([...(follower ? [follower.slave] : []), ...followerChoices])] as s}<option value={String(s)}>Drive {s}</option>{/each}
+                  </select>
+                </label>
+                {#if follower}
+                  <div class="field"><span>Direction of drive {follower.slave}</span>
+                    <div class="seg">
+                      <button aria-pressed={follower.direction === 1} onclick={() => (follower.direction = 1)}>Same as drive {axis.slave}</button>
+                      <button aria-pressed={follower.direction === -1} onclick={() => (follower.direction = -1)}>Reversed</button>
+                    </div>
+                  </div>
+                  <label class="field"><span>Racking limit</span>
+                    <div class="with-unit" style="max-width: 190px"><input class="input num" type="number" step="any" min="0" bind:value={axis.racking_limit} /><span class="unit">{u}</span></div>
+                  </label>
+                  {#if follower.limit_inputs.length}
+                    <p class="small muted">{follower.limit_inputs.length} limit switch{follower.limit_inputs.length > 1 ? 'es' : ''} on drive {follower.slave}, imported. Each stops the whole axis.</p>
+                  {/if}
+                  <p class="small muted">Both drives are armed, jogged, tuned and stopped together, with the same gains. Squaring is done by LinuxCNC's homing.</p>
+                  <p class="note warn">Verify the direction with a 0.1 mm jog before faster moves. A wrong direction twists the beam.</p>
+                {:else}
+                  <p class="small muted">Gantry with one motor at each end of the beam.</p>
+                {/if}
+              </details>
+              <div class="rm"><button class="btn sm quiet" onclick={removeAxis}>Remove axis {axis.name}</button></div>
+            </section>
+          </div>
+        {/if}
+      {/each}
+      {#each extras as s (s.position)}
+        <div class="tr extra" role="row">
+          <span class="drv num" role="cell">{s.position}</span>
+          <span class="ex" role="cell">{s.name}: {s.profile_id === 'generic-cia402' ? 'unknown servo drive, jog and monitor only' : s.profile_id ? 'no axis' : 'not a servo drive, not used'}</span>
         </div>
-      {/if}
+      {/each}
     </div>
+
+    <div class="foot">
+      <button class="btn sm" onclick={addAxis}>Add axis</button>
+      {#if draft.axes.length > 1}<span class="small muted">Row turns green while its motor is turned by hand.</span>{/if}
+      <span class="spacer"></span>
+      {#if canGive}
+        <button class="btn sm" onclick={giveBus} disabled={!!busWorking || live.tuning || live.axes.some((x) => x.armed)}
+          title={live.axes.some((x) => x.armed) ? 'Disarm all axes to release the bus' : "Disconnects and starts LinuxCNC's EtherCAT master"}>
+          {busWorking === 'give' ? 'Releasing bus…' : 'Release bus to LinuxCNC'}
+        </button>
+      {/if}
+      <button class="btn sm" onclick={disconnect} disabled={!!busWorking || live.tuning} title="Switches every drive off and closes the interface">Disconnect</button>
+    </div>
+
+    <details class="set bus">
+      <summary><span>Machine and bus</span><span class="val"><span class="num">{draft.name}, {draft.cycle_us} &micro;s</span></span></summary>
+      <div class="g3">
+        <label class="field"><span>Machine name</span><input class="input" bind:value={draft.name} /></label>
+        <label class="field"><span>Bus cycle <span class="unit">all axes, a change reconnects</span></span>
+          <select class="input num" bind:value={draft.cycle_us}>
+            {#each [500, 1000, 2000, 4000] as c}<option value={c}>{c} &micro;s</option>{/each}
+          </select>
+        </label>
+      </div>
+      {#if ids.length}
+        <table class="ids num">
+          <thead><tr><th>Drive</th><th>Name</th><th>Vendor</th><th>Product</th><th>Revision</th><th>Serial</th><th>Clock</th></tr></thead>
+          <tbody>
+            {#each ids as s (s.position)}
+              <tr><td>{s.position}</td><td class="sans">{s.name}</td><td>{hex(s.vendor_id)}</td><td>{hex(s.product_code)}</td><td>{revision(s.revision)}</td><td>{s.serial ? hex(s.serial) : 'none'}</td><td>{s.has_dc ? 'DC' : 'no DC'}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      {/if}
+    </details>
   {/if}
 </div>
+{/if}
 
 <Dialog bind:open={importOpen} title="Import LinuxCNC config">
   <p>Reads axes, scale, travel and limits from the INI file. Read only.</p>
@@ -562,7 +601,7 @@
     {#if plan.reconnect}<li>The bus is reconnected{#if plan.to && plan.to !== plan.from}, on <span class="num">{plan.to}</span>{/if}. No axis armed, no motion.</li>{/if}
   </ol>
   {#if reconnectError}
-    <p class="note error">{reconnectError}{#if !live.connected} Reconnect on the <a href="#/connect">Connect</a> screen.{/if}</p>
+    <p class="note error">{reconnectError}{#if !live.connected} Reconnect with Scan for drives.{/if}</p>
   {/if}
   {#snippet footer()}
     <button class="btn" onclick={() => (reconnectOpen = false)} disabled={!!reconnecting}>Back</button>
@@ -573,63 +612,71 @@
 </Dialog>
 
 <style>
-  .field.inline { display: flex; align-items: center; gap: 8px; }
   .gap { margin-bottom: 10px; }
+  .machine { max-width: 1110px; margin: 0 auto; }
+  .tr .with-unit { grid-template-columns: minmax(0, 1fr) 26px; }
+  .tr .with-unit.scale { grid-template-columns: minmax(0, 1fr) 72px; }
+  .tr .with-unit .unit { min-width: 0; }
+  .page-head { align-items: center; }
+  .page-head h1 { white-space: nowrap; }
+  .page-head a.btn { text-decoration: none; }
+  .bus-line { font-size: 13.5px; color: var(--ink-3); white-space: nowrap; }
   .saved { font-size: 15px; color: var(--green); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .saved.warn { color: var(--amber); }
   .saved.src { color: var(--ink-3); font-weight: 400; }
   .plan { margin: 0; padding-left: 22px; display: grid; gap: 5px; }
   .plan li::marker { font-family: var(--num); font-size: 13px; color: var(--ink-3); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
-  .body { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 22px; align-items: start; }
-  .axes { display: grid; gap: 8px; }
-  .tabs { display: grid; border-top: 2px solid var(--ink); }
-  .tabs button {
-    display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 6px; text-align: left;
-    padding: 7px 8px; border: 0; border-bottom: 1px solid var(--rule); background: transparent; cursor: pointer;
+  /* The axes: one row each, only what cannot be guessed. */
+  .table { display: grid; border-top: 2px solid var(--ink);  }
+  .tr {
+    display: grid; grid-template-columns: 84px 76px 170px 200px 140px 140px 64px 1fr;
+    gap: 12px; align-items: center; padding: 8px 6px; border-bottom: 1px solid var(--rule);
   }
-  .tabs button:hover { background: var(--panel-raised); }
-  .tabs button[aria-selected='true'] { background: var(--well); box-shadow: inset 4px 0 0 var(--blue); }
-  .tabs .nm { font-size: 24px; font-weight: 600; line-height: 1; }
-  .tabs .sub { font-size: 13.5px; color: var(--ink-2); }
-  .with-side { display: flex; align-items: baseline; gap: 10px; }
-  .with-side .side { margin-left: auto; font-size: 14px; font-weight: 400; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .page-head h1, .field.inline > span { white-space: nowrap; }
-  .page-head { align-items: center; }
-  .tabs .tag { height: 20px; padding: 0 6px; }
-
-  .form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 24px; align-items: start; }
-  .form .span { grid-column: 1 / -1; margin-bottom: 12px; }
-  .form .section { display: grid; gap: 9px; align-content: start; }
-  .form .section > h2 { margin: 0; }
-  .sub-h { margin-top: 8px !important; padding-top: 9px; border-top: 1px solid var(--rule); }
-  .lead { margin-top: -4px; }
-  .g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .g3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: end; }
-  .g3 .wide { grid-column: span 2; }
+  .tr.th { padding: 6px; font-size: 14px; font-weight: 500; color: var(--ink-2); }
+  .tr.th > span:nth-child(7) { text-align: center; }
+  .tr.open { background: var(--well); box-shadow: inset 4px 0 0 var(--blue); }
+  .tr.turning { background: var(--green-wash); box-shadow: inset 4px 0 0 var(--green); }
+  .drv { display: flex; align-items: center; gap: 6px; }
+  .drv select { width: 58px; }
+  .drv em { font-style: normal; font-weight: 700; font-size: 13px; color: var(--green); }
+  .input.nm { font-size: 20px; font-weight: 600; text-align: center; padding: 0 4px; }
   .seg { width: 100%; }
   .seg button { flex: 1; padding: 0 6px; }
-  .calc { background: var(--panel-raised); border: 1px solid var(--rule); border-radius: var(--r); padding: 6px 10px; }
-  .calc[open] { padding-bottom: 10px; }
-  .calc > summary { cursor: pointer; color: var(--blue); font-size: 15px; }
-  .calc[open] > summary { margin-bottom: 8px; }
-  .calc .row { margin-top: 8px; }
-  .page-head a.btn { text-decoration: none; }
-  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .import {
-    display: flex; align-items: center; gap: 10px; padding: 12px 16px; margin-bottom: 14px;
-    background: var(--well); border: 1px solid var(--ink-2); border-left: 6px solid var(--blue); border-radius: var(--r);
+  .vert { justify-self: center; }
+  .vert input { width: 20px; height: 20px; margin: 0; accent-color: var(--blue); cursor: pointer; }
+  .end { display: flex; justify-content: flex-end; }
+  .more-btn { width: 92px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+  .more-btn .tag { height: 18px; padding: 0 5px; }
+  .row-note { margin: 6px 0 6px 6px; }
+  .tr.extra { grid-template-columns: 92px 1fr; color: var(--ink-3); }
+  .tr.extra .drv { font-size: 15px; padding-left: 10px; }
+  .ex { font-size: 15px; }
+
+  .detail {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 24px; align-items: start;
+    padding: 12px 14px 16px; background: var(--well); border-bottom: 1px solid var(--rule); box-shadow: inset 4px 0 0 var(--blue);
   }
-  .import .txt { flex: 1; min-width: 0; display: grid; gap: 1px; }
-  .import .txt strong { font-size: 18px; font-weight: 600; }
-  .import .txt span { color: var(--ink-2); font-size: 15.5px; }
-  .which { margin-top: 6px; line-height: 1.3; }
-  .tabs button.turning { box-shadow: inset 4px 0 0 var(--green); background: var(--green-wash); }
-  .tabs .sub em { font-style: normal; font-weight: 700; color: var(--green); }
+  .detail .section { display: grid; gap: 9px; align-content: start; }
+  .detail .section > h2 { margin: 0; }
+  .with-side { display: flex; align-items: baseline; gap: 10px; }
+  .with-side .side { margin-left: auto; font-size: 14px; font-weight: 400; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .sub-h { margin-top: 8px !important; padding-top: 9px; border-top: 1px solid var(--rule); }
+  .lead { margin-top: -4px; }
+  .g3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: end; }
+  .g3 .wide { grid-column: span 2; }
+  .detail .field > span { font-size: 13px; }
+  .res { font-size: 16px; }
+  .rm { padding-top: 10px; }
+
+  .foot { display: flex; align-items: center; gap: 12px; margin: 10px 0 14px; }
+  .foot .spacer { flex: 1; }
+
   .more { gap: 0 !important; }
   .more > h2 { margin-bottom: 6px !important; }
   .set { border-top: 1px solid var(--rule); }
-  .set:last-child { border-bottom: 1px solid var(--rule); }
+  .set:last-of-type { border-bottom: 1px solid var(--rule); }
   .set > summary {
     list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 10px; padding: 9px 22px 9px 2px; position: relative;
     font-weight: 500;
@@ -641,11 +688,14 @@
   }
   .set[open] > summary::after { transform: rotate(-135deg); margin-top: -2px; }
   .set > summary:hover { background: var(--panel-raised); }
-  .set > summary em { font-style: normal; font-weight: 400; color: var(--ink-3); font-size: 14px; }
   .set .val { margin-left: auto; color: var(--ink-2); font-size: 13.5px; font-weight: 400; text-align: right; }
   .set .val:not(.num) { font-size: 15px; }
   .set[open] { padding-bottom: 12px; display: grid; gap: 8px; background: var(--panel-raised); padding-left: 8px; padding-right: 8px; }
   .set[open] > summary { padding-left: 0; }
+  .ids { border-collapse: collapse; font-size: 12.5px; }
+  .ids th { font-family: var(--sans); font-weight: 500; font-size: 13px; color: var(--ink-3); text-align: left; padding: 2px 14px 2px 0; }
+  .ids td { padding: 2px 14px 2px 0; }
+  .ids .sans { font-family: var(--sans); font-size: 14px; }
   .limfoot { grid-column: 1 / -1; display: flex; align-items: center; gap: 7px; }
   .limfoot .btn { margin-left: auto; }
   .cands { display: grid; gap: 4px; max-height: 190px; overflow: auto; }
@@ -656,23 +706,19 @@
   .cands button[aria-selected='true'] { border-color: var(--ink); background: var(--well); box-shadow: inset 4px 0 0 var(--blue); }
   .cands button span { color: var(--ink-2); }
   .cands .path { grid-column: 1 / -1; font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .calc .field > span { font-size: 13px; }
-  .calc .res { font-size: 16px; }
 
   .di { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
   .dibit { display: grid; justify-items: center; gap: 3px; padding: 7px 2px 5px; border: 1px solid var(--rule); border-radius: var(--r); background: var(--panel-raised); font-size: 12.5px; min-height: 62px; align-content: start; }
   .dibit.mapped { border-color: var(--ink-2); background: var(--well); }
   .dibit .lamp { width: 16px; height: 16px; }
   .dibit .use { font-family: var(--sans); font-size: 12.5px; color: var(--ink-2); line-height: 1; }
-  .di.dead .lamp { opacity: 0.45; }
   .lim { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; align-items: end; padding: 8px 0 2px; border-top: 1px solid var(--rule); }
   .lim .lbl { grid-column: 1 / -1; }
 
   @media (max-width: 1500px) {
-    .body { grid-template-columns: 128px minmax(0, 1fr); gap: 16px; }
     .page-head { gap: 10px; }
-    .page-head .field.inline .input:not(select) { width: 170px !important; }
-    .form { gap: 0 16px; }
+    .tr { grid-template-columns: 80px 70px 150px 180px 124px 124px 60px 1fr; gap: 10px; }
+    .detail { gap: 0 16px; }
     .g3 { gap: 6px; }
     .with-unit { gap: 4px; }
     .with-unit .unit { min-width: 0; font-size: 12.5px; }

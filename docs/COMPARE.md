@@ -80,7 +80,7 @@ there. Nothing else on the screen writes gains.
 
 ## A/B on a machine that is already tuned
 
-1. Connect, Set up (import your INI), arm the axis mid-travel.
+1. Scan for drives, fill in Machine (or import your INI), arm the axis mid-travel.
 2. Compare: *Save copy* of what is on the drive as *My current tune*.
 3. Tune that axis, with whichever profile or algorithm you want to try.
 4. On the finished run press **Compare with previous**, then **Run

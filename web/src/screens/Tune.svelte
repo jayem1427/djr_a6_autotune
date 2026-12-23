@@ -393,7 +393,7 @@
       <h1>Tune</h1>
     </div>
     {#if !live.connected}
-      <div class="empty"><p>Not connected</p><a class="btn primary" href="#/connect">Open Connect</a></div>
+      <div class="empty"><p>Not connected</p><a class="btn primary" href="#/setup">Scan for drives</a></div>
     {:else}
     <div class="cfg">
       <div class="stack">

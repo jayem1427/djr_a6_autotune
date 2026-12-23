@@ -83,7 +83,7 @@ After that:
 
 1. Close LinuxCNC. The app never does this for you, and it refuses to take
    the bus while LinuxCNC runs.
-2. On the Connect screen press **Take bus** (or `djr_a6_autotune bus take`).
+2. On the Machine screen press **Take bus** (or `djr_a6_autotune bus take`).
    It stops the IgH master, waits for the network port to come back, tells
    NetworkManager to leave it alone and looks for the drives.
 3. When you are done press **Release bus to LinuxCNC** (or
