@@ -8,7 +8,8 @@
   import RunCharts from '../components/RunCharts.svelte';
   import SummaryTable from '../components/SummaryTable.svelte';
   import ContourView from '../components/ContourView.svelte';
-  import AxisJog from '../components/AxisJog.svelte';
+  import AxisList from '../components/AxisList.svelte';
+  import PositionPanel from '../components/PositionPanel.svelte';
   import { jog } from '../lib/jog.svelte';
   import type { ContourPlan } from '../lib/types';
 
@@ -36,7 +37,6 @@
   api.algorithms().then((a) => (algos = a)).catch(() => {});
   let atMachine = $state(false);
   let startError = $state('');
-  let armWarn = $state('');
   let starting = $state(false);
   let cancelError = $state('');
   let cancelling = $state(false);
@@ -202,44 +202,61 @@
     }
   });
   async function disarmAll() { for (const a of live.axes) if (a.armed) await jog.disarm(a.name); }
-  const blocker = $derived(
-    !live.connected ? 'Not connected.'
-      : live.stopLatched ? 'Stop latched. Clear only after checking the machine.'
-      : !live.axes.some((a) => a.tunable !== false) ? 'No drive with a gain map. Jog and monitor only.'
-      : !cfg.axes.length ? 'No axis selected.'
-      : notArmed.length ? `Not armed: ${notArmed.join(', ')}. Arm, jog to a spot with room on both sides, then Set zero here.`
-      : noZero.length ? `Zero not set: ${noZero.join(', ')}. Jog to a spot with room on both sides, then Set zero here.`
-      : together && cPlanError ? cPlanError
-      : '',
-  );
-
+  // The axis open in the position panel: the one clicked, else the first ticked, else the first.
+  let focusAxis = $state('');
+  $effect(() => {
+    live.axisNames;
+    if (!live.axes.length) return;
+    if (!live.axis(focusAxis)) focusAxis = cfg.axes[0] ?? live.axes.find((a) => a.tunable !== false)?.name ?? live.axes[0].name;
+  });
+  const focused = $derived.by(() => { live.status; return live.axis(focusAxis); });
+  const outsideW = $derived.by(() => {
+    live.status;
+    return cfg.axes.filter((n) => {
+      const a = live.axis(n);
+      if (!a?.zero_set) return false;
+      const r = a.pos - a.origin;
+      return r < a.travel[0] - 1e-3 || r > a.travel[1] + 1e-3;
+    });
+  });
   const plan = $derived(cfg.axes.map((name) => {
     const s = setupOf(name);
     const a = live.axis(name);
     const stroke = s?.stimulus?.stroke;
     const travel = a?.travel ?? [-(s?.travel_neg ?? 0), s?.travel_pos ?? 0];
+    // As the engine's preflight: the test move starts where the axis stands
+    // and goes plus first (minus only if plus has no room and it is not vertical).
+    const rel = a ? a.pos - a.origin : 0;
+    const margin = stroke ? stroke * 0.05 + 0.1 : 0;
+    const fits = !stroke || rel + stroke + margin <= travel[1] || (!s?.vertical && rel - stroke - margin >= travel[0]);
     return {
       name, unit: s?.unit ?? 'mm', stroke, feed: s?.stimulus?.feed, cycles: s?.stimulus?.cycles, travel,
-      vertical: !!s?.vertical, short: stroke !== undefined && stroke > travel[1],
+      vertical: !!s?.vertical, short: !fits,
       noLimit: !!s && !s.limit_inputs.length,
     };
   }));
+  const noRoom = $derived(plan.filter((p) => p.short && live.axis(p.name)?.zero_set).map((p) => `${p.name} (${trim(p.stroke, 3)} ${unitLabel(p.unit)})`));
+  const blocker = $derived(
+    !live.connected ? 'Not connected.'
+      : live.stopLatched ? 'Stop latched. Clear only after checking the machine.'
+      : !live.axes.some((a) => a.tunable !== false) ? 'No drive with a gain map. Jog and monitor only.'
+      : !cfg.axes.length ? 'No axis ticked.'
+      : notArmed.length ? `${notArmed.join(', ')} off. Arm, jog to a spot with room both ways, Set zero here.`
+      : noZero.length ? `${noZero.join(', ')}: zero not set. Jog to a spot with room both ways, Set zero here.`
+      : outsideW.length ? `${outsideW.join(', ')} outside the tuning window. Jog back inside or Set zero here.`
+      : noRoom.length ? `No room for the test move: ${noRoom.join(', ')}. Widen the window or jog toward its middle.`
+      : together && cPlanError ? cPlanError
+      : '',
+  );
 
-  const toArm = $derived.by(() => { live.status; return cfg.axes.filter((n) => !live.axis(n)?.armed); });
 
-  // Start arms the chosen axes that are not armed yet, then starts the run.
-  // If either step is refused, the axes this press armed are disarmed again.
+
+  // Start runs exactly what the axes list shows: every ticked axis is armed
+  // with its zero set, so nothing here arms or moves an axis on its own.
   async function start() {
-    starting = true; startError = ''; armWarn = '';
-    const armedHere: string[] = [];
+    starting = true; startError = '';
     try {
       picked = null;
-      for (const name of cfg.axes) {
-        if (live.axis(name)?.armed) continue;
-        const r = await api.arm(name);
-        armedHere.push(name);
-        if (r?.warning) armWarn = `${name}: ${r.warning}`;
-      }
       if (propOn && rtProp) await api.acceptProposal(rtProp.id, atMachine);
       else {
         const req = cfg.request();
@@ -250,7 +267,6 @@
       atMachine = false;
     } catch (e) {
       startError = msg(e);
-      for (const name of armedHere) { try { await api.disarm(name); } catch { /* reported by the axis row */ } }
     } finally { starting = false; }
   }
 
@@ -399,10 +415,7 @@
     {/if}
   </div>
 {:else}
-  <div class="page">
-    <div class="page-head">
-      <h1>Tune</h1>
-    </div>
+  <div class="page setup">
     {#if !live.connected}
       <div class="empty"><p>Not connected</p><a class="btn primary" href="#/setup">Scan for drives</a></div>
     {:else}
@@ -455,89 +468,58 @@
         {/if}
         <section class="section">
           <div class="section-head">
-            <h2>Axes</h2>
+            <h1>Tune</h1>
             <span class="spacer"></span>
-            <button class="btn sm quiet" onclick={disarmAll} disabled={live.tuning || !live.axes.some((a) => a.armed)}>Disarm all</button>
+            <button class="btn sm quiet" onclick={disarmAll} disabled={live.tuning || !live.axes.some((a) => a.armed)}>Switch all off</button>
           </div>
-          <ol class="how-to">
-            <li><strong>Arm</strong> the axis.</li>
-            <li><strong>Hold &minus; or +</strong> until it has room on both sides.</li>
-            <li><strong>Set zero here.</strong> The run moves inside the window around zero.</li>
-            <li><strong>Tick</strong> the axes to tune, then Start.</li>
-          </ol>
-          <div class="axl">
-            {#each live.axes as a (a.name)}
-              {@const s = setupOf(a.name)}
-              {@const u = unitLabel(s?.unit)}
-              {@const fixed = a.tunable === false}
-              <AxisJog {a} tick={{
-                checked: cfg.axes.includes(a.name), disabled: fixed, onchange: () => toggle(a.name),
-                note: fixed ? 'No gain map: jog and monitor only.'
-                  : `${s?.stimulus?.stroke ? `${trim(s.stimulus.stroke, 3)} ${u} test move` : 'automatic test move'}${showDrive && a.profile_name ? `, ${a.profile_name}` : ''}`,
-              }} />
-            {/each}
-          </div>
-          {#if cfg.axes.length > 1}
-            <div class="how">
-              <div class="seg" role="group" aria-label="Several axes">
-                <button aria-pressed={cfg.mode === 'sequential'} onclick={() => (cfg.mode = 'sequential')} title="One axis tuned at a time, the others hold position">One at a time</button>
-                <button aria-pressed={cfg.mode === 'simultaneous'} onclick={() => (cfg.mode = 'simultaneous')} title="All axes move in the same step. Coupling between axes is measured.">All together</button>
-                {#if pairable}
-                  <button aria-pressed={cfg.mode === 'interpolation'} onclick={() => (cfg.mode = 'interpolation')} title="Both axes trace lines and circles together, path error measured. No gain changed.">Two-axis path (measure only)</button>
-                {/if}
-              </div>
-            </div>
-          {/if}
+          <AxisList bind:selected={focusAxis} ticked={cfg.axes} ontick={toggle} />
         </section>
+        {#if focused}<PositionPanel a={focused} />{/if}
+      </div>
 
+      <section class="ready">
+        <div class="rhead">
+          <h2>Run</h2>
+          <span class="axes">{cfg.axes.length ? cfg.axes.join(together ? ' + ' : ', ') : ''}</span>
+        </div>
+        {#if cfg.axes.length > 1}
+          <div class="seg wide" role="group" aria-label="Several axes">
+            <button aria-pressed={cfg.mode === 'sequential'} onclick={() => (cfg.mode = 'sequential')} title="One axis tuned at a time, the others hold position">One at a time</button>
+            <button aria-pressed={cfg.mode === 'simultaneous'} onclick={() => (cfg.mode = 'simultaneous')} title="All axes move in the same step. Coupling between axes is measured.">Together</button>
+            {#if pairable}
+              <button aria-pressed={cfg.mode === 'interpolation'} onclick={() => (cfg.mode = 'interpolation')} title="Both axes trace lines and circles together, path error measured. No gain changed.">Path check</button>
+            {/if}
+          </div>
+        {/if}
         {#if together}
-        <section class="section">
-          <h2>Two-axis path check</h2>
-          <p>Diagonals and circles with both axes moving: creep passes, then three feeds. Measures path error and the lag difference between the axes. No gain changed, nothing written to the drives.</p>
-          <p class="small muted">Tune each axis on its own first.</p>
-        </section>
+          <p class="small">Diagonals and circles with both axes moving: creep passes, then three feeds. Path error and lag between the axes measured. Nothing written to the drives.</p>
         {:else}
-        <section class="section">
-          <h2>Profile</h2>
-          <div class="profs" role="radiogroup" aria-label="Profile">
-            {#each PROFILES as p}
-              <label class="prof" class:on={cfg.profile === p.id}>
-                <input type="radio" name="profile" value={p.id} bind:group={cfg.profile} disabled={rtAxis && rt?.limits.profile !== p.id} />
-                <strong>{p.name}</strong>
-                <span class="num">margin {p.margin} ({p.db})</span>
-                <span class="num">cap {p.speed} Hz, {p.pos} rad/s</span>
-              </label>
+          <div class="prof">
+            <div class="seg wide" role="radiogroup" aria-label="Profile">
+              {#each PROFILES as p}
+                <label title="Stability margin {p.margin} ({p.db}), caps {p.speed} Hz / {p.pos} rad/s">
+                  <input type="radio" name="profile" value={p.id} bind:group={cfg.profile} disabled={rtAxis && rt?.limits.profile !== p.id} />{p.name}
+                </label>
+              {/each}
+            </div>
+            {#each PROFILES.filter((p) => p.id === cfg.profile) as p}
+              <p class="small muted num">margin {p.margin} ({p.db}) · speed gain ≤ {p.speed} Hz · position gain ≤ {p.pos} rad/s</p>
             {/each}
           </div>
-          <label class="check"><input type="checkbox" bind:checked={cfg.dryRun} disabled={propOn} /> Dry run: moves and measures, nothing written to the drives</label>
+          <label class="check"><input type="checkbox" bind:checked={cfg.dryRun} disabled={propOn} /> Dry run: measure only, nothing written</label>
           {#if !propOn}
           <details class="adv">
             <summary>Advanced</summary>
-            <table class="data prof-nums" aria-label="Profile limits">
-              <thead><tr><th>Profile</th><th class="r">Speed gain cap</th><th class="r">Position gain cap</th><th class="r">Step</th><th class="r">Margin</th></tr></thead>
-              <tbody>
-                {#each PROFILES as p}
-                  <tr aria-selected={cfg.profile === p.id}>
-                    <td>{p.name}</td>
-                    <td class="r num">{p.speed}<span class="unit">Hz</span></td>
-                    <td class="r num">{p.pos}<span class="unit">rad/s</span></td>
-                    <td class="r num">&times;{p.step}</td>
-                    <td class="r"><span class="num">{p.margin}</span> &times; ringing gain <span class="muted">({p.db})</span></td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
             {#if algos.length}
               <label class="field algo"><span>Algorithm</span>
                 <select class="input" bind:value={cfg.algorithm} disabled={algos.length < 2}>
                   {#each algos as a, i}<option value={i ? a.id : ''}>{a.name}</option>{/each}
                 </select>
               </label>
-              <p class="small muted">{(algos.find((a) => a.id === cfg.algorithm) ?? algos[0]).summary}
-                </p>
+              <p class="small muted">{(algos.find((a) => a.id === cfg.algorithm) ?? algos[0]).summary}</p>
             {/if}
             <div class="advgrid">
-              <label class="field"><span>Margin override</span><input class="input num" type="number" step="0.05" min="0.2" max="0.9" bind:value={cfg.margin} placeholder="profile" /></label>
+              <label class="field"><span>Margin</span><input class="input num" type="number" step="0.05" min="0.2" max="0.9" bind:value={cfg.margin} placeholder="profile" /></label>
               <label class="field"><span>Baseline repeats</span><input class="input num" type="number" min="1" max="10" bind:value={cfg.repeats} placeholder="3" /></label>
               <label class="field"><span>Ms limit</span><input class="input num" type="number" step="0.1" min="1.1" max="5" bind:value={cfg.msMax} placeholder="report only" /></label>
               <label class="check"><input type="checkbox" bind:checked={cfg.noNotch} /> No notch</label>
@@ -545,14 +527,11 @@
             </div>
           </details>
           {/if}
-        </section>
         {/if}
-      </div>
 
-      <section class="ready">
-        <h2>Run plan{cfg.axes.length ? `: ${cfg.axes.join(together ? ' + ' : ', ')}` : ''}</h2>
+        <div class="plan">
         {#if blocker}
-          <p>{blocker}</p>
+          <p class="blocker">{blocker}</p>
         {:else if together}
           {#if cPlan}
             <table class="data moves" aria-label="Swept area">
@@ -569,7 +548,6 @@
             </table>
             <p class="note warn"><strong>Both axes move together: the tool sweeps an area, not a line.</strong> The whole box above must be clear.</p>
             <ul class="facts">
-              <li>Measure only, nothing written to the drives.</li>
               <li>{cPlan.scored_moves ?? ''} scored moves at up to <span class="num">{num(cPlan.feed * Math.max(...cPlan.feed_factors), 1)}</span> {cPlan.unit}/s, about {duration(cPlan.duration_s)} of motion.</li>
             </ul>
             {#if cPlan.notes.length}
@@ -578,40 +556,36 @@
                 <ul class="facts">{#each cPlan.notes as n}<li>{n}</li>{/each}</ul>
               </details>
             {/if}
+            <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> At the machine, whole box clear, E&#8209;stop within reach.</label>
           {:else}
             <p class="muted">Calculating swept area</p>
           {/if}
-          <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> At the machine, whole box clear, E&#8209;stop within reach.</label>
-          {#if armWarn}<p class="note warn">{armWarn}</p>{/if}
-          {#if startError}<p class="note error">{startError}</p>{/if}
         {:else}
           <table class="data moves" aria-label="Moves of this run">
-            <thead><tr><th>Axis</th><th class="r">Test move</th><th class="r">Feed</th><th class="r">Travel limits</th></tr></thead>
+            <thead><tr><th>Axis</th><th class="r">Test move</th><th class="r">Feed</th><th class="r">Window</th></tr></thead>
             <tbody>
               {#each plan as p}
                 <tr>
                   <td class="nm">{p.name}</td>
-                  <td class="r num">{p.stroke ? '+' + trim(p.stroke, 3) : 'auto'}<span class="unit">{unitLabel(p.unit)}</span>{#if p.cycles}<span class="unit">&times;</span>{p.cycles}{/if}</td>
+                  <td class="r num">{p.stroke ? trim(p.stroke, 3) : 'auto'}<span class="unit">{unitLabel(p.unit)}</span>{#if p.cycles}<span class="unit">&times;{p.cycles}</span>{/if}</td>
                   <td class="r num">{p.feed ? trim(p.feed, 0) : 'auto'}<span class="unit">{unitLabel(p.unit)}/min</span></td>
-                  <td class="r num">{num(p.travel[0], 1)} to {num(p.travel[1], 1, true)}<span class="unit">{unitLabel(p.unit)}</span></td>
+                  <td class="r num">{num(p.travel[0], 1)} / {num(p.travel[1], 1, true)}<span class="unit">{unitLabel(p.unit)}</span></td>
                 </tr>
               {/each}
             </tbody>
           </table>
           <ul class="facts">
-            <li>{cfg.dryRun ? 'Dry run, nothing written to the drives.' : 'New gains are written to the drives. Backup saved first.'}</li>
+            <li>{cfg.dryRun ? 'Dry run: nothing written to the drives.' : 'New gains written to the drives, backup first.'}</li>
             {#each plan.filter((p) => p.vertical) as p}<li><strong>{p.name} is vertical.</strong> Clear the space under the tool.</li>{/each}
-            {#each plan.filter((p) => p.short) as p}<li><strong>{p.name}: stroke longer than the positive travel.</strong> Shortened or refused at Start.</li>{/each}
-            {#each plan.filter((p) => p.noLimit) as p}<li><strong>{p.name} has no limit input.</strong> The travel window is the only protection.</li>{/each}
+            {#each plan.filter((p) => p.noLimit) as p}<li><strong>{p.name} has no limit input.</strong> The window is the only protection.</li>{/each}
           </ul>
           <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> At the machine, path clear, E&#8209;stop within reach.</label>
-          {#if armWarn}<p class="note warn">{armWarn}</p>{/if}
-          {#if startError}<p class="note error">{startError}</p>{/if}
         {/if}
+        {#if startError}<p class="note error">{startError}</p>{/if}
+        </div>
         <button class="btn primary big" onclick={start} disabled={!!blocker || !atMachine || starting || (together && !cPlan)}>
           {starting ? 'Starting…' : 'Start run'}
         </button>
-        {#if !blocker}<p class="small muted">Motion starts immediately: {together ? `${cfg.axes.join(' + ')} together` : cfg.axes.join(', ')}.</p>{/if}
         <details class="steps-d">
           <summary>Run sequence</summary>
           <ol class="steps">
@@ -635,38 +609,29 @@
 
 
 <style>
-  .cfg { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(340px, 1fr); gap: 28px; align-items: start; }
+  .cfg { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(360px, 1fr); gap: 28px; align-items: start; max-width: 1500px; }
   :global(.dlg) .nm { font-size: 22px; font-weight: 600; line-height: 1; }
   .retune { border-left: 4px solid var(--blue); padding-left: 12px; }
   .retune ul { margin: 4px 0 10px; padding-left: 18px; display: grid; gap: 2px; }
   .retune p { margin: 4px 0; }
-  .axl { display: grid; gap: 0; margin-bottom: 8px; }
-  .how-to { margin: 0 0 4px; padding: 0; list-style: none; counter-reset: h; display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 15px; color: var(--ink-2); }
-  .how-to li { counter-increment: h; }
-  .how-to li::before { content: counter(h) ' '; font-weight: 700; color: var(--ink); }
-  .how { display: flex; gap: 14px; align-items: center; margin-top: 12px; }
-  .profs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
-  .prof {
-    display: grid; gap: 4px; align-content: start; padding: 11px 12px 12px; cursor: pointer; position: relative;
-    border: 1px solid var(--rule); border-radius: var(--r); background: var(--panel-raised);
-  }
-  .prof:hover { border-color: var(--ink-3); }
-  .prof.on { border-color: var(--ink); background: var(--well); box-shadow: inset 0 4px 0 var(--blue); }
-  .prof input { position: absolute; opacity: 0; pointer-events: none; }
-  .prof:has(input:focus-visible) { box-shadow: var(--focus); }
-  .prof strong { font-size: 18px; font-weight: 600; display: flex; align-items: baseline; gap: 8px; }
-  .prof span { font-size: 15px; color: var(--ink-2); line-height: 1.3; }
-  .adv { margin-top: 8px; border-top: 1px solid var(--rule); padding-top: 8px; }
-  .adv summary { cursor: pointer; font-weight: 500; width: max-content; padding: 2px 4px; color: var(--ink-2); }
-  .prof-nums { margin-top: 6px; }
+  .adv { border-top: 1px solid var(--rule); padding-top: 8px; }
+  .adv summary { cursor: pointer; font-weight: 500; width: max-content; padding: 2px 0; color: var(--ink-2); }
   .algo { max-width: 260px; margin-top: 10px; }
-  .prof-nums tr[aria-selected='true'] td { font-weight: 600; background: var(--well); }
   .advgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; margin-top: 10px; align-items: end; }
+  .setup { padding-top: 12px; }
+  .setup .section-head h1 { font-size: 22px; }
   .ready {
-    position: sticky; top: 12px; display: grid; gap: 12px; padding: 18px 20px 16px;
+    position: sticky; top: 0; display: grid; gap: 12px; padding: 18px 20px 16px;
     background: var(--well); border: 1px solid var(--ink-2); border-top: 6px solid var(--ink); border-radius: var(--r);
   }
-  .ready h2 { font-size: 24px; line-height: 1.1; }
+  .rhead { display: flex; align-items: baseline; gap: 12px; }
+  .rhead h2 { font-size: 24px; line-height: 1.1; }
+  .rhead .axes { font-size: 24px; font-weight: 700; }
+  .seg.wide { display: flex; }
+  .seg.wide > * { flex: 1; justify-content: center; text-align: center; }
+  .prof { display: grid; gap: 6px; }
+  .plan { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--rule); }
+  .blocker { color: var(--ink-2); font-size: 16px; }
   .ready ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--ink-2); font-size: 15px; }
   .moves .nm { font-size: 20px; font-weight: 600; line-height: 1; }
   .moves { font-size: 14px; }
@@ -754,7 +719,7 @@
   .run { --plot-h: clamp(170px, calc((100vh - 424px) / 2), 340px); }
 
   @media (max-width: 1500px) {
-    .cfg { grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); gap: 20px; }
+    .cfg { grid-template-columns: minmax(0, 1.25fr) minmax(320px, 1fr); gap: 20px; }
     .cancel { width: 210px; height: 58px; }
     .tl li { font-size: 13px; }
   }

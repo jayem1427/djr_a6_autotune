@@ -6,7 +6,6 @@
   import { diLabel, hex, revision, trim, unitLabel } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
   import Connect from './Connect.svelte';
-  import TravelBar from '../components/TravelBar.svelte';
   import type { AxisSetup, BusHandover, IniCandidate, LimitInput, MachineSetup } from '../lib/types';
 
   const _props: { arg?: string } = $props();
@@ -319,9 +318,9 @@
     <button class="btn quiet" onclick={() => { importError = ''; importOpen = true; }}>Import LinuxCNC INI</button>
     {#if sd.dirty}<button class="btn" onclick={discard} disabled={saving}>Discard</button>{/if}
     {#if !sd.dirty && progress.setupSaved}
-      <a class="btn primary big" href="#/tune">Next: position and tune</a>
+      <a class="btn primary big" href="#/tune">Next: Tune</a>
     {:else}
-      <button class="btn primary big" onclick={(e) => save(e, true)} disabled={!draft || saving}>{saving ? 'Saving…' : 'Save, then position and tune'}</button>
+      <button class="btn primary big" onclick={(e) => save(e, true)} disabled={!draft || saving}>{saving ? 'Saving…' : 'Save and open Tune'}</button>
     {/if}
   </div>
 
@@ -343,8 +342,6 @@
         <span role="columnheader">Axis</span>
         <span role="columnheader">Type</span>
         <span role="columnheader">Scale</span>
-        <span role="columnheader">Travel &minus;</span>
-        <span role="columnheader">Travel +</span>
         <span role="columnheader" title="Gravity-loaded: test moves start upward, holding torque excluded from the noise value">Vertical</span>
         <span role="columnheader"><span class="sr">Settings</span></span>
       </div>
@@ -367,8 +364,6 @@
             </span>
           </span>
           <span role="cell" class="with-unit scale"><input class="input num" type="number" step="any" min="0" bind:value={a.counts_per_unit} aria-label="Encoder counts per {a.unit === 'mm' ? 'mm' : 'degree'}" /><span class="unit">counts/{ua}</span></span>
-          <span role="cell" class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={a.travel_neg} aria-label="Negative travel" /><span class="unit">{ua}</span></span>
-          <span role="cell" class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={a.travel_pos} aria-label="Positive travel" /><span class="unit">{ua}</span></span>
           <span role="cell" class="vert"><input type="checkbox" bind:checked={a.vertical} aria-label="Vertical axis {a.name}" /></span>
           <span role="cell" class="end">
             <button class="btn sm more-btn" aria-expanded={expanded === i} onclick={() => toggle(i)}>
@@ -397,9 +392,12 @@
                 <span class="grow"></span>
                 <button class="btn sm" disabled={!Number.isFinite(computed)} onclick={() => (axis.counts_per_unit = Number(computed.toFixed(6)))}>Apply scale</button>
               </div>
-              <h2 class="sub-h">Travel</h2>
-              <p class="small muted lead">Zero = axis position when armed (no homing). All moves stay inside this window.</p>
-              <TravelBar travel={[-(axis.travel_neg || 0), axis.travel_pos || 0]} rel={0} unit={axis.unit} live={false} />
+              <h2 class="sub-h">Tuning window</h2>
+              <p class="small muted lead">Room for the run each way from the zero set on Tune. Jogging is not limited by it.</p>
+              <div class="g3">
+                <label class="field"><span>Minus side <span class="unit">{u}</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.travel_neg} /></label>
+                <label class="field"><span>Plus side <span class="unit">{u}</span></span><input class="input num" type="number" step="any" min="0" bind:value={axis.travel_pos} /></label>
+              </div>
               {#if fixedGains}<p class="small muted">No gain map: jog and monitor only.</p>{/if}
             </section>
 
@@ -631,7 +629,7 @@
   /* The axes: one row each, only what cannot be guessed. */
   .table { display: grid; border-top: 2px solid var(--ink);  }
   .tr {
-    display: grid; grid-template-columns: 84px 76px 170px 200px 140px 140px 64px 1fr;
+    display: grid; grid-template-columns: 84px 76px 170px 220px 72px 1fr;
     gap: 12px; align-items: center; padding: 8px 6px; border-bottom: 1px solid var(--rule);
   }
   .tr.th { padding: 6px; font-size: 14px; font-weight: 500; color: var(--ink-2); }
@@ -717,7 +715,7 @@
 
   @media (max-width: 1500px) {
     .page-head { gap: 10px; }
-    .tr { grid-template-columns: 80px 70px 150px 180px 124px 124px 60px 1fr; gap: 10px; }
+    .tr { grid-template-columns: 80px 70px 150px 200px 64px 1fr; gap: 10px; }
     .detail { gap: 0 16px; }
     .g3 { gap: 6px; }
     .with-unit { gap: 4px; }

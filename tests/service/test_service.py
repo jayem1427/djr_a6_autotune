@@ -9,6 +9,8 @@ import time
 
 import pytest
 
+from djr_a6_autotune.contracts import JOG_RANGE
+
 from djr_a6_autotune import service as service_mod
 from djr_a6_autotune.bus.fake import FakeBus
 from djr_a6_autotune.contracts import AxisSetup, LimitInput, MachineSetup, TuneRequest
@@ -152,14 +154,15 @@ def test_arm_sets_origin_limits_and_jog_moves(harness):
     assert not h.axis("Y")["armed"]
 
 
-def test_jog_outside_the_travel_window_is_refused(harness):
+def test_jog_outside_the_jog_range_is_refused(harness, monkeypatch):
+    monkeypatch.setitem(JOG_RANGE, "mm", 12.0)
     h = harness().connect()
     h.svc.arm("X")
-    with pytest.raises(ServiceError, match="outside the travel window"):
-        h.svc.jog("X", 10.5)
-    h.svc.jog("X", 9.0)
+    with pytest.raises(ServiceError, match="outside the jog range"):
+        h.svc.jog("X", 12.5)
+    h.svc.jog("X", 11.0)  # past the 10 mm tuning window: allowed
     assert h.svc.wait_idle(5.0)
-    with pytest.raises(ServiceError, match="outside the travel window"):
+    with pytest.raises(ServiceError, match="outside the jog range"):
         h.svc.jog("X", 1.5)
     with pytest.raises(BadRequest):
         h.svc.jog("X", 0.0)

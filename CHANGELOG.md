@@ -10,6 +10,24 @@ emulator only.
 
 ### Added
 
+- **Tune, rebuilt around positioning** (issue #13, 2026-12-25): one line per
+  axis (tick, state, position) and one pendant-style position panel for the
+  axis picked: Arm, hold − / + (or the left / right arrow keys), jog mode and
+  speed, the tuning window and **Set zero here**. The run settings (profile,
+  mode, dry run, moves, the at-the-machine tick, Start) are one column beside
+  it. The whole first run fits 1366x768 without scrolling.
+- **Jogging is no longer boxed into the tuning window.** A jog may go up to
+  500 mm (720 °) from the zero; limit inputs, the stall detector, release,
+  STOP and Esc stop it. The core's soft limits open to that range for the jog
+  only and close back on the tuning window when it ends.
+- The tuning window is set on the axis, armed: two numbers next to Set zero
+  here, saved with the setup (`POST /api/axes/{axis}/window`). Before the zero
+  is set the window rides on the pointer, dashed; after, it stays put and the
+  pointer moves; outside it the band turns amber.
+- **here** buttons measure the room: jog to a safe end, press, that side of
+  the window reaches it.
+- A run is refused when an axis stands outside its tuning window, and Start
+  stays off when the test move has no room from where the axis stands.
 - Ganged (gantry) axes: set up, arm, jog, tune and stop as one axis.
 - Measure-only two-axis interpolation run.
 - Ringing and Clean marks on a step, and re-tune below it.
@@ -24,6 +42,10 @@ emulator only.
 ### Changed
 
 - STOP is always a filled red button; its second line no longer clips.
+- Machine asks per axis only drive, letter, linear or rotary, scale and
+  Vertical. The tuning window moved to Tune (and to the row's More).
+- Start no longer arms axes on its own: every ticked axis is armed, with its
+  zero set, before Start is offered.
 
 - Connect and Set up are one screen, **Machine**: scan, then one row per axis
   with only axis letter, type, scale, travel and Vertical. Limit switches and the

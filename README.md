@@ -62,10 +62,15 @@ stop at the first one that fails. Send back the run folder and the event log
    check: arm an axis, press STOP, then **Clear stop**: drives are ready
    without a second click. If the "Cycle jitter too high" bar shows, note the
    numbers.
-4. **Arm and jog each axis** (stages 4 to 6). New: jog starts at 2 mm/s and
-   is capped at a quarter of max speed, per axis. Arm listens for 0.5 s and
-   switches the axis off if it hisses. On Z it only warns (Z must not drop).
-   **Pass:** jog speeds feel slow; no axis refused on a quiet machine.
+4. **Position each axis on Tune** (stages 4 to 6, issue #13). Click the axis
+   in the list, Arm it, then hold − or + (or the arrow keys) to walk it off
+   LinuxCNC's home to a spot with room both ways: the jog is not limited by
+   the tuning window any more (up to 500 mm, held, slow). The dashed window
+   rides on the pointer until **Set zero here** drops it. Try the **here**
+   buttons: jog to a safe end, press it, that side of the window reaches it.
+   Arm listens for 0.5 s and switches the axis off if it hisses. On Z it only
+   warns. **Pass:** one hold walks an axis 50 mm without re-arming; a limit
+   switch still stops it; Start stays off while an axis sits outside its window.
 5. **STOP with an axis armed and one not.** **Pass:** every drive that was
    on goes off (Z keeps holding).
 6. **Tune A, then X, conservative** (stage 8; conservative is now the
@@ -113,10 +118,10 @@ To see real tuning runs instead of simulated ones, run
 | | |
 |---|---|
 | ![Start](docs/screenshots/00-start-1366.png) | **1. Machine.** One button: **Scan for drives** looks on each network card, stops at the one with servo drives on it and connects. No hardware? The simulator is one click away. |
-| ![Machine](docs/screenshots/03-setup-1366.png) | The same screen then lists one row per drive, in cable order: axis letter, linear or rotary, scale, and travel each way, plus a Vertical tick. That is all a run needs. Turn a motor by hand and its row turns green, which settles which drive is which. Limit switches, speeds, the test move, the following-error trip, direction and a second gantry drive have safe starting values under each row's **More**. A LinuxCNC user can fill the table from an INI file with **Import LinuxCNC INI**. |
+| ![Machine](docs/screenshots/03-setup-1366.png) | The same screen then lists one row per drive, in cable order: axis letter, linear or rotary and scale, plus a Vertical tick. That is all a run needs. Turn a motor by hand and its row turns green, which settles which drive is which. Limit switches, speeds, the test move, the following-error trip, direction and a second gantry drive have safe starting values under each row's **More**. A LinuxCNC user can fill the table from an INI file with **Import LinuxCNC INI**. |
 | ![Jog](docs/screenshots/04-jog-1366.png) | **Jog.** Arm an axis where it stands (that spot becomes zero for the session, there is no homing) and nudge it to check direction and scale before anything automatic runs. |
 | ![Limits](docs/screenshots/05-limits-1366.png) | **Limits.** Live view of every drive input and end stop, with a log of each edge. Useful on its own when wiring a machine. |
-| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **2. Tune.** Tick the axes, pick a profile (Conservative is the default), confirm you are at the machine, and start. The motors are switched on when you press Start run. On a machine that is already set up this is three clicks from launch: Scan for drives, the confirmation, Start run. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. The numbers behind each profile are under *Advanced*. |
+| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **2. Tune.** The app does not assume where the machine is. Pick an axis in the list, **Arm** it, and hold **−** / **+** (or the arrow keys) to walk it to a spot with room both ways: the jog is not limited by the tuning window, so an axis parked at LinuxCNC's home or against an end stop walks off it in one go. **Set zero here** drops the tuning window where the axis stands (the two numbers beside it set its size, and **here** measures each side from the machine). Then the run column on the right: profile (Conservative is the default), the moves, the at-the-machine tick, Start. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. |
 | ![Tune finished](docs/screenshots/11-tune-finished-1366.png) | The result in one line per axis (following error 2.1 → 0.67 µm RMS), with **Restore previous gains** to put the old gains back. Every gain and measurement, before and after, is one click below. |
 | ![Compare](docs/screenshots/14-compare-result-1366.png) | **Compare.** A/B testing for a machine that is already tuned: the same test move on up to four saved gain sets (your current tune, a tune run's result, a preset from the LinuxCNC tuning tab), back to back in both orders, scored side by side. The drive ends as it started; **Write to drive** writes the winner. [docs/COMPARE.md](docs/COMPARE.md) |
 | ![Engine compare](docs/screenshots/16-engines-result-1366.png) | **Engine against engine.** Each tuning engine tunes the axis from the same start, then all results are judged on the same moves. Plus a simulator bench (`python3 -m djr_a6_autotune.bench`) that runs every engine on eight simulated machines. [docs/ENGINES.md](docs/ENGINES.md) |

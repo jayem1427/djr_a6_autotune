@@ -29,7 +29,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 import numpy as np
 
 from .. import feedback
-from ..contracts import AxisSetup, Event, LimitInput, MachineSetup, TuneRequest
+from ..contracts import JOG_RANGE, AxisSetup, Event, LimitInput, MachineSetup, TuneRequest
 from ..drives.a6ec import PROFILE as A6EC
 from ..runlog import RunLog, contour_line, line, param_ref, write_line
 
@@ -564,6 +564,7 @@ class DemoService:
                     "torque_pct": round(torque, 2), "ferr": round(ferr, 6),
                     "di": list(ax.di), "limits": dict(ax.limits),
                     "travel": [-s.travel_neg, s.travel_pos], "busy": ax.busy, "error": ax.error,
+                    "jog_range": list(self._jog_range(s)),
                 })
             return {
                 **self._status_extra(),
@@ -607,11 +608,11 @@ class DemoService:
             stroke = (a.stimulus or {}).get("stroke") or stim["stroke"]
             if a.travel_pos < stroke:
                 warnings.append(
-                    f"{a.name}: positive travel {a.travel_pos:g} {a.unit} is shorter than the tuning stroke "
-                    f"{stroke:g} {a.unit}. The stroke will be shortened to fit."
+                    f"axis {a.name}: tuning window +{a.travel_pos:g} {a.unit} is shorter than the test move "
+                    f"{stroke:g} {a.unit}: the move is shortened to fit"
                 )
             if not a.limit_inputs:
-                warnings.append(f"{a.name}: no limit input assigned. Only the travel window protects this axis.")
+                warnings.append(f"axis {a.name}: no limit inputs: nothing stops a jog at the end stops. A run stays inside its tuning window")
             if a.vertical and a.travel_neg > 5:
                 warnings.append(f"{a.name}: vertical axis with {a.travel_neg:g} {a.unit} of downward travel. Check the clearance below the tool.")
             if a.ferr_trip > (1.0 if a.unit == "mm" else 5.0):
@@ -692,17 +693,16 @@ class DemoService:
             if not math.isfinite(distance) or distance == 0:
                 raise ValueError("Jog distance must be a number other than 0")
             base = ax.target if ax.target is not None else ax.cmd
-            lo, hi = ax.origin - s.travel_neg, ax.origin + s.travel_pos
-            if hold:  # as service.jog: to the window edge, while the lease is renewed
+            r_lo, r_hi = self._jog_range(s)  # as service.jog: the jog range, not the tuning window
+            lo, hi = ax.origin + r_lo, ax.origin + r_hi
+            if hold:  # to the end of the jog range, while the lease is renewed
                 distance = (hi if distance > 0 else lo) - base
                 if abs(distance) < 1e-3:
-                    raise RuntimeError(f"{axis} is at the end of its travel window: set the window here to go further")
+                    raise RuntimeError(f"axis {axis} is at the end of its jog range: set zero here to go further")
             target = base + distance
             if target < lo - 1e-9 or target > hi + 1e-9:
-                room = (hi - base) if distance > 0 else (base - lo)
                 raise ValueError(
-                    f"{axis} jog {distance:+g} {s.unit} would leave the travel window. "
-                    f"{max(room, 0):.3f} {s.unit} left in that direction."
+                    f"jog to {target - ax.origin:.3f} {s.unit} is outside the jog range [{r_lo:g}, {r_hi:g}]"
                 )
             side = "pos" if distance > 0 else "neg"
             if ax.limits[side]:
@@ -723,6 +723,31 @@ class DemoService:
     def release_jog(self, axis: str) -> None:
         self.stop_jog(axis)
 
+    @staticmethod
+    def _jog_range(s: AxisSetup) -> Tuple[float, float]:
+        r = JOG_RANGE.get(s.unit, JOG_RANGE["mm"])
+        return -r, r
+
+    def set_window(self, axis: str, travel_neg: float, travel_pos: float) -> Dict[str, Any]:
+        neg, pos = float(travel_neg), float(travel_pos)
+        if not (math.isfinite(neg) and math.isfinite(pos)) or neg < 0 or pos < 0:
+            raise ValueError("window sizes must be 0 or more on both sides")
+        if neg + pos <= 0:
+            raise ValueError("window must be larger than 0")
+        with self._lock:
+            ax = self._axis(axis)
+            if self._tune["running"]:
+                raise RuntimeError("a tuning run is in progress")
+            if ax.target is not None:
+                raise RuntimeError(f"axis {axis} is moving")
+            for a in self._setup.axes:
+                if a.name == axis:
+                    a.travel_neg, a.travel_pos = neg, pos
+            ax.setup.travel_neg, ax.setup.travel_pos = neg, pos
+            unit = ax.setup.unit
+        self._log("info", line(axis, "tuning window", f"-{neg:g} to +{pos:g} {unit} from zero"))
+        return {"warnings": []}
+
     def recenter(self, axis: str) -> None:
         with self._lock:
             ax = self._axis(axis)
@@ -734,7 +759,7 @@ class DemoService:
                 raise RuntimeError(f"Stop is latched ({self._stop_reason}). Clear it first.")
             ax.origin = ax.cmd
             ax.zero_set = True
-        self._log("info", line(axis, "zero set", "origin at current position, travel window centred here"))
+        self._log("info", line(axis, "zero set", "tuning window around the current position"))
 
     def stop_jog(self, axis: str) -> None:
         with self._lock:
@@ -1101,9 +1126,15 @@ class DemoService:
             for name in req.axes:
                 ax = self._axis(name)
                 if not ax.armed:
-                    raise RuntimeError(f"{name} is not armed. Arm it on the Jog screen first.")
+                    raise RuntimeError(f"axis {name} is not armed")
                 if ax.busy:
                     raise RuntimeError(f"{name} is still moving")
+                rel = ax.cmd - ax.origin
+                if rel < -ax.setup.travel_neg - 1e-3 or rel > ax.setup.travel_pos + 1e-3:
+                    raise RuntimeError(
+                        f"axis {name} is at {rel:+.3f} {ax.setup.unit}, outside its tuning window "
+                        f"-{ax.setup.travel_neg:g} to +{ax.setup.travel_pos:g}: jog back inside it or set zero here"
+                    )
             run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + "".join(req.axes)
             taken = {r["run_id"] for r in self._runs}
             n = 2

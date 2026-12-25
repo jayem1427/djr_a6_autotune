@@ -27,6 +27,22 @@ const VIEWPORTS = [{ w: 1920, h: 1080 }, { w: 1366, h: 768 }].filter((v) => !opt
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Tune: open an axis in the position panel, arm it, hold + for `hold` x 0.1 s
+// (a jog away from the arm point), and set its zero there. Setting the zero ticks it.
+async function position(page, axis, hold = 0) {
+  await page.locator(`#axrow-${axis}`).click();
+  const arm = page.getByRole('button', { name: `Arm ${axis}`, exact: true });
+  if (await arm.count()) { await arm.click(); await sleep(900); }
+  if (hold) {
+    await page.getByRole('group', { name: `${axis} jog mode` }).getByRole('button', { name: 'Hold', exact: true }).click();
+    const b = await page.getByRole('button', { name: `Hold to jog ${axis} positive` }).boundingBox();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await page.mouse.down(); await sleep(hold * 100); await page.mouse.up(); await sleep(600);
+  }
+  await page.getByRole('button', { name: 'Set zero here' }).click();
+  await sleep(500);
+}
+
 // Shots the replay pass owns. The simulator pass still walks these screens, to reach the later ones.
 const FROM_REPLAY = new Set(['06-params', '08a-tune-arm', '08-tune-setup', '09-tune-confirm', '10-tune-running',
   '10b-tune-ladder-keyboard', '11-tune-finished', '12-runs']);
@@ -92,15 +108,10 @@ async function main() {
       await page.getByRole('heading', { name: 'Machine' }).waitFor();
       await sleep(600);
 
-      // 3. Machine: saved with a short travel so the warnings show
-      const firstRow = () => page.getByRole('row').nth(1);
-      await firstRow().getByLabel('Positive travel').fill('30');
+      // 3. Machine: saved, with the warnings the demo setup gives
       await click('Save and open Tune');
       await page.getByText(/\d warnings?/).first().waitFor();
       await shot('03-setup');
-      await firstRow().getByLabel('Positive travel').fill('60');
-      await click('Save and open Tune');
-      await sleep(800);
       await go('setup');
       await page.getByRole('heading', { name: 'Machine' }).waitFor();
       // one axis open with everything else: limit switches, speeds, test move
@@ -123,12 +134,12 @@ async function main() {
       await click('Arm all');
       await sleep(500);
       const pick = (group, value) => page.getByRole('group', { name: group }).getByRole('button', { name: value, exact: true }).click();
-      await pick('X jog step', '10');
-      await pick('X jog speed', '25');
-      await pick('Y jog step', '10');
-      await page.getByRole('button', { name: 'Jog X positive' }).click();
-      await sleep(1500);
-      await page.getByRole('button', { name: 'Jog Y positive' }).click();
+      await pick('X jog mode', '1 mm');
+      await pick('X jog speed, mm per second', '20');
+      await pick('Y jog mode', '1 mm');
+      await page.getByRole('button', { name: 'Jog X positive by 1 mm' }).click();
+      await sleep(800);
+      await page.getByRole('button', { name: 'Jog Y positive by 1 mm' }).click();
       await pick('Axis to watch', 'X');
       await click('Run test move, X');
       await page.locator('.res').waitFor({ timeout: 15000 });
@@ -168,10 +179,10 @@ async function main() {
       await page.getByRole('heading', { name: 'Rigidity presets, X' }).waitFor({ timeout: 60000 });
       await shot('13-rigidity-readout');
       await go('tune');
-      await page.getByLabel('Tune X').check();
-      await sleep(300);
+      for (const n of ['Z', 'A']) await page.getByLabel(`Tune ${n}`).uncheck();
+      await position(page, 'X', 12);
       await shot('08a-tune-arm');
-      await page.getByLabel('Tune Y').check();
+      await position(page, 'Y', 0);
       await sleep(500);
       await shot('08-tune-setup');
       await page.getByText('At the machine').click();
@@ -272,10 +283,9 @@ async function replayPass(browser, base, vp) {
 
   // Tune X then Y: the two runs of 2026-11-27
   await go('tune');
-  await page.getByLabel('Tune X').check();
-  await sleep(300);
+  await position(page, 'X', 0);
   await shot('08a-tune-arm');
-  await page.getByLabel('Tune Y').check();
+  await position(page, 'Y', 0);
   await sleep(500);
   await shot('08-tune-setup');
   await start();
@@ -299,7 +309,7 @@ async function replayPass(browser, base, vp) {
   await go('tune');
   await page.getByLabel('Tune X').uncheck();
   await page.getByLabel('Tune Y').uncheck();
-  await page.getByLabel('Tune Z').check();
+  await position(page, 'Z', 0);
   await sleep(300);
   await start();
   await click('Start run');

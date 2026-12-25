@@ -68,8 +68,8 @@ def test_jog_refusals_are_unchanged(harness):
     with pytest.raises(ServiceError, match="not armed"):
         h.svc.jog("X", 0.1)
     h.svc.arm("X")
-    with pytest.raises(ServiceError, match="outside the travel window"):
-        h.svc.jog("X", 10.5)
+    with pytest.raises(ServiceError, match="outside the jog range"):
+        h.svc.jog("X", 500.5)
     h.svc.stop()
     with pytest.raises(ServiceError):
         h.svc.jog("X", 0.1)  # stop latched and the drive is off

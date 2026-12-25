@@ -61,14 +61,15 @@ class Jog {
     if (st === 0) return; // hold mode moves on press, not on click
     return this.act(name, () => api.jog(name, dir * st, this.speedOf(name, maxVel)));
   }
-  /** Zero for tuning = here, travel window centred here. The drive stays on. */
+  /** Zero for tuning = here, tuning window around it. The drive stays on. */
   setZero(name: string) { return this.act(name, () => api.recenter(name)); }
+  setWindow(name: string, neg: number, pos: number) { return this.act(name, () => api.setWindow(name, neg, pos)); }
 
   // Hold-to-move: the axis moves while the button is pressed. Release, leaving
   // the button, losing focus, hiding the page or a missed renewal all stop it.
-  async holdStart(name: string, dir: number, maxVel: number | undefined, e: PointerEvent) {
+  async holdStart(name: string, dir: number, maxVel: number | undefined, e?: PointerEvent) {
     if (this.stepOf(name) !== 0 || this.holding) return;
-    (e.currentTarget as HTMLElement)?.setPointerCapture?.(e.pointerId);
+    if (e) (e.currentTarget as HTMLElement)?.setPointerCapture?.(e.pointerId);
     this.holding = { axis: name, dir };
     this.#timer = setInterval(() => { if (this.holding) api.jogKeep(this.holding.axis).catch(() => this.holdEnd()); }, KEEP_MS);
     try {

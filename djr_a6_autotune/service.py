@@ -24,6 +24,7 @@ Safety-relevant behaviour, in one place:
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import json
 import math
@@ -39,6 +40,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from .contracts import (
+    JOG_RANGE,
     AxisSetup,
     AxisSnapshot,
     BusSnapshot,
@@ -78,7 +80,14 @@ FAULT_RECHECK_S = 0.3  # after a fault reset: an alarm back within this is repor
 # Jog: slow unless a speed is given, and never above this share of the axis maximum.
 JOG_DEFAULT_SPEED = 2.0  # axis units per second (mm/s, deg/s)
 JOG_MAX_FRACTION = 0.25
-# Hold-to-move jog: the move runs to the window edge but only while the page
+# Jog range: how far a jog may take an axis from its zero, in axis units. It is
+# separate from (and much wider than) the tuning window, so an axis armed at an
+# end stop or at a LinuxCNC home can be walked to a spot with room on both sides
+# in one go (issue #13). The app has no homing and does not know where the end
+# stops are: hold-to-move, slow speed, limit inputs, the stall detector and STOP
+# bound a jog, and this range only keeps a runaway page from going on forever.
+# JOG_RANGE lives in contracts.py, shared with the demo service.
+# Hold-to-move jog: the move runs to the jog range's end but only while the page
 # renews this lease (it sends a keep every ~150 ms while the button is held).
 # A missed renewal ramps the axis down: a frozen page cannot keep it moving.
 JOG_HOLD_LEASE_S = 0.4
@@ -332,10 +341,10 @@ def validate_setup(setup: MachineSetup) -> List[str]:
                     "an axis in this setup: it cannot be read and will be ignored"
                 )
         if a.travel_neg + a.travel_pos == 0:
-            warnings.append(where + "travel is 0: the axis cannot be jogged or tuned")
+            warnings.append(where + "tuning window is 0: the axis cannot be tuned")
         if not a.limit_inputs:
             warnings.append(
-                where + "no limit inputs: only the travel window protects the end stops"
+                where + "no limit inputs: nothing stops a jog at the end stops. A run stays inside its tuning window"
             )
         if a.vertical:
             warnings.append(
@@ -1261,6 +1270,7 @@ class AutotuneService:
                     "di_labels": rt.profile.di_labels(),
                     "limits": limits,
                     "travel": [-axis.travel_neg, axis.travel_pos],
+                    "jog_range": list(self._jog_range(axis)),
                     "busy": a.busy,
                     "error": rt.error or a.last_error,
                     "gang": None if gang is None else {k: v for k, v in gang.items() if k != "limits"},
@@ -1758,20 +1768,22 @@ class AutotuneService:
         sign = 1.0 if setup.direction >= 0 else -1.0
         k = sign / setup.counts_per_unit
         pos = (a.cmd_counts - rt.origin_counts) * k
-        lo, hi = -setup.travel_neg, setup.travel_pos
+        # The jog range, not the tuning window: jogging is how the axis gets
+        # to where the window goes (issue #13).
+        lo, hi = self._jog_range(setup)
         if hold:  # START hold-to-move jog
             target = hi if distance > 0 else lo
             if abs(target - pos) < 1e-3:
                 raise ServiceError(
                     f"axis {axis} is at the {'positive' if distance > 0 else 'negative'} end of its "
-                    f"travel window: set the window here to go further"
+                    f"jog range ({hi:g} {setup.unit} from zero): set zero here to go further"
                 )
             distance = target - pos
         else:  # END hold-to-move jog
             target = pos + distance
         if not (lo - 1e-9 <= target <= hi + 1e-9):
             raise ServiceError(
-                f"jog to {target:.3f} {setup.unit} is outside the travel window "
+                f"jog to {target:.3f} {setup.unit} is outside the jog range "
                 f"[{lo:g}, {hi:g}] (now at {pos:.3f})"
             )
         # Slow unless asked, and never fast: the app has no homing and no
@@ -1797,10 +1809,15 @@ class AutotuneService:
             setup.max_jerk * setup.counts_per_unit,
             snap.cycle_us * 1e-6,
         )
+        # The core checks every sample against the soft limits: open them to
+        # the jog range for this move only. The tuning window is put back as
+        # soon as the jog ends, so every other move is held to it again.
         try:
+            self._set_soft_window(setup, rt, bus, lo, hi)
             handle = bus.play({setup.slave: traj}, pre_s=0.0, post_s=0.05,
                               capture_slaves=[setup.slave])
         except Exception as exc:  # noqa: BLE001
+            self._restore_soft_window(setup, rt, bus)
             raise ServiceError(f"jog refused: {exc}") from exc
         rt.job = handle
         rt.error = ""
@@ -1825,6 +1842,7 @@ class AutotuneService:
                 if rt.job is handle:
                     rt.job = None
                     rt.hold_until = 0.0
+                    self._restore_soft_window(setup, rt, bus)
 
         threading.Thread(target=watch, name="a6tune-jog", daemon=True).start()
 
@@ -1844,6 +1862,70 @@ class AutotuneService:
             return
         job.abort("user")
 
+    @staticmethod
+    def _jog_range(setup: AxisSetup) -> Tuple[float, float]:
+        """How far a jog may go from the zero, in axis units (JOG_RANGE)."""
+        r = JOG_RANGE.get(setup.unit, JOG_RANGE["mm"])
+        return -r, r
+
+    def _set_soft_window(self, setup: AxisSetup, rt: _AxisRuntime, bus: Any, lo: float, hi: float) -> None:
+        """Core soft limits of an armed axis (and its second drive) at
+        [lo, hi] axis units from its zero."""
+        origin = rt.origin_counts
+        if origin is None:
+            return
+        cpu = setup.counts_per_unit
+        ends = sorted((origin + setup.direction * lo * cpu, origin + setup.direction * hi * cpu))
+        bus.set_soft_limits(setup.slave, ends[0], ends[1])
+        for f in setup.followers:
+            if rt.follower_origin_counts is None:
+                continue
+            f_ends = sorted(rt.follower_origin_counts + f.direction * (e - origin) for e in ends)
+            bus.set_soft_limits(f.slave, f_ends[0], f_ends[1])
+
+    def _restore_soft_window(self, setup: AxisSetup, rt: _AxisRuntime, bus: Any) -> None:
+        """Back to the tuning window after a jog. Nothing to do once the axis
+        was disarmed (a stop clears its soft limits itself)."""
+        if not rt.armed or rt.origin_counts is None:
+            return
+        try:
+            self._set_soft_window(setup, rt, bus, -setup.travel_neg, setup.travel_pos)
+        except Exception as exc:  # noqa: BLE001 - the bus may be closing
+            self._log("warn", line(setup.name, "tuning window NOT restored", str(exc)))
+
+    def set_window(self, axis: str, travel_neg: float, travel_pos: float) -> Dict[str, Any]:
+        """Set the tuning window of an axis: how far a run may move it each
+        way from its zero. Saved with the setup. Allowed with the axis armed
+        (the zero stays where it is), refused while it moves or a run is going."""
+        try:
+            neg, pos = float(travel_neg), float(travel_pos)
+        except (TypeError, ValueError):
+            raise BadRequest("window sizes must be numbers") from None
+        if not (math.isfinite(neg) and math.isfinite(pos)) or neg < 0 or pos < 0:
+            raise BadRequest("window sizes must be 0 or more on both sides")
+        if neg + pos <= 0:
+            raise BadRequest("window must be larger than 0")
+        with self._lock:
+            self._no_fast_capture()
+            if self._tune.running:
+                raise ServiceError("a tuning run is in progress")
+            current = self._axis(axis)
+            rt = self._rt.get(axis)
+            if rt is not None and rt.job is not None and not rt.job.done():
+                raise ServiceError(f"axis {axis} is moving")
+            setup = copy.deepcopy(self._setup)
+            for a in setup.axes:
+                if a.name == axis:
+                    a.travel_neg, a.travel_pos = neg, pos
+            warnings = validate_setup(setup)
+            self._setup = setup
+            _write_json(self.paths.setup_file, setup_to_dict(setup))
+            new = self._axis(axis)
+            if self._connected and self._bus is not None and rt is not None:
+                self._restore_soft_window(new, rt, self._bus)
+        self._log("info", line(axis, "tuning window", f"-{neg:g} to +{pos:g} {current.unit} from zero"))
+        return {"warnings": [w for w in warnings if w.startswith(f"axis {axis}:")]}
+
     def recenter(self, axis: str) -> None:
         """Make the axis' present position the new origin and centre its
         travel window there, without switching the drive off. For walking an
@@ -1861,7 +1943,7 @@ class AutotuneService:
         self._arm_setup_limits(setup, rt, bus)
         rt.armed = True
         rt.zero_set = True
-        self._log("info", line(axis, "zero set", "origin at current position, travel window centred here"))
+        self._log("info", line(axis, "zero set", "tuning window around the current position"))
 
     def stop_jog(self, axis: str) -> None:
         """Ramp down the jog in flight on ``axis``, if there is one. The drive
@@ -2748,6 +2830,23 @@ class AutotuneService:
 
         return available()
 
+    def _check_in_window(self, axis: AxisSetup, rt: _AxisRuntime, snap: Any) -> None:
+        """A run moves inside the tuning window around the zero: refuse one
+        that would start from outside it (jogged away after Set zero here)."""
+        if rt.origin_counts is None:
+            return
+        a = next((x for x in snap.axes if x.position == axis.slave), None)
+        if a is None:
+            return
+        k = (1.0 if axis.direction >= 0 else -1.0) / axis.counts_per_unit
+        pos = (a.cmd_counts - rt.origin_counts) * k
+        eps = 1e-3
+        if pos < -axis.travel_neg - eps or pos > axis.travel_pos + eps:
+            raise ServiceError(
+                f"axis {axis.name} is at {pos:+.3f} {axis.unit}, outside its tuning window "
+                f"-{axis.travel_neg:g} to +{axis.travel_pos:g}: jog back inside it or set zero here"
+            )
+
     def _check_tunable(self, req: TuneRequest) -> None:
         if not self._connected or self._bus is None:
             raise ServiceError("not connected")
@@ -2782,6 +2881,7 @@ class AutotuneService:
             axis, rt, _ = self._require(name)
             if not rt.armed:
                 raise ServiceError(f"axis {name} is not armed")
+            self._check_in_window(axis, rt, snap)
             if not req.dry_run and not rt.profile.has_gain_map():
                 raise ServiceError(
                     f"axis {name}: no gain map for this drive ({rt.profile.name}). "

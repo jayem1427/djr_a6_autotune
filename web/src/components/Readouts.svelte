@@ -9,8 +9,8 @@
     if (a.gang?.fault) return ['2nd drive fault', 'bad'];
     if (live.status?.tune.running && live.tune?.progress[a.name] && !live.tune.finished) return ['tuning', 'busy'];
     if (a.busy) return ['moving', 'busy'];
-    if (a.armed) return ['armed', 'ok'];
-    return ['not armed', 'off'];
+    if (a.armed) return [a.zero_set ? 'armed, zero set' : 'armed', 'ok'];
+    return ['off', 'off'];
   }
 
   // How much room one readout has. Four drives on a narrow window get a

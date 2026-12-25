@@ -1,11 +1,11 @@
 <script lang="ts">
   // One axis: arm, where it is, hold-to-move jog, and "Set zero here". Used on
-  // Tune (with a tick to choose the axis) and on Scope.
+  // Scope. (Tune has its own list and PositionPanel.)
   import { api } from '../lib/api';
   import { live } from '../lib/live.svelte';
   import { jog, JOG_STEPS } from '../lib/jog.svelte';
   import { errUnit, num, posDigits, unitLabel } from '../lib/fmt';
-  import TravelBar from './TravelBar.svelte';
+  import PositionBar from './PositionBar.svelte';
   import type { AxisState } from '../lib/types';
 
   let { a, tick = undefined }: {
@@ -40,7 +40,7 @@
     <div class="pos num" class:off={!a.armed}>
       {a.armed ? num(rel, posDigits(u), true) : '--'}<span class="unit">{unitLabel(u)} from zero</span>
     </div>
-    <TravelBar travel={a.travel} rel={a.armed ? rel : 0} unit={u} limits={a.limits} live={a.armed} />
+    <PositionBar travel={a.travel} rel={a.armed ? rel : 0} zeroSet={!!a.zero_set} unit={u} limits={a.limits} live={a.armed} />
     {#if a.gang}
       <div class="small muted">
         Second drive {a.gang.slave}{a.gang.direction < 0 ? ', reversed' : ''}.
@@ -87,7 +87,7 @@
     </span>
     <span class="pair zero">
       <button class="btn sm" class:primary={a.armed && !a.zero_set} onclick={() => jog.setZero(a.name)} disabled={!a.armed || a.busy || blocked || busy}
-        title="This spot becomes zero for tuning and the travel window is centred on it. The drive stays on.">Set zero here</button>
+        title="This spot becomes zero. The run moves inside the tuning window around it. The drive stays on.">Set zero here</button>
       {#if fixed}<span class="tag">jog only</span>
       {:else if !a.armed}<span class="tag">not armed</span>
       {:else if a.zero_set}<span class="tag ok">zero set</span>

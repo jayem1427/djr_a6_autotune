@@ -763,6 +763,15 @@ async def recenter(request):
     return _json({"ok": True})
 
 
+async def set_window(request):
+    body = await _body(request)
+    if not isinstance(body, dict):
+        raise BadRequest("Body must be an object")
+    neg = _num(body.get("travel_neg"), "travel_neg")
+    pos = _num(body.get("travel_pos"), "travel_pos")
+    return _json(await _call(request, _svc(request).set_window, _axis(request), neg, pos))
+
+
 async def stop(request):
     await _call(request, _svc(request).stop, urgent=True)
     return _json({"ok": True})
@@ -1233,6 +1242,7 @@ def create_app(
     r.add_post("/api/axes/{axis}/jog/keep", jog_keep)
     r.add_post("/api/axes/{axis}/jog/release", jog_release)
     r.add_post("/api/axes/{axis}/recenter", recenter)
+    r.add_post("/api/axes/{axis}/window", set_window)
     r.add_post("/api/stop", stop)
     r.add_post("/api/quit", quit_app)
     r.add_post("/api/clear_stop", clear_stop)

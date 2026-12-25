@@ -71,8 +71,8 @@ def test_setup_roundtrip_warnings_and_validation():
             setup["axes"][1]["limit_inputs"] = []
             out = await h.put("/api/setup", setup)
             assert out["setup"]["axes"][0]["travel_pos"] == 12.0
-            assert any(w.startswith("X:") and "stroke" in w for w in out["warnings"])
-            assert any(w.startswith("Y:") and "limit" in w for w in out["warnings"])
+            assert any(w.startswith("axis X:") and "test move" in w for w in out["warnings"])
+            assert any(w.startswith("axis Y:") and "limit" in w for w in out["warnings"])
 
             bad = await h.get("/api/setup")
             bad["axes"][1]["name"] = "X"
@@ -121,7 +121,14 @@ def test_arm_jog_disarm():
             st = await h.wait_status(lambda s: not axis(s, "X")["busy"] and abs(axis(s, "X")["cmd"] - x0["origin"] - 1.5) < 1e-6)
             assert abs(axis(st, "X")["pos"] - x0["origin"] - 1.5) < 0.01
             err = await h.post("/api/axes/X/jog", {"distance": 500}, expect=400)
-            assert "travel window" in err["error"]
+            assert "jog range" in err["error"]
+            # The tuning window is set at the axis, armed, and saved with the setup.
+            await h.post("/api/axes/X/window", {"travel_neg": 3, "travel_pos": 25})
+            st = await h.get("/api/status")
+            assert axis(st, "X")["travel"] == [-3.0, 25.0] and axis(st, "X")["armed"]
+            assert (await h.get("/api/setup"))["axes"][0]["travel_pos"] == 25.0
+            err = await h.post("/api/axes/X/window", {"travel_neg": 0, "travel_pos": 0}, expect=400)
+            assert "window" in err["error"]
             await h.post("/api/axes/X/jog", {"distance": "far"}, expect=400)
             await h.post("/api/axes/X/jog", {"distance": 1, "speed": -3}, expect=400)
             await h.post("/api/axes/X/jog", {}, expect=400)

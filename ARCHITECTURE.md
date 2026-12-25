@@ -126,7 +126,9 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | POST | /api/compare | A/B: same test move on 2 to 4 backups, see docs/COMPARE.md (also the backup save / import / preset routes and /api/algorithms) |
 | GET | /api/import/linuxcnc/configs | machine INI files found under `~/linuxcnc/configs`: `[{path, name, machine}]`, EtherCAT configs first |
 | POST | /api/axes/{axis}/arm, /disarm | Arm listens to the standstill torque for 0.5 s and switches a screaming drive off again. A noisy vertical axis stays on and the answer carries `"warning"`. Refused while another axis moves |
-| POST | /api/axes/{axis}/jog | `{distance, speed?}`; speed in units/s, 2 when left out, capped at a quarter of the axis maximum |
+| POST | /api/axes/{axis}/jog | `{distance, speed?, hold?, window?}`; speed in units/s, 2 when left out, capped at a quarter of the axis maximum. Bounded by the jog range (`contracts.JOG_RANGE`: 500 mm, 720 °, from the zero), not by the tuning window: the core's soft limits open to the jog range for the jog and close back on the window when it ends. `hold: true` runs toward the end of the range while `/jog/keep` renews a 0.4 s lease; `/jog/release` ramps it down |
+| POST | /api/axes/{axis}/recenter | Set zero here: the present position becomes the zero, the tuning window is around it; the drive stays on |
+| POST | /api/axes/{axis}/window | `{travel_neg, travel_pos}`: the tuning window each way from the zero, saved with the setup; allowed armed (the zero stays), refused while the axis moves or a run is going |
 | POST | /api/stop, /api/clear_stop | Clear stop also resets every drive in alarm that is off, and answers 409 "Stop cleared. Drive N ..." when one stays in alarm |
 | POST | /api/reset_faults | The "Reset alarm" button: reset every drive in alarm that is off. 409 names a drive that stays in alarm or comes straight back. Refused during a tuning run, head to head, readout, jog or move |
 | GET | /api/axes/{axis}/params | `{params: {key: value}, schema: [{key, label, unit, min, max, group, writable, help}]}` |

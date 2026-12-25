@@ -317,8 +317,8 @@
   .head .seg button { min-height: 26px; padding: 0 9px; font-size: 14px; }
   .plot { min-height: 0; overflow: hidden; }
   .grid.live { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .grid.live .cell { grid-template-rows: auto var(--plot-h-small, clamp(190px, 24vh, 320px)) auto; }
-  .grid.live .hero { grid-column: 1 / -1; grid-template-rows: auto var(--plot-h-live, clamp(240px, 30vh, 420px)); }
+  .grid.live .cell { grid-template-rows: auto var(--plot-h-small, clamp(170px, calc(100vh - 600px), 320px)) auto; }
+  .grid.live .hero { grid-column: 1 / -1; grid-template-rows: auto var(--plot-h-live, clamp(170px, calc(100vh - 560px), 420px)); }
   .grid.live .legend .muted { display: none; }
   @media (max-width: 1100px) { .grid.live { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .aside { min-height: 0; overflow: auto; }

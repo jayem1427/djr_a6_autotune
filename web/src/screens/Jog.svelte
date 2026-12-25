@@ -50,7 +50,7 @@
 <div class="page">
   <div class="page-head">
     <h1>Scope</h1>
-    <p>Live following error and torque, and one test move. Arming, jogging and zero are the same rows as on Tune.</p>
+    <p>Live following error and torque, and one test move.</p>
   </div>
 
   {#if !live.connected}

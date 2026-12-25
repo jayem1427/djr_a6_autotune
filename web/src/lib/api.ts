@@ -59,12 +59,15 @@ export const api = {
   disarm: (a: string) => call('POST', `${ax(a)}/disarm`),
   rebaseGang: (a: string) => call<{ racking_before: number | null }>('POST', `${ax(a)}/rebase_gang`),
   jog: (a: string, distance: number, speed?: number) => call('POST', `${ax(a)}/jog`, { distance, speed, window: windowId }),
-  /** Hold-to-move: runs toward the window edge while jogKeep is sent every ~150 ms. */
+  /** Hold-to-move: runs toward the end of the jog range while jogKeep is sent every ~150 ms. */
   jogHold: (a: string, direction: number, speed: number) =>
     call('POST', `${ax(a)}/jog`, { distance: direction, speed, hold: true, window: windowId }),
   jogKeep: (a: string) => call<{ ok: boolean }>('POST', `${ax(a)}/jog/keep`),
   jogRelease: (a: string) => call('POST', `${ax(a)}/jog/release`),
   recenter: (a: string) => call('POST', `${ax(a)}/recenter`),
+  /** Tuning window each way from the zero. Saved with the setup; the zero stays. */
+  setWindow: (a: string, travel_neg: number, travel_pos: number) =>
+    call<{ warnings: string[] }>('POST', `${ax(a)}/window`, { travel_neg, travel_pos }),
   stop: () => call('POST', '/api/stop'),
   quit: (release_bus: boolean) =>
     call<{ ok: boolean; exiting: boolean; released: boolean; bus_error: string }>('POST', '/api/quit', { release_bus }),

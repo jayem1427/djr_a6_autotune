@@ -187,8 +187,7 @@ From here on use the app (`djr_a6_autotune`), connected to the real port. Start 
 1. Connect. The status strip must show real-time yes, DC locked, jitter as in
    stage 2.
 2. Check the axis setup before arming: counts per unit (XYZ 13107.2 /mm,
-   A 364.0889 /°), soft limits a few mm either side of where the axis is now,
-   limit inputs from stage 3, following-error trip.
+   A 364.0889 /°), limit inputs from stage 3, following-error trip.
 3. Hand on the E-stop. Arm A.
 
 **Pass:** the drive goes to "operation enabled", the position does not jump,
@@ -217,9 +216,11 @@ that it does not drop on disarm. Stop here if it does.
 
 One axis at a time, A first.
 
-1. Jog the smallest step (0.1 mm or less) at low speed, away from the nearest
-   end. Each axis has its own step and speed; they start at 0.1 mm and 2 mm/s
-   (2 °/s on A). The fastest jog is a quarter of the axis maximum. **Pass:** it moves the right distance in the right direction, and the
+1. On Tune, click the axis in the list, Arm it in the panel under the list,
+   pick 0.1 mm and speed 1, and jog away from the nearest end. Each axis has
+   its own jog mode and speed (Hold and 5 to start; 1, 5 or 20 units/s). The
+   fastest jog is a quarter of the axis maximum. Hold (the default) moves
+   while the button or the left / right arrow key is held. **Pass:** it moves the right distance in the right direction, and the
    plot shows position following command.
 2. Press Stop during a longer slow move. **Pass:** a smooth ramp to rest,
    then the drive switches off (the motor goes free) and the axis shows
@@ -251,7 +252,15 @@ For X and Y, at the lowest jog speed:
    **Pass:** controlled stop, reason `limit slave N ...`.
 3. For Y, the reason must end with `on slave 0`: that proves the cross-drive
    input is the one that tripped.
-4. Jog slowly into a soft limit. **Pass:** stop at the limit, `soft limit`.
+4. Set zero somewhere, jog 2 mm past the end of the tuning window (the bar
+   turns amber, "outside window"), tick the axis and try to start a run.
+   **Pass:** Start stays off with "outside the tuning window", and a run
+   started anyway (command line) is refused with the same words.
+
+Jogging is not boxed into the tuning window: it may go up to 500 mm (720 °)
+from the zero, at jog speed, held. What stops it at an end is the limit
+input, the stall detector, letting go, STOP or Esc. The app has no homing and
+does not know where the end stops are.
 
 A both-sided switch blocks every move while it is closed. Getting off it uses
 the creep allowance (small steps, short distance); the app offers it when a
@@ -326,7 +335,7 @@ Only after X and Y have each had a tune of their own (stage 8), with someone
 at the E-stop. This run changes no gain and writes nothing to a drive.
 
 1. Jog X and Y to the middle of the table, clear of the vise and anything
-   clamped. The run sweeps a box, not a line.
+   clamped, and Set zero here on each. The run sweeps a box, not a line.
 2. Tune, tick X and Y only, choose **Two-axis path (measure only)**.
    Read the box each axis will sweep on the right. Keep it small (the default
    stroke is the single-axis test stroke). If the box does not fit, the screen

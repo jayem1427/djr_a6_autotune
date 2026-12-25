@@ -258,6 +258,11 @@ class AxisSetup:
     racking_limit: float = 0.2
 
 
+# How far a jog may take an axis from its zero, per unit (mm, deg). Separate
+# from the tuning window; see service.py "Jog range".
+JOG_RANGE = {"mm": 500.0, "deg": 720.0}
+
+
 @dataclass
 class MachineSetup:
     name: str = "Untitled machine"
