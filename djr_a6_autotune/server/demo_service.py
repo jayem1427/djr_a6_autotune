@@ -365,6 +365,7 @@ class _Axis:
         self.error = ""
         self.target: Optional[float] = None
         self.speed = 0.0
+        self.hold_until = 0.0  # hold-to-move jog lease (monotonic), 0 = not held
         self.vel = 0.0
         self.di = [False] * 5
         self.forced_di = [False] * 5
@@ -675,7 +676,7 @@ class DemoService:
             ax.vel = 0.0
         self._log("info", line(axis, "disarmed", f"drive {self._axes[axis].setup.slave}"))
 
-    def jog(self, axis: str, distance: float, speed: Optional[float] = None) -> None:
+    def jog(self, axis: str, distance: float, speed: Optional[float] = None, hold: bool = False) -> None:
         with self._lock:
             ax = self._axis(axis)
             s = ax.setup
@@ -688,8 +689,12 @@ class DemoService:
             if not math.isfinite(distance) or distance == 0:
                 raise ValueError("Jog distance must be a number other than 0")
             base = ax.target if ax.target is not None else ax.cmd
-            target = base + distance
             lo, hi = ax.origin - s.travel_neg, ax.origin + s.travel_pos
+            if hold:  # as service.jog: to the window edge, while the lease is renewed
+                distance = (hi if distance > 0 else lo) - base
+                if abs(distance) < 1e-3:
+                    raise RuntimeError(f"{axis} is at the end of its travel window: set the window here to go further")
+            target = base + distance
             if target < lo - 1e-9 or target > hi + 1e-9:
                 room = (hi - base) if distance > 0 else (base - lo)
                 raise ValueError(
@@ -702,6 +707,30 @@ class DemoService:
             ax.target = target
             ax.speed = min(abs(speed) if speed else 2.0, 0.25 * s.max_vel)  # as service.jog
             ax.busy = True
+            ax.hold_until = time.monotonic() + 0.4 if hold else 0.0
+
+    def jog_keep(self, axis: str) -> bool:
+        with self._lock:
+            ax = self._axes.get(axis)
+            if ax is None or ax.target is None or not getattr(ax, "hold_until", 0.0):
+                return False
+            ax.hold_until = time.monotonic() + 0.4
+            return True
+
+    def release_jog(self, axis: str) -> None:
+        self.stop_jog(axis)
+
+    def recenter(self, axis: str) -> None:
+        with self._lock:
+            ax = self._axis(axis)
+            if not ax.armed:
+                raise RuntimeError(f"{axis} is not armed")
+            if ax.busy or ax.target is not None:
+                raise RuntimeError(f"{axis} is moving")
+            if self._stop_latched:
+                raise RuntimeError(f"Stop is latched ({self._stop_reason}). Clear it first.")
+            ax.origin = ax.cmd
+        self._log("info", line(axis, "travel window moved", "origin at current position"))
 
     def stop_jog(self, axis: str) -> None:
         with self._lock:
@@ -1773,6 +1802,10 @@ class DemoService:
                     ax.pos = ax.origin + stroke * 0.5 * (1 - math.cos(2 * math.pi * phase * 2))
                     ax.cmd = ax.pos
                     ax.busy = True
+                elif ax.target is not None and ax.hold_until and now > ax.hold_until:
+                    ax.target = None  # held jog: lease ran out
+                    ax.hold_until = 0.0
+                    ax.busy = False
                 elif ax.target is not None:
                     d = ax.target - ax.pos
                     step = ax.speed * dt

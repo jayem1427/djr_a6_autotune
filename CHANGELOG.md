@@ -14,8 +14,11 @@ emulator only.
 - Measure-only two-axis interpolation run.
 - Ringing and Clean marks on a step, and re-tune below it.
 - Debian package with a capability launcher and a first-run system check.
+- Hold-to-move jog (default) and **Set window here** on Jog; step choices cut to 0.1 and 1.
 
 ### Changed
+
+- STOP is always a filled red button; its second line no longer clips.
 
 - Connect and Set up are one screen, **Machine**: scan, then one row per axis
   with only axis letter, type, scale, travel and Vertical. Limit switches and the

@@ -1,6 +1,7 @@
 <script lang="ts" module>
   // Step and speed chosen per axis. Kept while the app is open, never saved.
   const picked = $state<Record<string, { step?: number; speed?: number }>>({});
+  // step 0 = hold to move (continuous jog)
 </script>
 
 <script lang="ts">
@@ -15,10 +16,12 @@
 
   const _props: { arg?: string } = $props();
 
-  const STEPS = [0.01, 0.1, 1, 10];
-  const SPEEDS = [1, 2, 5, 10, 25]; // axis units per second
-  const DEFAULT_STEP = 0.1;
-  const DEFAULT_SPEED = 2;
+  // 0 = hold to move. Fewer choices on purpose (Jon, 2026-12-24).
+  const STEPS = [0, 0.1, 1];
+  const SPEEDS = [1, 5, 20]; // axis units per second
+  const DEFAULT_STEP = 0;
+  const DEFAULT_SPEED = 5;
+  const KEEP_MS = 150; // hold-to-move lease renewal; the server stops after 400 ms without one
   const MAX_SHARE = 0.25; // of the axis maximum; the server enforces the same cap
 
   /** Speeds offered for an axis: the list, cut off at a quarter of its maximum. */
@@ -68,8 +71,44 @@
   }
   const arm = (a: AxisState) => act(a.name, () => (a.armed ? api.disarm(a.name) : armOne(a.name)));
   function jog(a: AxisState, dir: number) {
+    if (stepOf(a.name) === 0) return; // hold mode moves on press, not on click
     return act(a.name, () => api.jog(a.name, dir * stepOf(a.name), speedOf(a.name)));
   }
+
+  // START hold-to-move jog: moves while the button is pressed. Release, leaving
+  // the button, losing focus, hiding the page or a missed renewal all stop it.
+  let holding = $state<{ axis: string; dir: number } | null>(null);
+  let keepTimer: ReturnType<typeof setInterval> | null = null;
+  async function holdStart(a: AxisState, dir: number, e: PointerEvent) {
+    if (stepOf(a.name) !== 0 || holding) return;
+    (e.currentTarget as HTMLElement)?.setPointerCapture?.(e.pointerId);
+    holding = { axis: a.name, dir };
+    keepTimer = setInterval(() => { if (holding) api.jogKeep(holding.axis).catch(() => holdEnd()); }, KEEP_MS);
+    try {
+      await api.jogHold(a.name, dir, speedOf(a.name));
+      errors = { ...errors, [a.name]: '' };
+      if (!holding) await api.jogRelease(a.name); // let go before the server answered
+    } catch (err) {
+      errors = { ...errors, [a.name]: msg(err) };
+      holdEnd();
+    }
+  }
+  function holdEnd() {
+    if (keepTimer) { clearInterval(keepTimer); keepTimer = null; }
+    const h = holding;
+    holding = null;
+    if (h) api.jogRelease(h.axis).catch(() => {});
+  }
+  $effect(() => {
+    const off = () => holdEnd();
+    const vis = () => { if (document.hidden) holdEnd(); };
+    window.addEventListener('blur', off);
+    document.addEventListener('visibilitychange', vis);
+    return () => { window.removeEventListener('blur', off); document.removeEventListener('visibilitychange', vis); holdEnd(); };
+  });
+  // END hold-to-move jog
+
+  const recenter = (a: AxisState) => act(a.name, () => api.recenter(a.name));
   async function armAll(on: boolean) {
     for (const a of axes) if (a.armed !== on) await act(a.name, () => (on ? armOne(a.name) : api.disarm(a.name)));
   }
@@ -147,16 +186,22 @@
               {/if}
             </div>
             <div class="jog">
-              <button class="btn big num" onclick={() => jog(a, -1)} disabled={!a.armed || blocked || pending[a.name]}
-                aria-label="Jog {a.name} negative by {st} {unitLabel(u)}">&minus;{st}</button>
-              <button class="btn big num" onclick={() => jog(a, 1)} disabled={!a.armed || blocked || pending[a.name]}
-                aria-label="Jog {a.name} positive by {st} {unitLabel(u)}">+{st}</button>
+              {#each [-1, 1] as dir}
+                <button class="btn big num" class:held={holding?.axis === a.name && holding.dir === dir}
+                  onclick={() => jog(a, dir)}
+                  onpointerdown={(e) => holdStart(a, dir, e)} onpointerup={holdEnd} onpointercancel={holdEnd}
+                  onlostpointercapture={holdEnd} oncontextmenu={(e) => e.preventDefault()}
+                  disabled={!a.armed || blocked || (pending[a.name] && st !== 0)}
+                  aria-label={st === 0 ? `Hold to jog ${a.name} ${dir < 0 ? 'negative' : 'positive'}` : `Jog ${a.name} ${dir < 0 ? 'negative' : 'positive'} by ${st} ${unitLabel(u)}`}>
+                  {dir < 0 ? '−' : '+'}{st === 0 ? '' : st}
+                </button>
+              {/each}
             </div>
             <div class="pick">
               <span class="pair">
-                <span class="label">Step</span>
-                <span class="seg" role="group" aria-label="{a.name} jog step, {unitLabel(u)}">
-                  {#each STEPS as s}<button class="num" aria-pressed={st === s} onclick={() => pick(a.name, { step: s })}>{s}</button>{/each}
+                <span class="label">Jog</span>
+                <span class="seg" role="group" aria-label="{a.name} jog mode">
+                  {#each STEPS as s}<button class="num" aria-pressed={st === s} onclick={() => pick(a.name, { step: s })}>{s === 0 ? 'Hold' : `${s} ${unitLabel(u)}`}</button>{/each}
                 </span>
               </span>
               <span class="pair">
@@ -167,6 +212,13 @@
                 <span class="small muted">{unitLabel(u)}/s</span>
               </span>
             </div>
+            {#if a.armed}
+              <div class="recenter">
+                <button class="btn sm" onclick={() => recenter(a)} disabled={a.busy || blocked || pending[a.name]}
+                  title="Make this spot the new zero and centre the travel window here, without switching the drive off">Set window here</button>
+                <span class="small muted">Window {num(a.travel[0], 0)} to +{num(a.travel[1], 0)} {unitLabel(u)} around zero. At an edge, set it here to go further.</span>
+              </div>
+            {/if}
             {#if warns[a.name] && a.armed}
               <p class="note warn msg">
                 <span>{warns[a.name]}</span><span class="spacer"></span>
@@ -246,7 +298,9 @@
   .pos.off { color: var(--ink-3); }
   .pos .unit { font-family: var(--sans); font-size: 14px; }
   .jog { display: grid; grid-template-columns: 82px 82px; gap: 6px; }
-  .jog .btn { padding: 0; font-size: 16px; min-height: 48px; }
+  .jog .btn { padding: 0; font-size: 16px; min-height: 48px; touch-action: none; user-select: none; }
+  .jog .btn.held { background: var(--ink); color: var(--panel); }
+  .recenter { grid-column: 2 / -1; display: flex; align-items: center; gap: 10px; margin-top: 6px; flex-wrap: wrap; }
   .pick { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 8px; }
   .pair { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
   .pick .seg button { min-height: 28px; padding: 0 9px; font-size: 14px; }

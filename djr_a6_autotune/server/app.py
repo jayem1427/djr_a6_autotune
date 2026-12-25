@@ -708,17 +708,34 @@ async def jog(request):
         speed = _num(speed, "speed")
         if speed <= 0:
             raise BadRequest("speed must be greater than zero")
+    hold = bool(body.get("hold", False))
     # A jog belongs to the window that asked for it and stops when that window's
     # WebSocket closes. Scripts send no window and are not tied to one.
     window = body.get("window")
+    if hold and window is None:
+        raise BadRequest("a hold-to-move jog needs the window that holds it")
     hub: EventHub = request.app[_HUB]
     if window is not None and not (isinstance(window, str) and hub.has_window(window)):
         return _error("This window is not connected to the server. Reload the page.", 409)
     axis = _axis(request)
-    await _call(request, _svc(request).jog, axis, distance, speed)
+    await _call(request, _svc(request).jog, axis, distance, speed, hold)
     hub.jogs[axis] = window
     if window is not None and not hub.has_window(window):  # closed while starting
         await _call(request, _svc(request).stop_jog, axis, urgent=True)
+    return _json({"ok": True})
+
+
+async def jog_keep(request):
+    return _json({"ok": await _call(request, _svc(request).jog_keep, _axis(request), urgent=True)})
+
+
+async def jog_release(request):
+    await _call(request, _svc(request).release_jog, _axis(request), urgent=True)
+    return _json({"ok": True})
+
+
+async def recenter(request):
+    await _call(request, _svc(request).recenter, _axis(request))
     return _json({"ok": True})
 
 
@@ -1189,6 +1206,9 @@ def create_app(
     r.add_post("/api/axes/{axis}/disarm", disarm)
     r.add_post("/api/axes/{axis}/rebase_gang", rebase_gang)
     r.add_post("/api/axes/{axis}/jog", jog)
+    r.add_post("/api/axes/{axis}/jog/keep", jog_keep)
+    r.add_post("/api/axes/{axis}/jog/release", jog_release)
+    r.add_post("/api/axes/{axis}/recenter", recenter)
     r.add_post("/api/stop", stop)
     r.add_post("/api/clear_stop", clear_stop)
     r.add_post("/api/reset_faults", reset_faults)

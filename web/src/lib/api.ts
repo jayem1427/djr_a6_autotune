@@ -59,6 +59,12 @@ export const api = {
   disarm: (a: string) => call('POST', `${ax(a)}/disarm`),
   rebaseGang: (a: string) => call<{ racking_before: number | null }>('POST', `${ax(a)}/rebase_gang`),
   jog: (a: string, distance: number, speed?: number) => call('POST', `${ax(a)}/jog`, { distance, speed, window: windowId }),
+  /** Hold-to-move: runs toward the window edge while jogKeep is sent every ~150 ms. */
+  jogHold: (a: string, direction: number, speed: number) =>
+    call('POST', `${ax(a)}/jog`, { distance: direction, speed, hold: true, window: windowId }),
+  jogKeep: (a: string) => call<{ ok: boolean }>('POST', `${ax(a)}/jog/keep`),
+  jogRelease: (a: string) => call('POST', `${ax(a)}/jog/release`),
+  recenter: (a: string) => call('POST', `${ax(a)}/recenter`),
   stop: () => call('POST', '/api/stop'),
   clearStop: () => call('POST', '/api/clear_stop'),
   resetFaults: () => call('POST', '/api/reset_faults'),

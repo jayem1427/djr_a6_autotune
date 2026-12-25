@@ -76,6 +76,10 @@ FAULT_RECHECK_S = 0.3  # after a fault reset: an alarm back within this is repor
 # Jog: slow unless a speed is given, and never above this share of the axis maximum.
 JOG_DEFAULT_SPEED = 2.0  # axis units per second (mm/s, deg/s)
 JOG_MAX_FRACTION = 0.25
+# Hold-to-move jog: the move runs to the window edge but only while the page
+# renews this lease (it sends a keep every ~150 ms while the button is held).
+# A missed renewal ramps the axis down: a frozen page cannot keep it moving.
+JOG_HOLD_LEASE_S = 0.4
 # Check at enable: standstill torque noise (engine/tracking.py rest_torque_noise,
 # % of rated torque) above which a drive that was just armed is switched off
 # again. The mill's quiet axes read 0.3 to 0.6 %, audible ringing 1.5 to 3 %.
@@ -426,6 +430,7 @@ class _AxisRuntime:
     error: str = ""
     limits: Dict[str, bool] = field(default_factory=lambda: {"neg": False, "pos": False})
     job: Any = None  # PlayHandle of a jog in flight
+    hold_until: float = 0.0  # hold-to-move jog: lease end (monotonic), 0 = not a held jog
     writing: bool = False  # a parameter write is cycling the enable
     # ganged axis: the second drive's origin and display zero (counts)
     follower_origin_counts: Optional[float] = None
@@ -1694,7 +1699,10 @@ class AutotuneService:
         )
         return {"racking_before": before}
 
-    def jog(self, axis: str, distance: float, speed: Optional[float] = None) -> None:
+    def jog(self, axis: str, distance: float, speed: Optional[float] = None, hold: bool = False) -> None:
+        """Jog by ``distance``. With ``hold`` the sign of ``distance`` is the
+        direction and the move runs to the travel window's edge, for as long
+        as the caller renews the lease (``jog_keep``); see JOG_HOLD_LEASE_S."""
         setup, rt, bus = self._require(axis)
         self._no_tune()
         if not rt.armed or rt.origin_counts is None:
@@ -1712,8 +1720,17 @@ class AutotuneService:
         sign = 1.0 if setup.direction >= 0 else -1.0
         k = sign / setup.counts_per_unit
         pos = (a.cmd_counts - rt.origin_counts) * k
-        target = pos + distance
         lo, hi = -setup.travel_neg, setup.travel_pos
+        if hold:  # START hold-to-move jog
+            target = hi if distance > 0 else lo
+            if abs(target - pos) < 1e-3:
+                raise ServiceError(
+                    f"axis {axis} is at the {'positive' if distance > 0 else 'negative'} end of its "
+                    f"travel window: set the window here to go further"
+                )
+            distance = target - pos
+        else:  # END hold-to-move jog
+            target = pos + distance
         if not (lo - 1e-9 <= target <= hi + 1e-9):
             raise ServiceError(
                 f"jog to {target:.3f} {setup.unit} is outside the travel window "
@@ -1749,9 +1766,17 @@ class AutotuneService:
             raise ServiceError(f"jog refused: {exc}") from exc
         rt.job = handle
         rt.error = ""
+        rt.hold_until = time.monotonic() + JOG_HOLD_LEASE_S if hold else 0.0
 
         def watch() -> None:
             try:
+                if hold:  # START hold lease: ramp down when the page stops renewing
+                    while not handle.done():
+                        if rt.job is handle and rt.hold_until and time.monotonic() > rt.hold_until:
+                            handle.abort("user")
+                            break
+                        time.sleep(0.01)
+                # END hold lease
                 capture = wait_play(handle, None, traj.size * snap.cycle_us * 1e-6)
                 if capture.aborted and capture.abort_reason not in ("user", "user stop"):
                     rt.error = f"jog stopped: {capture.abort_reason}"
@@ -1761,8 +1786,43 @@ class AutotuneService:
             finally:
                 if rt.job is handle:
                     rt.job = None
+                    rt.hold_until = 0.0
 
         threading.Thread(target=watch, name="a6tune-jog", daemon=True).start()
+
+    def jog_keep(self, axis: str) -> bool:
+        """Renew a hold-to-move jog's lease. False when no held jog is running."""
+        rt = self._rt.get(axis)
+        if rt is None or rt.job is None or rt.job.done() or not rt.hold_until:
+            return False
+        rt.hold_until = time.monotonic() + JOG_HOLD_LEASE_S
+        return True
+
+    def release_jog(self, axis: str) -> None:
+        """The jog button was let go: ramp the axis down (drive stays on)."""
+        rt = self._rt.get(axis)
+        job = rt.job if rt is not None else None
+        if job is None or job.done():
+            return
+        job.abort("user")
+
+    def recenter(self, axis: str) -> None:
+        """Make the axis' present position the new origin and centre its
+        travel window there, without switching the drive off. For walking an
+        axis away from an end stop: jog to the window edge, set it here, go on.
+        Refused while it moves, while a run is going, or with a stop latched."""
+        setup, rt, bus = self._require(axis)
+        self._no_tune()
+        if not rt.armed or rt.origin_counts is None:
+            raise ServiceError(f"axis {axis} is not armed")
+        snap, a = self._snap(setup.slave)
+        if snap.stop_latched:
+            raise ServiceError(f"stop is latched ({snap.stop_reason}): clear it first")
+        if a.busy or (rt.job is not None and not rt.job.done()):
+            raise ServiceError(f"axis {axis} is moving")
+        self._arm_setup_limits(setup, rt, bus)
+        rt.armed = True
+        self._log("info", line(axis, "travel window moved", "origin at current position"))
 
     def stop_jog(self, axis: str) -> None:
         """Ramp down the jog in flight on ``axis``, if there is one. The drive
