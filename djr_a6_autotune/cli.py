@@ -80,6 +80,23 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _already_running(host: str, port: int) -> str:
+    """URL of a DJR A6 Autotune already serving on this port, or ''."""
+    import json  # noqa: PLC0415
+    import urllib.request  # noqa: PLC0415
+
+    shown = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+    if ":" in shown and not shown.startswith("["):
+        shown = f"[{shown}]"
+    url = f"http://{shown}:{port}/"
+    try:
+        with urllib.request.urlopen(url + "api/session", timeout=1.0) as r:  # noqa: S310 - local, fixed scheme
+            data = json.loads(r.read().decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001 - nothing there, or not this app
+        return ""
+    return url if isinstance(data, dict) and "token" in data else ""
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     try:
         from .server.app import allowed_hosts_for, run  # noqa: PLC0415 - optional until the UI is used
@@ -93,6 +110,17 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     except ValueError as exc:
         print(f"djr_a6_autotune: {exc}", file=sys.stderr)
         return 2
+    port = getattr(args, "port", 8765)
+    running = _already_running(host, port)
+    if running:
+        # A second start (the desktop shortcut pressed again): show the app
+        # that is already running instead of failing on the busy port.
+        print(f"DJR A6 Autotune is already running at {running}")
+        if not getattr(args, "no_window", False):
+            import webbrowser  # noqa: PLC0415
+
+            webbrowser.open(running)
+        return 0
     service = AutotuneService(force_sim=getattr(args, "sim", False))
     try:
         run(

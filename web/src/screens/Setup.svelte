@@ -179,7 +179,7 @@
   function onward() {
     const go = thenTune && live.connected && !sd.warnings.length;
     thenTune = false;
-    if (go) location.hash = '#/jog';
+    if (go) location.hash = '#/tune';
   }
 
   async function save(e?: Event, next = false) {
@@ -319,9 +319,9 @@
     <button class="btn quiet" onclick={() => { importError = ''; importOpen = true; }}>Import LinuxCNC INI</button>
     {#if sd.dirty}<button class="btn" onclick={discard} disabled={saving}>Discard</button>{/if}
     {#if !sd.dirty && progress.setupSaved}
-      <a class="btn primary big" href="#/jog">Next: position the axes</a>
+      <a class="btn primary big" href="#/tune">Next: position and tune</a>
     {:else}
-      <button class="btn primary big" onclick={(e) => save(e, true)} disabled={!draft || saving}>{saving ? 'Saving…' : 'Save, then position the axes'}</button>
+      <button class="btn primary big" onclick={(e) => save(e, true)} disabled={!draft || saving}>{saving ? 'Saving…' : 'Save, then position and tune'}</button>
     {/if}
   </div>
 

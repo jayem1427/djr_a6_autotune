@@ -224,7 +224,9 @@ One axis at a time, A first.
 2. Press Stop during a longer slow move. **Pass:** a smooth ramp to rest,
    then the drive switches off (the motor goes free) and the axis shows
    disarmed. The stop is latched and has to be cleared before arming again.
-3. Close the app during a slow move: Ctrl+C in its terminal, or `kill` its
+3. Press **Quit** in the app with an axis armed. **Pass:** the drive
+   switches off, the page says the app has quit, and its process is gone.
+   Then close the app the hard way during a slow move: `kill` its
    process. **Pass:** the axis ramps down within about half a second and the
    drive is disabled.
 

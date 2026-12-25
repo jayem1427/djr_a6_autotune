@@ -21,6 +21,7 @@ import hmac
 import html
 import math
 import secrets
+import signal
 import socket
 import threading
 import webbrowser
@@ -48,6 +49,8 @@ _HUB = web.AppKey("hub", object)
 _POOL = web.AppKey("pool", ThreadPoolExecutor)
 _URGENT = web.AppKey("urgent", ThreadPoolExecutor)
 _DESK = web.AppKey("proposals", ProposalDesk)
+# How this process ends itself after Quit: set by run(), absent under tests.
+QUIT_HOOK = web.AppKey("quit_hook", object)
 TOKEN_KEY = web.AppKey("token", str)
 
 # Who may move the machine. Every POST, PUT and DELETE under /api/ needs the
@@ -637,6 +640,27 @@ async def bus_give(request):
     return _json(await _call(request, fn))
 
 
+async def quit_app(request):
+    """Quit: stop, switch every drive off, close the interface, optionally hand
+    the bus back to LinuxCNC, then end this process."""
+    body = await _body(request, required=False)
+    release = bool(body.get("release_bus")) if isinstance(body, dict) else False
+    svc = _svc(request)
+    fn = getattr(svc, "quit", None)
+    if fn is None:  # demo and replay services: nothing to make safe
+        result: Dict[str, Any] = {"released": False, "bus_error": "", "was_connected": False}
+        stop_fn = getattr(svc, "stop", None)
+        if callable(stop_fn):
+            await _call(request, stop_fn, urgent=True)
+    else:
+        result = await _call(request, fn, release)
+    hook = request.app.get(QUIT_HOOK)
+    if callable(hook):
+        # After the answer is on its way: the page shows "the app has quit".
+        asyncio.get_running_loop().call_later(0.4, hook)
+    return _json({"ok": True, "exiting": callable(hook), **result})
+
+
 async def system_check(request):
     """What real drives need from this PC, each as ok / warn / fail. Reads only."""
     fn = getattr(_svc(request), "system_check", None)
@@ -1210,6 +1234,7 @@ def create_app(
     r.add_post("/api/axes/{axis}/jog/release", jog_release)
     r.add_post("/api/axes/{axis}/recenter", recenter)
     r.add_post("/api/stop", stop)
+    r.add_post("/api/quit", quit_app)
     r.add_post("/api/clear_stop", clear_stop)
     r.add_post("/api/reset_faults", reset_faults)
     r.add_get("/api/axes/{axis}/params", get_params)
@@ -1283,8 +1308,11 @@ def run(
             webview = None
 
     if webview is None:
+        # Quit button: the same clean shutdown as Ctrl+C (run_app handles SIGTERM).
+        app[QUIT_HOOK] = lambda: signal.raise_signal(signal.SIGTERM)
+
         async def announce(app: web.Application) -> None:
-            print(f"DJR A6 Autotune is at {url}  (Ctrl+C to quit)", flush=True)
+            print(f"DJR A6 Autotune is at {url}  (Quit in the app, or Ctrl+C here)", flush=True)
             if open_window:
                 asyncio.get_running_loop().call_later(0.3, _open_ui, url)
 
@@ -1321,6 +1349,14 @@ def run(
     ready.wait()
     if failure:
         raise failure[0]
+    def close_windows() -> None:
+        for w in list(getattr(webview, "windows", []) or []):
+            try:
+                w.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+
+    app[QUIT_HOOK] = close_windows  # Quit button: closing the window ends the app
     try:
         webview.create_window("DJR A6 Autotune", url, width=1440, height=900, min_size=(1280, 720))
         webview.start()

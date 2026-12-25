@@ -3,6 +3,9 @@
   import { alarmGroups, jitterLevel, num, stopReason, trim } from './lib/fmt';
   import { progress } from './lib/draft.svelte';
   import Readouts from './components/Readouts.svelte';
+  import Dialog from './components/Dialog.svelte';
+  import { api, msg } from './lib/api';
+  import type { BusHandover } from './lib/types';
   import Setup from './screens/Setup.svelte';
   import Jog from './screens/Jog.svelte';
   import Tune from './screens/Tune.svelte';
@@ -11,15 +14,16 @@
   import Runs from './screens/Runs.svelte';
   import Compare from './screens/Compare.svelte';
 
-  // The three steps are the first-time path, in order. The tools stand apart.
-  // Machine finds the drives and asks for the scale; Position jogs each axis to
-  // a safe spot and sets zero there (the app does not assume the machine starts
-  // somewhere safe, issue #13); Tune runs from that zero.
+  // The two steps are the first-time path, in order. The tools stand apart.
+  // Machine finds the drives and asks for the scale. Tune is the working page:
+  // arm, jog each axis to a safe spot, set zero there, start the run, and the
+  // same page then shows the run live. The app does not assume the machine
+  // starts somewhere safe (issue #13).
   const ROUTES = [
     { id: 'setup', label: 'Machine', view: Setup, step: 1 },
-    { id: 'jog', label: 'Position', view: Jog, step: 2 },
-    { id: 'tune', label: 'Tune', view: Tune, step: 3 },
+    { id: 'tune', label: 'Tune', view: Tune, step: 2 },
     { id: 'compare', label: 'Compare', view: Compare, step: 0 },
+    { id: 'jog', label: 'Scope', view: Jog, step: 0 },
     { id: 'params', label: 'Drive parameters', view: Params, step: 0 },
     { id: 'limits', label: 'Limits', view: Limits, step: 0 },
     { id: 'runs', label: 'History', view: Runs, step: 0 },
@@ -27,9 +31,7 @@
   const STEPS = ROUTES.filter((r) => r.step);
   const TOOLS = ROUTES.filter((r) => !r.step);
   const done = (id: string) =>
-    id === 'setup' ? live.connected && progress.setupSaved
-      : id === 'jog' ? live.axes.some((a) => a.zero_set)
-      : id === 'tune' ? !!live.tuneDone : false;
+    id === 'setup' ? live.connected && progress.setupSaved : id === 'tune' ? !!live.tuneDone : false;
 
   const parse = () => {
     let [id, arg] = location.hash.replace(/^#\/?/, '').split('/');
@@ -40,6 +42,33 @@
   window.addEventListener('hashchange', () => (route = parse()));
   const current = $derived(ROUTES.find((r) => r.id === route.id)!);
   const View = $derived(current.view);
+
+  // START Quit: leave the machine safe and end the app (there was no way to
+  // close it but the terminal).
+  let quitOpen = $state(false);
+  let quitting = $state(false);
+  let quitError = $state('');
+  let quitDone = $state<{ released: boolean; bus_error: string; exiting: boolean } | null>(null);
+  let handover = $state<BusHandover | null>(null);
+  let releaseBus = $state(true);
+  const canRelease = $derived(!!handover?.relevant && !!handover?.installed && !live.status?.sim
+    && (handover.holder === 'app' || handover.holder === 'free'));
+  const armedNames = $derived(live.axes.filter((a) => a.armed).map((a) => a.name));
+  async function openQuit() {
+    quitError = ''; quitOpen = true;
+    try { handover = await api.busHandover(); } catch { handover = null; }
+  }
+  async function quit() {
+    quitting = true; quitError = '';
+    try {
+      const r = await api.quit(canRelease && releaseBus);
+      quitDone = r;
+      quitOpen = false;
+      if (r.exiting) setTimeout(() => window.close(), 600); // works for a window the app opened itself
+    } catch (e) { quitError = `${msg(e)} If the app does not answer, close its terminal or use the machine's E-stop.`; }
+    finally { quitting = false; }
+  }
+  // END Quit
 
   const bus = $derived(live.status?.bus);
   const jit = $derived(bus ? jitterLevel(bus.jitter_us_max, bus.cycle_us) : 'ok');
@@ -128,6 +157,7 @@
         <span class="lamp"></span><span class="muted">Not connected</span>
       {/if}
     </div>
+    <button class="quit" onclick={openQuit} title="Switch every drive off, close the bus and close the app">Quit</button>
     <button class="stop" class:idle={!live.connected && !live.capturing} onclick={() => live.stop()} aria-keyshortcuts="Escape"
       title="Halt every axis, switch the drives off, end any run (Esc). Not a replacement for the machine's E-stop.">
       <span class="stop-main">STOP</span>
@@ -223,7 +253,57 @@
   </main>
 </div>
 
+<Dialog bind:open={quitOpen} title="Quit DJR A6 Autotune">
+  <ul class="quit-list">
+    {#if live.tuning}<li><strong>The run in progress is cancelled</strong> and the original gains are put back.</li>{/if}
+    {#if live.connected}
+      <li>Every axis is stopped and every drive is switched off{armedNames.length ? ` (${armedNames.join(', ')} armed now)` : ''}.</li>
+      <li>The bus is closed.</li>
+    {:else}
+      <li>No drive is connected.</li>
+    {/if}
+    <li>The app closes. Start it again from the desktop shortcut or the menu.</li>
+  </ul>
+  {#if live.connected && live.axes.some((a) => a.armed && live.setup?.axes.find((s) => s.name === a.name)?.vertical)}
+    <p class="note warn">A vertical axis is powered. It is switched off too: make sure it cannot drop.</p>
+  {/if}
+  {#if canRelease}
+    <label class="check"><input type="checkbox" bind:checked={releaseBus} disabled={quitting} /> Give the bus back to LinuxCNC (starts its EtherCAT master, so LinuxCNC can run again)</label>
+  {/if}
+  {#if quitError}<p class="note error">{quitError}</p>{/if}
+  {#snippet footer()}
+    <button class="btn" onclick={() => (quitOpen = false)} disabled={quitting}>Back</button>
+    <button class="btn primary" onclick={quit} disabled={quitting}>{quitting ? 'Quitting…' : 'Quit'}</button>
+  {/snippet}
+</Dialog>
+
+{#if quitDone}
+  <div class="gone" role="alertdialog" aria-label="The app has quit">
+    <div>
+      <h1>DJR A6 Autotune has quit</h1>
+      <p>Every drive is off and the bus is closed.
+        {#if quitDone.released}The bus is back with LinuxCNC: you can start LinuxCNC now.{/if}</p>
+      {#if quitDone.bus_error}<p class="note error">The bus was not given back to LinuxCNC: {quitDone.bus_error}</p>{/if}
+      {#if !quitDone.exiting}<p class="muted">This is a demo: the server keeps running.</p>{/if}
+      <p class="muted">You can close this window. Start the app again from the desktop shortcut or the menu.</p>
+    </div>
+  </div>
+{/if}
+
 <style>
+  .quit {
+    flex: none; align-self: center; margin: 0 12px 0 4px; height: 34px; padding: 0 14px; cursor: pointer;
+    border: 1px solid var(--edge); border-radius: var(--r); background: var(--panel-raised); color: var(--ink);
+    font: 600 15px var(--sans);
+  }
+  .quit:hover { border-color: var(--ink); }
+  .quit-list { margin: 0 0 10px; padding-left: 20px; display: grid; gap: 4px; }
+  .gone {
+    position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center;
+    background: var(--panel); color: var(--ink); text-align: center; padding: 24px;
+  }
+  .gone h1 { font-size: 34px; margin-bottom: 10px; }
+  .gone p { font-size: 18px; margin: 6px 0; }
   .shell { height: 100%; display: flex; flex-direction: column; }
   main { flex: 1; min-height: 0; }
 

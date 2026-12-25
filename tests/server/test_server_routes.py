@@ -147,6 +147,17 @@ def test_stop_latches_and_clear_stop():
     run(go())
 
 
+def test_quit_makes_safe_and_answers_without_ending_the_test_process():
+    async def go():
+        async with Harness() as h:
+            await h.connect(arm="X")
+            out = await h.post("/api/quit", {"release_bus": False})
+            assert out["ok"] and out["exiting"] is False  # no quit hook under tests
+            assert out["was_connected"] is True and out["released"] is False
+            assert (await h.get("/api/status"))["connected"] is False
+    run(go())
+
+
 def test_limit_switch_stops_motion():
     async def go():
         async with Harness() as h:

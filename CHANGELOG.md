@@ -15,7 +15,11 @@ emulator only.
 - Ringing and Clean marks on a step, and re-tune below it.
 - Debian package with a capability launcher and a first-run system check.
 - Hold-to-move jog (default) and **Set zero here**; step choices cut to 0.1 and 1.
-- **Position** is step 2 between Machine and Tune: jog each axis to a safe spot and set zero there. Tune refuses an axis until its zero is set since the last arm.
+- Tune is one working page: each axis row has Arm, hold-to-move jog, Set zero here and a tick; Start shows the live run. An axis cannot start until it is armed and its zero is set since that arm.
+- Connecting always lands on Machine (scale), never straight on Tune.
+- **Quit** button: stop, drives off, bus closed, optionally given back to LinuxCNC, app exits.
+- Desktop shortcut; starting the app twice opens the one already running. No terminal window.
+- The old Jog screen is the **Scope** tool (live error and torque, one test move).
 
 ### Changed
 

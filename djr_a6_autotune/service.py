@@ -71,6 +71,8 @@ IGH_DEVICE = "/dev/EtherCAT0"
 # Stop button: how long to wait for every axis to finish its decel ramp
 # before the drives are switched off anyway.
 STOP_SETTLE_S = 1.0
+# Quit: how long to wait for a cancelled run to put the gains back.
+QUIT_WAIT_S = 30.0
 FAULT_RECHECK_S = 0.3  # after a fault reset: an alarm back within this is reported
 
 # Jog: slow unless a speed is given, and never above this share of the axis maximum.
@@ -694,6 +696,39 @@ class AutotuneService:
             raise ServiceError(str(exc)) from exc
         self._log("info", line("bus", "released", "LinuxCNC EtherCAT master started"))
         return {"handover": self.bus_handover()}
+
+    def quit(self, release_bus: bool = False) -> Dict[str, Any]:
+        """The Quit button: leave the machine safe, then let the app exit.
+
+        1. Stop (ramp every axis down, drives off, a run is cancelled and its
+           gains restored with the drives off).
+        2. Wait for a run, compare or readout to finish putting things back.
+        3. Disconnect (every drive off, the interface closed).
+        4. If asked, and this PC has LinuxCNC's master: give the bus back.
+
+        Never raises for the bus step: the app must still be able to quit.
+        The caller ends the process afterwards.
+        """
+        out: Dict[str, Any] = {"released": False, "bus_error": "", "was_connected": bool(self._connected)}
+        if self._connected:
+            self.stop()
+            deadline = time.monotonic() + QUIT_WAIT_S
+            while time.monotonic() < deadline:
+                thread = self._tune.thread
+                busy = self._tune.running or (thread is not None and thread.is_alive()) or bool(self._h2h_owner)
+                if not busy:
+                    break
+                time.sleep(0.05)
+            self.disconnect()
+        if release_bus:
+            try:
+                self.give_bus()
+                out["released"] = True
+            except Exception as exc:  # noqa: BLE001 - quitting goes on
+                out["bus_error"] = str(exc)
+        self._log("warn", line("app", "quit", "drives off, interface closed"
+                               + (", bus released to LinuxCNC" if out["released"] else "")))
+        return out
 
     def _check_coexistence(self, interface: str) -> None:
         if interface.startswith(SIM_PREFIX) or not sys.platform.startswith("linux"):

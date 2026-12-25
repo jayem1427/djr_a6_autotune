@@ -66,6 +66,8 @@ export const api = {
   jogRelease: (a: string) => call('POST', `${ax(a)}/jog/release`),
   recenter: (a: string) => call('POST', `${ax(a)}/recenter`),
   stop: () => call('POST', '/api/stop'),
+  quit: (release_bus: boolean) =>
+    call<{ ok: boolean; exiting: boolean; released: boolean; bus_error: string }>('POST', '/api/quit', { release_bus }),
   clearStop: () => call('POST', '/api/clear_stop'),
   resetFaults: () => call('POST', '/api/reset_faults'),
   params: (a: string) => call<{ params: Record<string, number>; schema: ParamSchema[] }>('GET', `${ax(a)}/params`),

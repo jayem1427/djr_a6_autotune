@@ -746,6 +746,14 @@ class DemoService:
             ax.vel = 0.0
         self._log("warn", f"{axis}  jog stopped  its window closed")
 
+    def quit(self, release_bus: bool = False) -> Dict[str, Any]:
+        """As service.quit: stop, everything off, disconnect. No bus to give back."""
+        was = bool(self._connected)
+        if was:
+            self.stop()
+            self.disconnect()
+        return {"released": False, "bus_error": "", "was_connected": was}
+
     def last_window_closed(self) -> None:
         if self._tune["running"]:
             self._log("warn", "window  last one closed  the run continues")

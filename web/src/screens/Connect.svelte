@@ -175,7 +175,9 @@
   function onward() {
     const odd = (slaves ?? []).some((s) => !s.profile_id || s.profile_id === 'generic-cia402' || s.tunable === false);
     if (odd || !live.setup?.axes.length) return;
-    location.hash = setUp ? '#/tune' : '#/setup';
+    // Always the Machine table next (scale and travel), never straight to
+    // Tune: a saved setup is not a reason to skip looking at it (issue #13).
+    location.hash = '#/setup';
   }
 
   async function disconnect() {

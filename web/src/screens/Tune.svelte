@@ -8,6 +8,8 @@
   import RunCharts from '../components/RunCharts.svelte';
   import SummaryTable from '../components/SummaryTable.svelte';
   import ContourView from '../components/ContourView.svelte';
+  import AxisJog from '../components/AxisJog.svelte';
+  import { jog } from '../lib/jog.svelte';
   import type { ContourPlan } from '../lib/types';
 
   const _props: { arg?: string } = $props();
@@ -122,14 +124,6 @@
       await live.loadProposal();
     } catch (e) { const m = msg(e); await live.loadProposal(); propError = m; } finally { restoring = false; atRestore = false; }
   }
-  let armBusy = $state<Record<string, boolean>>({});
-  let armError = $state<Record<string, string>>({});
-  async function disarm(name: string) {
-    armBusy = { ...armBusy, [name]: true };
-    try { await api.disarm(name); armError = { ...armError, [name]: '' }; }
-    catch (e) { armError = { ...armError, [name]: msg(e) }; } finally { armBusy = { ...armBusy, [name]: false }; }
-  }
-
   // The finished run, one headline per axis: the measurement, then what it is.
   const rms = (v: number) => v >= 10 ? v.toFixed(1) : v.toPrecision(2);
   function headline(axis: string, sm: any, dry: boolean): { big: string; line: string; cls: string } {
@@ -195,13 +189,26 @@
   const showDrive = $derived.by(() => { live.axisNames; return live.axes.some((a) => a.profile_name); });
   // Position step (issue #13): every chosen axis must be armed with its zero
   // set since that arm, so the app never assumes where the machine is.
+  const notArmed = $derived.by(() => { live.status; return cfg.axes.filter((n) => !live.axis(n)?.armed); });
   const noZero = $derived.by(() => { live.status; return cfg.axes.filter((n) => !live.axis(n)?.zero_set); });
+  // Setting an axis' zero says "this one": tick it.
+  let zeroSeen: Record<string, boolean> = {};
+  $effect(() => {
+    live.status;
+    for (const a of live.axes) {
+      const z = !!a.zero_set;
+      if (z && !zeroSeen[a.name] && a.tunable !== false && !cfg.axes.includes(a.name)) toggle(a.name);
+      zeroSeen[a.name] = z;
+    }
+  });
+  async function disarmAll() { for (const a of live.axes) if (a.armed) await jog.disarm(a.name); }
   const blocker = $derived(
     !live.connected ? 'Not connected.'
       : live.stopLatched ? 'Stop latched. Clear only after checking the machine.'
       : !live.axes.some((a) => a.tunable !== false) ? 'No drive with a gain map. Jog and monitor only.'
       : !cfg.axes.length ? 'No axis selected.'
-      : noZero.length ? `Set zero on Position first: ${noZero.join(', ')}. Jog to a spot with room on both sides, then Set zero here.`
+      : notArmed.length ? `Not armed: ${notArmed.join(', ')}. Arm, jog to a spot with room on both sides, then Set zero here.`
+      : noZero.length ? `Zero not set: ${noZero.join(', ')}. Jog to a spot with room on both sides, then Set zero here.`
       : together && cPlanError ? cPlanError
       : '',
   );
@@ -447,37 +454,29 @@
           </section>
         {/if}
         <section class="section">
-          <h2>Axes</h2>
+          <div class="section-head">
+            <h2>Axes</h2>
+            <span class="spacer"></span>
+            <button class="btn sm quiet" onclick={disarmAll} disabled={live.tuning || !live.axes.some((a) => a.armed)}>Disarm all</button>
+          </div>
+          <ol class="how-to">
+            <li><strong>Arm</strong> the axis.</li>
+            <li><strong>Hold &minus; or +</strong> until it has room on both sides.</li>
+            <li><strong>Set zero here.</strong> The run moves inside the window around zero.</li>
+            <li><strong>Tick</strong> the axes to tune, then Start.</li>
+          </ol>
           <div class="axl">
             {#each live.axes as a (a.name)}
               {@const s = setupOf(a.name)}
               {@const u = unitLabel(s?.unit)}
               {@const fixed = a.tunable === false}
-              {@const on = cfg.axes.includes(a.name)}
-              <div class="axrow" class:on class:off={fixed}>
-                <input type="checkbox" class="ck" checked={on} disabled={fixed} onchange={() => toggle(a.name)} aria-label="Tune {a.name}" />
-                <span class="nm">{a.name}</span>
-                <div class="what">
-                  {#if fixed}
-                    <span>No gain map: jog and monitor only.</span>
-                  {:else}
-                    <span class="num">{s?.stimulus?.stroke ? `${trim(s.stimulus.stroke, 3)} ${u} test move` : 'automatic test move'}</span>
-                    {#if showDrive && a.profile_name}<span class="drv">{a.profile_name}</span>{/if}
-                  {/if}
-                  {#if armError[a.name]}<span class="err">{armError[a.name]}</span>{/if}
-                </div>
-                {#if fixed}
-                  <span class="tag">jog only</span>
-                {:else if a.armed}
-                  <span class="tag ok">armed</span>
-                  <button class="btn sm quiet" onclick={() => disarm(a.name)} disabled={armBusy[a.name] || a.busy}>Disarm</button>
-                {:else if on}
-                  <span class="tag">arms at start</span>
-                {/if}
-              </div>
+              <AxisJog {a} tick={{
+                checked: cfg.axes.includes(a.name), disabled: fixed, onchange: () => toggle(a.name),
+                note: fixed ? 'No gain map: jog and monitor only.'
+                  : `${s?.stimulus?.stroke ? `${trim(s.stimulus.stroke, 3)} ${u} test move` : 'automatic test move'}${showDrive && a.profile_name ? `, ${a.profile_name}` : ''}`,
+              }} />
             {/each}
           </div>
-          <p class="small muted">Zero = where you set it on <a href="#/jog">Position</a>. An axis without a zero set cannot start.</p>
           {#if cfg.axes.length > 1}
             <div class="how">
               <div class="seg" role="group" aria-label="Several axes">
@@ -641,19 +640,10 @@
   .retune { border-left: 4px solid var(--blue); padding-left: 12px; }
   .retune ul { margin: 4px 0 10px; padding-left: 18px; display: grid; gap: 2px; }
   .retune p { margin: 4px 0; }
-  .axl { display: grid; gap: 6px; margin-bottom: 8px; }
-  .axrow {
-    display: grid; grid-template-columns: 22px 34px minmax(0, 1fr) auto auto; align-items: center; gap: 10px;
-    padding: 9px 12px; min-height: 58px; border: 1px solid var(--rule); border-radius: var(--r); background: var(--panel-raised);
-  }
-  .axrow.on { border-color: var(--ink); background: var(--well); box-shadow: inset 4px 0 0 var(--blue); }
-  .axrow.off { color: var(--ink-3); }
-  .axrow .nm { font-size: 28px; font-weight: 600; line-height: 1; }
-  .axrow .what { display: grid; gap: 1px; min-width: 0; font-size: 15px; color: var(--ink-2); }
-  .axrow .what .num { font-size: 13px; }
-  .axrow .drv { font-size: 13.5px; color: var(--ink-3); }
-  .axrow .err { color: var(--stop-deep); font-weight: 500; }
-  .ck { width: 20px; height: 20px; accent-color: var(--blue); display: block; }
+  .axl { display: grid; gap: 0; margin-bottom: 8px; }
+  .how-to { margin: 0 0 4px; padding: 0; list-style: none; counter-reset: h; display: flex; flex-wrap: wrap; gap: 4px 22px; font-size: 15px; color: var(--ink-2); }
+  .how-to li { counter-increment: h; }
+  .how-to li::before { content: counter(h) ' '; font-weight: 700; color: var(--ink); }
   .how { display: flex; gap: 14px; align-items: center; margin-top: 12px; }
   .profs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
   .prof {

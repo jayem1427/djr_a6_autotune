@@ -128,6 +128,9 @@ if [ "$action" = uninstall ]; then
     rm -f "$bindir/djr_a6_autotune"; note "removed $bindir/djr_a6_autotune"
   fi
   rm -f "$appdir/djr_a6_autotune.desktop" "$icondir/djr_a6_autotune.svg"
+  for d in "$(xdg-user-dir DESKTOP 2>/dev/null || true)" "$HOME/Desktop"; do
+    [ -n "$d" ] && rm -f "$d/djr_a6_autotune.desktop"
+  done
   if [ -d "$prefix" ] && [ -e "$prefix/.djr_a6_autotune-install" ]; then
     rm -rf "$prefix"; note "removed $prefix"
   elif [ -d "$prefix" ]; then
@@ -252,23 +255,40 @@ note "command: $bindir/djr_a6_autotune"
 
 mkdir -p "$appdir" "$icondir"
 install -m 644 "$here/djr_a6_autotune.svg" "$icondir/djr_a6_autotune.svg"
-# Without pywebview the UI opens in the browser and the server needs a visible
-# home, so the menu entry runs in a terminal (Ctrl+C or close it to quit).
-terminal=true; [ "$window" -eq 1 ] && terminal=false
+# No terminal: the app has its own Quit button, and starting it a second time
+# only opens the page of the one already running. What it prints goes to a log.
+logdir=${XDG_STATE_HOME:-$HOME/.local/state}/djr_a6_autotune
+mkdir -p "$logdir"
 cat > "$appdir/djr_a6_autotune.desktop" <<DESKTOP
 [Desktop Entry]
+Version=1.0
 Type=Application
 Name=DJR A6 Autotune
 GenericName=Servo tuning
 Comment=EtherCAT servo tuning for CiA402 drives
-Exec=$venv/bin/djr_a6_autotune
-Icon=djr_a6_autotune
-Terminal=$terminal
+Exec=sh -c 'exec "$venv/bin/djr_a6_autotune" >> "$logdir/app.log" 2>&1'
+Icon=$icondir/djr_a6_autotune.svg
+Terminal=false
 Categories=Development;Engineering;Electronics;
 Keywords=servo;ethercat;cia402;tuning;cnc;
 DESKTOP
 if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$appdir" >/dev/null 2>&1 || true; fi
-note "menu entry: DJR A6 Autotune"
+note "menu entry: DJR A6 Autotune (log: $logdir/app.log)"
+
+# Desktop shortcut, when there is a Desktop folder. DJR_A6_AUTOTUNE_DESKTOP_ICON=0 skips it.
+deskdir=""
+if command -v xdg-user-dir >/dev/null 2>&1; then deskdir=$(xdg-user-dir DESKTOP 2>/dev/null || true); fi
+[ -n "$deskdir" ] && [ "$deskdir" != "$HOME" ] || deskdir=$HOME/Desktop
+if [ "${DJR_A6_AUTOTUNE_DESKTOP_ICON:-1}" != 0 ] && [ -d "$deskdir" ]; then
+  shortcut=$deskdir/djr_a6_autotune.desktop
+  install -m 755 "$appdir/djr_a6_autotune.desktop" "$shortcut"
+  # Desktops ask "trust this launcher?" unless it is marked: GNOME and XFCE each have their own mark.
+  if command -v gio >/dev/null 2>&1; then
+    gio set "$shortcut" metadata::trusted true >/dev/null 2>&1 || true
+    gio set -t string "$shortcut" metadata::xfce-exe-checksum "$(sha256sum "$shortcut" | awk '{print $1}')" >/dev/null 2>&1 || true
+  fi
+  note "desktop shortcut: $shortcut"
+fi
 
 # ---------------------------------------------------------------- done
 say "Installed"

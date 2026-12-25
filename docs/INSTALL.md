@@ -93,7 +93,7 @@ says which one and stops. It takes about a minute and does this:
 | A Python environment with its own copy of the interpreter | `~/.local/lib/djr_a6_autotune/venv` |
 | The real-time core, built and self-tested on simulated drives | `~/.local/lib/djr_a6_autotune/build` (log: `build.log` next to it) |
 | The `djr_a6_autotune` command | `~/.local/bin/djr_a6_autotune` |
-| A menu entry and icon (it opens a terminal that stays open while the app runs, unless you used `--window`) | `~/.local/share/applications/djr_a6_autotune.desktop` |
+| A menu entry, an icon and a **desktop shortcut** (no terminal: the app has a Quit button, and starting it again only opens the page of the one already running; its output goes to `~/.local/state/djr_a6_autotune/app.log`) | `~/.local/share/applications/djr_a6_autotune.desktop` |
 
 Options:
 
