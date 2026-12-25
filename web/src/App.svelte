@@ -285,19 +285,19 @@
     flex: none; width: 200px; border: 0; border-left: 6px solid var(--amber-fill);
     background: var(--stop); color: #fff; cursor: pointer;
     display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto;
-    align-content: center; justify-content: center; column-gap: 12px; row-gap: 0;
-    font-weight: 700; letter-spacing: 0.04em;
+    align-content: center; justify-content: center; column-gap: 12px; row-gap: 3px;
+    font-weight: 700; letter-spacing: 0.04em; overflow: hidden;
   }
-  .stop .stop-main { font-size: 30px; line-height: 1; grid-row: 1; grid-column: 1; }
-  .stop .stop-sub { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.9; grid-row: 2; grid-column: 1; }
+  .stop .stop-main { font-size: 26px; line-height: 1; grid-row: 1; grid-column: 1; }
+  .stop .stop-sub { font-size: 11px; line-height: 1; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.9; white-space: nowrap; grid-row: 2; grid-column: 1; }
   .stop kbd { grid-row: 1 / span 2; grid-column: 2; align-self: center; }
   .stop:hover { background: var(--stop-deep); }
   .stop:active { background: #7d150d; }
   .stop:focus-visible { box-shadow: inset 0 0 0 3px #fff; border-radius: 0; }
   .stop kbd { font: 400 12px var(--num); border: 1px solid rgba(255, 255, 255, 0.6); border-radius: 2px; padding: 2px 5px; }
-  .stop.idle { background: var(--panel-raised); color: var(--stop-deep); border-left: 1px solid var(--edge); box-shadow: inset 0 -4px 0 var(--stop); }
-  .stop.idle kbd { border-color: var(--stop-deep); }
-  .stop.idle:hover { background: var(--red-wash); }
+  /* Always a filled red stop button, connected or not (Jon, 2026-12-24). */
+  .stop.idle { background: var(--stop-deep); }
+  .stop.idle:hover { background: #7d150d; }
 
   .banner { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 24px; font-size: 16px; }
   .banner .spacer { flex: 1; }
@@ -322,8 +322,8 @@
     .tools a { padding: 0 7px; font-size: 14.5px; }
     .bus { padding: 0 10px; gap: 7px; }
     .stop { width: 132px; column-gap: 8px; }
-    .stop .stop-main { font-size: 24px; }
-    .stop .stop-sub { font-size: 10px; letter-spacing: 0.04em; white-space: nowrap; }
+    .stop .stop-main { font-size: 22px; }
+    .stop .stop-sub { font-size: 9.5px; letter-spacing: 0.04em; }
   }
   /* Narrow windows: the name gives way first, then the key hint. */
   @media (max-width: 1240px) {
