@@ -193,11 +193,15 @@
   });
 
   const showDrive = $derived.by(() => { live.axisNames; return live.axes.some((a) => a.profile_name); });
+  // Position step (issue #13): every chosen axis must be armed with its zero
+  // set since that arm, so the app never assumes where the machine is.
+  const noZero = $derived.by(() => { live.status; return cfg.axes.filter((n) => !live.axis(n)?.zero_set); });
   const blocker = $derived(
     !live.connected ? 'Not connected.'
       : live.stopLatched ? 'Stop latched. Clear only after checking the machine.'
       : !live.axes.some((a) => a.tunable !== false) ? 'No drive with a gain map. Jog and monitor only.'
       : !cfg.axes.length ? 'No axis selected.'
+      : noZero.length ? `Set zero on Position first: ${noZero.join(', ')}. Jog to a spot with room on both sides, then Set zero here.`
       : together && cPlanError ? cPlanError
       : '',
   );
@@ -473,7 +477,7 @@
               </div>
             {/each}
           </div>
-          <p class="small muted">Zero = axis position at Start. Near an end stop: <a href="#/jog">jog</a> clear first.</p>
+          <p class="small muted">Zero = where you set it on <a href="#/jog">Position</a>. An axis without a zero set cannot start.</p>
           {#if cfg.axes.length > 1}
             <div class="how">
               <div class="seg" role="group" aria-label="Several axes">

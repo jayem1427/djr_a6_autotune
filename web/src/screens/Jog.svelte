@@ -134,8 +134,8 @@
 
 <div class="page">
   <div class="page-head">
-    <h1>Jog</h1>
-    <p>Arm: drive on, present position = zero.</p>
+    <h1>Position</h1>
+    <p>For each axis you will tune: arm it, hold-jog it to a spot with room on both sides, then <strong>Set zero here</strong>. Tune moves within the window around that zero, and waits until it is set.</p>
   </div>
 
   {#if !live.connected}
@@ -215,8 +215,9 @@
             {#if a.armed}
               <div class="recenter">
                 <button class="btn sm" onclick={() => recenter(a)} disabled={a.busy || blocked || pending[a.name]}
-                  title="Make this spot the new zero and centre the travel window here, without switching the drive off">Set window here</button>
-                <span class="small muted">Window {num(a.travel[0], 0)} to +{num(a.travel[1], 0)} {unitLabel(u)} around zero. At an edge, set it here to go further.</span>
+                  title="Make this spot the zero for tuning and centre the travel window here, without switching the drive off">Set zero here</button>
+                {#if a.zero_set}<span class="tag ok">zero set</span>{:else}<span class="tag">zero not set</span>{/if}
+                <span class="small muted">Window {num(a.travel[0], 0)} to +{num(a.travel[1], 0)} {unitLabel(u)} around zero. At an edge, set zero there to go further.</span>
               </div>
             {/if}
             {#if warns[a.name] && a.armed}

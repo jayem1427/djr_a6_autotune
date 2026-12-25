@@ -431,6 +431,7 @@ class _AxisRuntime:
     limits: Dict[str, bool] = field(default_factory=lambda: {"neg": False, "pos": False})
     job: Any = None  # PlayHandle of a jog in flight
     hold_until: float = 0.0  # hold-to-move jog: lease end (monotonic), 0 = not a held jog
+    zero_set: bool = False  # zero (and travel window) set by the user since the last arm (Position step)
     writing: bool = False  # a parameter write is cycling the enable
     # ganged axis: the second drive's origin and display zero (counts)
     follower_origin_counts: Optional[float] = None
@@ -1216,6 +1217,7 @@ class AutotuneService:
                     "fault": a.fault,
                     "pos": round((a.pos_counts - zero) * k, 6),
                     "origin": 0.0 if rt.armed else None,
+                    "zero_set": bool(rt.armed and rt.zero_set),
                     "cmd": round((a.cmd_counts - zero) * k, 6),
                     "vel": round(a.vel_counts_s * k, 5),
                     "torque_pct": round(float(rt.profile.torque_pct(a.torque_raw)) * sign, 2),
@@ -1594,6 +1596,7 @@ class AutotuneService:
             self._forget_origin(rt)
             raise ServiceError(f"axis {axis} was switched off while arming and is not armed")
         rt.armed = True
+        rt.zero_set = False  # Position step: the user still has to set zero here
         limits = self._limit_state(setup, a, {x.position: x for x in self._bus.snapshot().axes})
         if limits["neg"] or limits["pos"]:
             self._log(
@@ -1822,7 +1825,8 @@ class AutotuneService:
             raise ServiceError(f"axis {axis} is moving")
         self._arm_setup_limits(setup, rt, bus)
         rt.armed = True
-        self._log("info", line(axis, "travel window moved", "origin at current position"))
+        rt.zero_set = True
+        self._log("info", line(axis, "zero set", "origin at current position, travel window centred here"))
 
     def stop_jog(self, axis: str) -> None:
         """Ramp down the jog in flight on ``axis``, if there is one. The drive

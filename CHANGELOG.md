@@ -14,7 +14,8 @@ emulator only.
 - Measure-only two-axis interpolation run.
 - Ringing and Clean marks on a step, and re-tune below it.
 - Debian package with a capability launcher and a first-run system check.
-- Hold-to-move jog (default) and **Set window here** on Jog; step choices cut to 0.1 and 1.
+- Hold-to-move jog (default) and **Set zero here**; step choices cut to 0.1 and 1.
+- **Position** is step 2 between Machine and Tune: jog each axis to a safe spot and set zero there. Tune refuses an axis until its zero is set since the last arm.
 
 ### Changed
 

@@ -11,13 +11,15 @@
   import Runs from './screens/Runs.svelte';
   import Compare from './screens/Compare.svelte';
 
-  // The two steps are the first-time path, in order. The tools stand apart.
-  // Machine finds the drives and, once connected, asks for the few values per axis.
+  // The three steps are the first-time path, in order. The tools stand apart.
+  // Machine finds the drives and asks for the scale; Position jogs each axis to
+  // a safe spot and sets zero there (the app does not assume the machine starts
+  // somewhere safe, issue #13); Tune runs from that zero.
   const ROUTES = [
     { id: 'setup', label: 'Machine', view: Setup, step: 1 },
-    { id: 'tune', label: 'Tune', view: Tune, step: 2 },
+    { id: 'jog', label: 'Position', view: Jog, step: 2 },
+    { id: 'tune', label: 'Tune', view: Tune, step: 3 },
     { id: 'compare', label: 'Compare', view: Compare, step: 0 },
-    { id: 'jog', label: 'Jog', view: Jog, step: 0 },
     { id: 'params', label: 'Drive parameters', view: Params, step: 0 },
     { id: 'limits', label: 'Limits', view: Limits, step: 0 },
     { id: 'runs', label: 'History', view: Runs, step: 0 },
@@ -25,7 +27,9 @@
   const STEPS = ROUTES.filter((r) => r.step);
   const TOOLS = ROUTES.filter((r) => !r.step);
   const done = (id: string) =>
-    id === 'setup' ? live.connected && progress.setupSaved : id === 'tune' ? !!live.tuneDone : false;
+    id === 'setup' ? live.connected && progress.setupSaved
+      : id === 'jog' ? live.axes.some((a) => a.zero_set)
+      : id === 'tune' ? !!live.tuneDone : false;
 
   const parse = () => {
     let [id, arg] = location.hash.replace(/^#\/?/, '').split('/');

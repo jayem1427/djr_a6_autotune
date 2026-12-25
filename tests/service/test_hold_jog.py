@@ -97,3 +97,17 @@ def test_set_window_here_is_refused_while_moving_or_stopped(harness):
     h.svc.stop()
     with pytest.raises(ServiceError):
         h.svc.recenter("X")
+
+
+def test_zero_is_not_set_by_arming_only_by_set_zero_here(harness):
+    """Tune waits for it (Position step): arming alone does not say where the
+    machine is."""
+    h = harness().connect()
+    h.svc.arm("X")
+    assert h.axis("X")["zero_set"] is False
+    h.svc.recenter("X")
+    assert h.axis("X")["zero_set"] is True
+    h.svc.disarm("X")
+    assert h.axis("X")["zero_set"] is False
+    h.svc.arm("X")
+    assert h.axis("X")["zero_set"] is False

@@ -366,6 +366,7 @@ class _Axis:
         self.target: Optional[float] = None
         self.speed = 0.0
         self.hold_until = 0.0  # hold-to-move jog lease (monotonic), 0 = not held
+        self.zero_set = False  # as service: set zero since the last arm
         self.vel = 0.0
         self.di = [False] * 5
         self.forced_di = [False] * 5
@@ -559,6 +560,7 @@ class DemoService:
                     "enabled": ax.armed, "fault": ax.fault,
                     "pos": round(ax.pos + (float(self._rng.normal(0, noise * 0.5)) if ax.armed else 0.0), 5),
                     "origin": round(ax.origin, 5), "cmd": round(ax.cmd, 5), "vel": round(ax.vel, 4),
+                    "zero_set": bool(ax.armed and ax.zero_set),
                     "torque_pct": round(torque, 2), "ferr": round(ferr, 6),
                     "di": list(ax.di), "limits": dict(ax.limits),
                     "travel": [-s.travel_neg, s.travel_pos], "busy": ax.busy, "error": ax.error,
@@ -660,6 +662,7 @@ class DemoService:
             if ax.fault:
                 raise RuntimeError(f"{axis} drive is in fault")
             ax.armed = True
+            ax.zero_set = False
             ax.origin = ax.pos
             ax.cmd = ax.pos
             ax.error = ""
@@ -730,7 +733,8 @@ class DemoService:
             if self._stop_latched:
                 raise RuntimeError(f"Stop is latched ({self._stop_reason}). Clear it first.")
             ax.origin = ax.cmd
-        self._log("info", line(axis, "travel window moved", "origin at current position"))
+            ax.zero_set = True
+        self._log("info", line(axis, "zero set", "origin at current position, travel window centred here"))
 
     def stop_jog(self, axis: str) -> None:
         with self._lock:

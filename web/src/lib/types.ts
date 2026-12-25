@@ -42,6 +42,7 @@ export interface AxisState {
   pos: number; origin: number; cmd: number; vel: number; torque_pct: number; ferr: number;
   di: boolean[]; limits: { neg: boolean; pos: boolean }; travel: [number, number];
   busy: boolean; error: string; unit?: Unit;
+  zero_set?: boolean; // zero set on Position since the last arm (Tune waits for it)
   // Sent by the real service; the UI copes without them.
   profile_id?: string; profile_name?: string; tunable?: boolean; di_labels?: string[];
   gang?: GangState | null;
