@@ -129,12 +129,15 @@ To see real tuning runs instead of simulated ones, run
 | ![Drive parameters](docs/screenshots/06-params-1366.png) | **Drive parameters.** Read and edit the gains by hand. Every write is preceded by a full backup, and any backup can be restored. |
 | ![History](docs/screenshots/12-runs-1366.png) | **History.** Every tuning run is kept: each step, its trace and spectrum, and the verdict. |
 
-The same engine runs without the UI:
+**Command line and Claude.** With the app running, a terminal, a script or
+Claude can read runs, mark the step that rang and put a re-tune on the Tune
+screen. Nothing there starts motion: the person at the machine presses Start.
+Text by default, `--json` for programs. [docs/CLI.md](docs/CLI.md), [docs/MCP.md](docs/MCP.md)
 
 ```sh
-djr_a6_autotune scan enp3s0
-djr_a6_autotune tune --axis X --axis Y --simultaneous --profile conservative
-djr_a6_autotune tune --axis Z --dry-run          # measure only, write nothing
+djr_a6_autotune runs list --axis Y
+djr_a6_autotune marks add 20261226-101500 Y 12      # step 12 rang
+djr_a6_autotune propose retune Y 20261226-101500    # waits on the Tune screen
 ```
 
 ## How it keeps the machine safe
@@ -264,6 +267,7 @@ other's tuning ([docs/LINUXCNC.md](docs/LINUXCNC.md)).
 - [docs/COMPARE.md](docs/COMPARE.md): A/B testing a tuned machine, reading the result, where candidates come from, adding a tuning algorithm
 - [docs/QUESTIONS.md](docs/QUESTIONS.md): questions from the first mill sessions and the answers (handover, crash detection, ringing, engines, inertia, presets, travel)
 - [docs/RIGIDITY.md](docs/RIGIDITY.md): what each of the A6-EC's rigidity levels sets (measured), and the developer tool that reads it out without moving anything
+- [docs/CLI.md](docs/CLI.md) and [docs/MCP.md](docs/MCP.md): reading runs, marking steps and proposing a re-tune from a terminal, a script or Claude. No motion
 - [docs/LINUXCNC.md](docs/LINUXCNC.md): when to use the app, what it needs first, and how it and a LinuxCNC config keep out of each other's way
 - [docs/INSTALL.md](docs/INSTALL.md): installing, updating, removing, Windows, troubleshooting
 - [docs/PERMISSIONS.md](docs/PERMISSIONS.md): what real hardware needs from the operating system, and why

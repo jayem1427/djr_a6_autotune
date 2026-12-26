@@ -161,6 +161,6 @@ more than vendor + product (return 0 for "not mine", a higher score wins).
 3. In the app: open Parameters, compare every value with the drive's own
    display. Change one harmless value by one step, read it back, restore the
    backup.
-4. Run a **dry run** first (`djr_a6_autotune tune --axis X --dry-run`): it measures
+4. Run a **dry run** first (in the app: Tune, tick Dry run): it measures
    the baseline and writes nothing.
 5. Then tune with the `conservative` profile and a short stroke.

@@ -6,6 +6,10 @@ write to a drive. A person at the machine starts every run, in the app.
 
 Not yet tried on a real machine. Everything here is tested on the simulator.
 
+The same calls work from a terminal: [CLI.md](CLI.md). Each tool here is one
+call on the client the command line uses (`djr_a6_autotune/client.py`), with
+the same route list and the same results.
+
 ## Set up
 
 Install the optional MCP SDK (version 2) next to the app:
@@ -64,8 +68,8 @@ the STOP key.
 ## What a proposal can and cannot do
 
 - Starting it needs the app page's session token and the at-the-machine tick.
-  The MCP server has neither. The app also refuses any MCP request outside the
-  tools' own routes, with or without a token.
+  The MCP server has neither. The app also refuses any MCP or CLI request
+  outside the shared client routes (`CLIENT_ROUTES`), with or without a token.
 - The tick is never set for you. It clears when a proposal appears.
 - One proposal at a time. It never changes once made, and Claude cannot
   withdraw or replace it: press Refuse.

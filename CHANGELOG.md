@@ -10,6 +10,15 @@ emulator only.
 
 ### Added
 
+- **Command line for the running app** (issue #14, 2026-12-26): `status`,
+  `runs list|show|step`, `params`, `backups`, `preview`, `marks list|add|rm`,
+  `limits`, `propose retune|restore`, `proposal`, `stop`. Text by default,
+  `--json` for programs; exit codes 0 / 1 refused / 2 usage / 3 app not
+  running. The same powers as MCP: read, mark, propose, stop. docs/CLI.md.
+- The CLI and the MCP server share one client and one route list
+  (`client.py`, `CLIENT_ROUTES`). The app names `CLI` or `MCP` in its log,
+  on marks, on proposals and on a run started from one.
+
 - **Tune, rebuilt around positioning** (issue #13, 2026-12-25): one line per
   axis (tick, state, position) and one pendant-style position panel for the
   axis picked: Arm, hold − / + (or the left / right arrow keys), jog mode and
@@ -52,6 +61,10 @@ emulator only.
 
 ### Changed
 
+- `djr_a6_autotune tune` runs on the simulated machine only. On real drives it
+  is refused before the bus opens (tune in the app, or `propose retune`), and
+  `--yes`, which skipped the only confirmation, is gone. `scan` is refused
+  while the app runs.
 - STOP is always a filled red button; its second line no longer clips.
 - Machine asks per axis only drive, letter, linear or rotary, scale and
   Vertical. The tuning window moved to Tune (and to the row's More).
