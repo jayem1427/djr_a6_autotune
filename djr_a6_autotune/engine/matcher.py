@@ -135,6 +135,7 @@ class Matcher:
         self._log = log or (lambda s: None)
         self.original: List[Dict[str, float]] = []
         self.gains: List[Dict[str, float]] = []
+        self.touched: List[set] = [set(), set()]  # roles written at least once, per axis
         self.trials: List[Trial] = []
         self.baseline: List[Dict[str, Any]] = []
         self.tau_noise = TAU_NOISE_FLOOR_S
@@ -161,6 +162,10 @@ class Matcher:
         return min(max(value, lo), hi)
 
     def _put(self, i: int, role: str, value: float) -> float:
+        # Recorded before the write: a write that lands and then raises (the
+        # drive did not come back on, or did not settle) must still be undone.
+        self.gains[i][role] = value
+        self.touched[i].add(role)
         stored = self._write(i, {role: value})
         v = float(stored.get(role, value))
         self.gains[i][role] = v
@@ -171,14 +176,14 @@ class Matcher:
         self._check_cancel()
         name = self.names[i]
         old = float(self.gains[i][role])
-        value = self._clamp(i, role, value)
+        value = min(self._clamp(i, role, value), old)  # never raises a gain
         if abs(value - old) <= 1e-9 * max(1.0, abs(old)):
             return cur
         new = self._put(i, role, value)
         self._say(f"{step}: {name} {role} {old:g} -> {new:g}")
         m = self._measure(f"{step} {name}")
         before_mm, after_mm = abs(_mismatch(cur)), abs(_mismatch(m))
-        better = after_mm < before_mm - NOISE_MULT * self.tau_noise * 0.5
+        better = after_mm < before_mm - NOISE_MULT * self.tau_noise
         worse_rms = float(m["circle_rms"]) > float(cur["circle_rms"]) + NOISE_MULT * self.rms_noise
         kept = better and not worse_rms
         why = (
@@ -234,6 +239,13 @@ class Matcher:
             d = _mismatch(cur)
             return (0, 1) if d < 0 else (1, 0)
 
+        # Only the axis that leads at the start is ever changed. If a step
+        # takes it past the other, matching stops there.
+        lead = fast_slow()[0]
+
+        def still_leading() -> bool:
+            return fast_slow()[0] == lead
+
         # 1. speed FF filter: the faster axis takes the slower one's cutoff.
         f, s = fast_slow()
         gf, gs = self.gains[f], self.gains[s]
@@ -243,7 +255,7 @@ class Matcher:
             cur = self._try("filter", f, "speed_ff_filter_hz", float(gs["speed_ff_filter_hz"]), cur)
 
         # 2. speed FF % on the faster axis, model first, then secant.
-        if abs(_mismatch(cur)) > NOISE_MULT * self.tau_noise:
+        if abs(_mismatch(cur)) > NOISE_MULT * self.tau_noise and still_leading():
             f, s = fast_slow()
             if ff_on(self.gains[f]) and self._writable(f, "speed_ff_pct"):
                 prev: Optional[tuple] = None  # (ff, mismatch) of the last point
@@ -271,7 +283,7 @@ class Matcher:
                         break
 
         # 3. position gain on the faster axis.
-        if abs(_mismatch(cur)) > NOISE_MULT * self.tau_noise:
+        if abs(_mismatch(cur)) > NOISE_MULT * self.tau_noise and still_leading():
             f, s = fast_slow()
             if self._writable(f, "pos_gain_rad_s"):
                 start_kp = float(self.gains[f].get("pos_gain_rad_s") or 0.0)
@@ -282,7 +294,8 @@ class Matcher:
                     target = model_kp_for(self.gains[f], gap)
                     if target is None:
                         break
-                    target = max(target, KP_MIN_SHARE * start_kp)
+                    # at most halved per write, never below KP_MIN_SHARE of the start
+                    target = max(target, KP_MIN_SHARE * start_kp, 0.5 * float(self.gains[f]["pos_gain_rad_s"]))
                     n_before = len(self.trials)
                     cur = self._try("kp", f, "pos_gain_rad_s", target, cur)
                     if len(self.trials) == n_before or not self.trials[-1].kept or fast_slow()[0] != f:

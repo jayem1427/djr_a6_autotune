@@ -1285,16 +1285,24 @@ class DemoService:
                     writable=lambda i, role: role in self.DEMO_ROLE_KEYS, cancel=self._cancel,
                     log=lambda m: emit({"type": "log", "level": "info", "message": line(pair_name, "match", m)}),
                 )
-                try:
-                    match = matcher.run()
-                except matcher_mod.MatchCancelled:
+                def put_back() -> None:
                     with self._lock:
                         for n in req.axes:
                             self._params[n].update({k: start[n][k] for k in self.DEMO_ROLE_KEYS.values()})
+
+                try:
+                    match = matcher.run()
+                except matcher_mod.MatchCancelled:
+                    put_back()
                     raise
                 status = "improved" if match["status"] == "matched" else "no_change"
                 if match["changes"]:
-                    after = [play(m, "after", "verify") for m in scored_moves]
+                    try:
+                        after = [play(m, "after", "verify") for m in scored_moves]
+                    except matcher_mod.MatchCancelled:
+                        put_back()
+                        match = dict(match, status="cancelled", restored="starting gains written back")
+                        raise
                     after_report = contour.contour_report(after, axes=list(req.axes))
                     after_report["summary"] = [x for x in after_report["summary"]
                                                if x != "Nothing was written to a drive."]

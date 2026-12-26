@@ -310,3 +310,29 @@ def test_match_option_must_be_a_bool(svc):
     svc.arm("Y")
     with pytest.raises(BadRequest):
         svc.start_tune(TuneRequest(axes=["X", "Y"], mode="interpolation", options={"match": "yes"}))
+
+
+def test_a_write_that_fails_after_landing_is_put_back(svc, monkeypatch):
+    from djr_a6_autotune.engine import io as io_mod
+
+    kx, ky = _keys(svc, "X"), _keys(svc, "Y")
+    svc.write_params("X", {kx["pos_gain_rad_s"]: 120.0, kx["speed_ff_pct"]: 0.0})
+    svc.write_params("Y", {ky["pos_gain_rad_s"]: 40.0, ky["speed_ff_pct"]: 0.0})
+    start = {a: _gains(svc, a) for a in ("X", "Y")}
+    svc.arm("X")
+    svc.arm("Y")
+    real = io_mod.StandaloneTuneIO.write_params
+    calls = {"n": 0}
+
+    def flaky(self, values):
+        out = real(self, values)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise io_mod.ReenableError("did not settle", {"written": list(values)})
+        return out
+
+    monkeypatch.setattr(io_mod.StandaloneTuneIO, "write_params", flaky)
+    run = _run(svc, options=MATCH)
+    assert run["status"] == "failed"
+    for a in ("X", "Y"):
+        assert _gains(svc, a) == start[a]

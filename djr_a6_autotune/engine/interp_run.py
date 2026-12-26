@@ -262,7 +262,9 @@ class InterpolationRun:
         feed_cap: Optional[float] = None,
         gains: Optional[GainAccess] = None,
         log: Optional[Callable[[str], None]] = None,
+        feed_cap_fn: Optional[Callable[[], Optional[float]]] = None,
     ) -> None:
+        self.feed_cap_fn = feed_cap_fn
         self.feed_cap = feed_cap
         self.bus = bus
         self.pair = list(pair)
@@ -431,9 +433,10 @@ class InterpolationRun:
 
                 def write(i: int, values: Dict[str, float]) -> Dict[str, float]:
                     try:
-                        return g.write(i, values)
+                        stored = g.write(i, values)
                     finally:
                         self._restart_points()
+                    return stored
 
                 matcher = matcher_mod.Matcher(
                     [p.setup.name for p in self.pair], self._measure_set, g.read, write,
@@ -448,7 +451,15 @@ class InterpolationRun:
                 if match["changes"]:
                     self._phase = "after"
                     after = []
-                    for move in self._scored():
+                    verify = self._scored()
+                    if self.feed_cap_fn is not None:
+                        # Lower gains trail further: the feed cap again, on the gains now on the drives.
+                        cap = self.feed_cap_fn()
+                        if cap is not None and (self.feed_cap is None or cap < self.feed_cap):
+                            self.feed_cap = cap
+                            self.plan = make_plan(self.pair, self.cycle_us, self.options, cap)
+                            verify = self._scored()
+                    for move in verify:
                         r = self._play(move, "verify")
                         self.results.append(r)
                         self._emit(r)
@@ -465,10 +476,12 @@ class InterpolationRun:
             status = "failed"
             error = str(exc) if isinstance(exc, RuntimeError) else f"{type(exc).__name__}: {exc}"
         restored = None
-        if status in ("failed", "cancelled") and matcher is not None and matcher.gains:
+        if status in ("failed", "cancelled") and matcher is not None and any(matcher.touched):
             restored = self._restore(matcher)
             if restored:  # a write-back failed: that is the line to read first
                 error = restored + (f" ({error})" if error else "")
+            if match is not None:  # the verify pass stopped: the drives hold the starting gains again
+                match = dict(match, status=status, restored=restored or "starting gains written back")
         before = [r for r in self.results if r.get("scored") and r.get("phase") == "before"]
         report = contour.contour_report(before, axes=[p.setup.name for p in self.pair]) if before else None
         if match is not None and report is not None:
@@ -492,8 +505,8 @@ class InterpolationRun:
         """Write the starting gains back to every axis that changed. Returns a note on failure."""
         bad = []
         for i, name in enumerate(matcher.names):
-            changed = {r: v for r, v in matcher.original[i].items()
-                       if r in matcher.gains[i] and abs(float(matcher.gains[i][r]) - float(v)) > 1e-9}
+            # every role ever written, whatever the record says it holds now
+            changed = {r: float(matcher.original[i][r]) for r in matcher.touched[i] if r in matcher.original[i]}
             if not changed:
                 continue
             try:

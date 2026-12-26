@@ -621,16 +621,23 @@ feed). Then, on the test-feed set (both diagonals, both circle directions):
 | 3 | C01.00 position gain | model: Kp that adds Δtau; only when FF is off or below 100 %; never below ¼ of the start (up to 3 writes) | same |
 | Verify | none | the whole scored plan again | gives the "after" report |
 
-A step that is not kept is written back at once. Matching stops as soon as
-the lag difference is inside 2 × the noise bar, or when the leading axis
-changes (it went past).
+A step is kept only if the lag difference drops by more than 2 × the noise
+bar; otherwise it is written back at once. A value is never clamped upward
+(a drive limit above the current value means no write). Only the axis that
+leads at the start is ever changed; matching stops as soon as the lag
+difference is inside 2 × the noise bar, or when that axis stops leading (it
+went past). The position gain is at most halved per write. Before the verify
+pass the feed cap is worked out again on the lowered gains and the plan
+rebuilt if it drops.
 
 **Writes.** Each axis gets a backup before its first write. Every write is
 one log line (drive, code, object, old → new). An A6 needs the drive off for
 a gain write, so the axis is switched off and on and must settle before the
 next move; the moves then start from where it settled. A failed or cancelled
-run writes the starting values back to both drives; if that fails, the run's
-error says so first.
+run, the verify pass included, writes the starting values back for every
+parameter it ever wrote, also one whose write landed and then raised (the
+drive did not come back on or did not settle). If that fails, the run's error
+says so first, the screen says so, and Restore previous gains is offered.
 
 **Not touched:** speed gain, integral time, torque filter, notches, inertia
 ratio, torque feedforward. They set each axis' stability.

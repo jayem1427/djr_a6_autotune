@@ -149,9 +149,10 @@
     const out = Object.entries<any>(f.summary)
       .filter(([, v]) => v?.backup_before && (v.status === 'improved' || v.status === 'margin_limited'))
       .map(([k, v]) => [k, v.backup_before] as [string, string]);
-    // circle runs that matched: one backup per drive written
+    // circle runs: one backup per drive written. Offered after a failed run
+    // too, in case writing the starting gains back did not work.
     for (const v of Object.values<any>(f.summary)) {
-      if (v?.status === 'improved' && v?.backups) out.push(...Object.entries<string>(v.backups));
+      if (v?.backups) out.push(...Object.entries<string>(v.backups));
     }
     return out;
   });
@@ -329,6 +330,7 @@
           <p class="now">
             {#if undone === run.runId}Previous gains on the drives.
             {:else if runMatch && run.finished?.status === 'improved'}Matched gains stored on the drives. Backup first.
+            {:else if runMatch && /NOT restored/.test(run.finished?.error ?? '')}<strong>Starting gains not restored on every drive.</strong> Restore previous gains, then check Drive parameters.
             {:else if runMatch && (run.finished?.status === 'cancelled' || run.finished?.status === 'failed')}Starting gains on the drives.
             {:else if run.finished?.status === 'dry_run' || runContour}Nothing written to the drives.
             {:else if run.finished?.status === 'cancelled' || run.finished?.status === 'failed'}Original gains on the drives.

@@ -3131,6 +3131,7 @@ class AutotuneService:
                     feed_cap=self._lag_feed_cap(req.axes, req.options),
                     gains=self._match_gains(req.axes, state, pair_name, backups) if matching else None,
                     log=lambda m: self._log_run(state, "info", line(pair_name, "match", m)),
+                    feed_cap_fn=(lambda: self._lag_feed_cap(req.axes, req.options)) if matching else None,
                 )
                 out = runner.run()
             except Exception as exc:  # noqa: BLE001 - never lose a run to a bug

@@ -134,6 +134,9 @@
     </div>
 
     {#if changes.length}
+      {#if match && (match.status === 'failed' || match.status === 'cancelled')}
+        <p class="small muted">Written during the run, then put back: {match.restored ?? 'starting gains written back'}.</p>
+      {/if}
       <table class="data" aria-label="Parameters written">
         <thead><tr><th>Drive</th><th>Parameter</th><th class="r">Before</th><th class="r">After</th></tr></thead>
         <tbody>

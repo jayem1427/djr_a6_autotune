@@ -154,3 +154,37 @@ def test_noise_bar_from_the_baseline_spread():
     out = m.matcher().run()
     assert out["noise"]["tau_s"] == pytest.approx(0.0008, rel=1e-6)
     assert out["status"] == "already_matched"
+
+
+def test_a_write_that_lands_and_then_raises_is_on_record():
+    a = {**FF100, "speed_ff_filter_hz": 1250.0}
+    b = {**FF100, "pos_gain_rad_s": 90.0, "speed_ff_filter_hz": 318.0}
+    m = Model(a, b)
+
+    def write(i, values):
+        m.write(i, values)  # lands on the drive
+        raise RuntimeError("did not settle after re-enable")
+
+    mt = M.Matcher(["X", "Y"], m.measure, m.read, write)
+    with pytest.raises(RuntimeError):
+        mt.run()
+    assert "speed_ff_filter_hz" in mt.touched[0]  # so the caller writes the start value back
+    assert mt.original[0]["speed_ff_filter_hz"] == 1250.0
+
+
+def test_a_limit_above_the_current_value_never_raises_a_gain():
+    a = {**FF100, "speed_ff_filter_hz": 1250.0}
+    b = {**FF100, "pos_gain_rad_s": 90.0, "speed_ff_filter_hz": 318.0}
+    m = Model(a, b)
+    # pretend the leading drive cannot go below 2000 Hz
+    out = m.matcher(limits=lambda i, role: (2000.0, 16000.0) if role == "speed_ff_filter_hz" else (0.0, 2000.0)).run()
+    assert m.g[0]["speed_ff_filter_hz"] == 1250.0
+    assert "speed_ff_filter_hz" not in out["changes"].get("X", {})
+
+
+def test_only_the_leading_axis_is_changed():
+    a = {"speed_ff_source": 1, "speed_ff_pct": 90.0, "pos_gain_rad_s": 300.0, "speed_ff_filter_hz": 318.0}
+    b = {"speed_ff_source": 1, "speed_ff_pct": 90.0, "pos_gain_rad_s": 100.0, "speed_ff_filter_hz": 318.0}
+    m = Model(a, b)
+    m.matcher().run()
+    assert all(i == 0 for i, _ in m.writes)
