@@ -135,7 +135,7 @@ async function main() {
       await sleep(500);
       const pick = (group, value) => page.getByRole('group', { name: group }).getByRole('button', { name: value, exact: true }).click();
       await pick('X jog mode', '1 mm');
-      await pick('X jog speed, mm per second', '20');
+      await pick('X jog speed', 'Fast');
       await pick('Y jog mode', '1 mm');
       await page.getByRole('button', { name: 'Jog X positive by 1 mm' }).click();
       await sleep(800);

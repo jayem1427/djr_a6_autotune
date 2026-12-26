@@ -217,10 +217,11 @@ that it does not drop on disarm. Stop here if it does.
 One axis at a time, A first.
 
 1. On Tune, click the axis in the list, Arm it in the panel under the list,
-   pick 0.1 mm and speed 1, and jog away from the nearest end. Each axis has
-   its own jog mode and speed (Hold and 5 to start; 1, 5 or 20 units/s). The
-   fastest jog is a quarter of the axis maximum. Hold (the default) moves
-   while the button or the left / right arrow key is held. **Pass:** it moves the right distance in the right direction, and the
+   pick 0.1 mm and Slow, and jog away from the nearest end with the arrow
+   buttons. Each axis has its own jog mode and speed (Hold and Slow to start;
+   Slow 2, Fast 20 units/s). Neither goes above a quarter of the axis maximum.
+   Hold (the default) moves while an arrow button or the left / right arrow
+   key is held; a vertical axis also takes up / down. **Pass:** it moves the right distance in the right direction, and the
    plot shows position following command.
 2. Press Stop during a longer slow move. **Pass:** a smooth ramp to rest,
    then the drive switches off (the motor goes free) and the axis shows

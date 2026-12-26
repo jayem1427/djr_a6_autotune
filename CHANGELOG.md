@@ -19,9 +19,14 @@ emulator only.
   (`client.py`, `CLIENT_ROUTES`). The app names `CLI` or `MCP` in its log,
   on marks, on proposals and on a run started from one.
 
+- **Jog arrows and two speeds** (2026-12-26): the jog buttons are arrows
+  that point the way the axis moves: left / right on a linear axis, down / up
+  on a vertical one (which also takes the up / down keys), a turn on a rotary
+  one (+ is counter-clockwise). Speed is **Slow** (2 units/s) or **Fast**
+  (20 units/s), both capped at a quarter of the axis maximum.
 - **Tune, rebuilt around positioning** (issue #13, 2026-12-25): one line per
   axis (tick, state, position) and one pendant-style position panel for the
-  axis picked: Arm, hold − / + (or the left / right arrow keys), jog mode and
+  axis picked: Arm, hold an arrow button (or the arrow keys), jog mode and
   speed, the tuning window and **Set zero here**. The run settings (profile,
   mode, dry run, moves, the at-the-machine tick, Start) are one column beside
   it. The whole first run fits 1366x768 without scrolling.

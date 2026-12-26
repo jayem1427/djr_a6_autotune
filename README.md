@@ -63,7 +63,7 @@ stop at the first one that fails. Send back the run folder and the event log
    without a second click. If the "Cycle jitter too high" bar shows, note the
    numbers.
 4. **Position each axis on Tune** (stages 4 to 6, issue #13). Click the axis
-   in the list, Arm it, then hold − or + (or the arrow keys) to walk it off
+   in the list, Arm it, then hold an arrow button (or the arrow keys) to walk it off
    LinuxCNC's home to a spot with room both ways: the jog is not limited by
    the tuning window any more (up to 500 mm, held, slow). The dashed window
    rides on the pointer until **Set zero here** drops it. Try the **here**

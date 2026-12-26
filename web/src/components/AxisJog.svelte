@@ -6,6 +6,7 @@
   import { jog, JOG_STEPS } from '../lib/jog.svelte';
   import { errUnit, num, posDigits, unitLabel } from '../lib/fmt';
   import PositionBar from './PositionBar.svelte';
+  import JogArrow from './JogArrow.svelte';
   import type { AxisState } from '../lib/types';
 
   let { a, tick = undefined }: {
@@ -16,9 +17,12 @@
 
   const u = $derived(live.unitOf(a.name));
   const rel = $derived(a.pos - a.origin);
-  const maxVel = $derived(live.setup?.axes.find((s) => s.name === a.name)?.max_vel);
+  const setup = $derived(live.setup?.axes.find((s) => s.name === a.name));
+  const maxVel = $derived(setup?.max_vel);
+  const kind = $derived(u === 'deg' ? 'rotary' : setup?.vertical ? 'vertical' : 'linear');
   const st = $derived(jog.stepOf(a.name));
-  const sp = $derived(jog.speedOf(a.name, maxVel));
+  const speeds = $derived(jog.speedsOf(maxVel));
+  const spKey = $derived(jog.speedKeyOf(a.name));
   const blocked = $derived(live.stopLatched || live.tuning);
   const busy = $derived(!!jog.pending[a.name]);
   const fixed = $derived(a.tunable === false);
@@ -67,7 +71,7 @@
         disabled={!a.armed || blocked || (busy && st !== 0)}
         title={!a.armed ? 'Arm the axis first' : st === 0 ? 'Hold to move, let go to stop' : undefined}
         aria-label={st === 0 ? `Hold to jog ${a.name} ${dir < 0 ? 'negative' : 'positive'}` : `Jog ${a.name} ${dir < 0 ? 'negative' : 'positive'} by ${st} ${unitLabel(u)}`}>
-        {dir < 0 ? '−' : '+'}{st === 0 ? '' : st}
+        <span class="sgn">{dir < 0 ? '−' : '+'}</span><JogArrow {dir} {kind} size={26} />{#if st !== 0}<span class="stp">{st}</span>{/if}
       </button>
     {/each}
   </div>
@@ -80,10 +84,11 @@
     </span>
     <span class="pair">
       <span class="label">Speed</span>
-      <span class="seg" role="group" aria-label="{a.name} jog speed, {unitLabel(u)} per second">
-        {#each jog.speedsOf(maxVel) as v}<button class="num" aria-pressed={sp === v} onclick={() => jog.pick(a.name, { speed: v })}>{v}</button>{/each}
+      <span class="seg" role="group" aria-label="{a.name} jog speed">
+        {#each (['slow', 'fast'] as const) as k}<button aria-pressed={spKey === k} onclick={() => jog.pick(a.name, { speed: k })}
+          title="{speeds[k]} {unitLabel(u)}/s">{k === 'slow' ? 'Slow' : 'Fast'}</button>{/each}
       </span>
-      <span class="small muted">{unitLabel(u)}/s</span>
+      <span class="small muted num">{speeds[spKey]} {unitLabel(u)}/s</span>
     </span>
     <span class="pair zero">
       <button class="btn sm" class:primary={a.armed && !a.zero_set} onclick={() => jog.setZero(a.name)} disabled={!a.armed || a.busy || blocked || busy}
@@ -123,8 +128,11 @@
   .pos.off { color: var(--ink-3); }
   .pos .unit { font-family: var(--sans); font-size: 14px; }
   .jog { display: grid; grid-template-columns: 82px 82px; gap: 6px; }
-  .jog .btn { padding: 0; font-size: 20px; min-height: 48px; touch-action: none; user-select: none; }
+  .jog .btn { position: relative; padding: 0; min-height: 48px; touch-action: none; user-select: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+  .jog .btn .sgn { position: absolute; top: 3px; left: 7px; font-size: 12px; line-height: 1; color: var(--ink-3); }
+  .jog .btn .stp { font-size: 13px; }
   .jog .btn.held { background: var(--ink); color: var(--panel); }
+  .jog .btn.held .sgn { color: inherit; opacity: 0.7; }
   .pick { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 8px; }
   .pair { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
   .pair.zero { margin-left: auto; }
