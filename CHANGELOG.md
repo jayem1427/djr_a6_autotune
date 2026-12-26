@@ -10,6 +10,15 @@ emulator only.
 
 ### Added
 
+- **Circle mode** (issue #10, 2026-12-26): the two-axis path check is now
+  **Circle** on Tune, with **Measure** (writes nothing) or **Match lags**.
+  Matching makes the leading axis as slow as the other: C01.15 FF filter,
+  then C01.14 FF %, then C01.00 position gain, each kept only if the measured
+  lag difference drops past its noise bar. Gains only go down; backup first;
+  a failed or cancelled run writes the starting gains back; a verify pass
+  gives the after picture. The run view is a ballbar-style polar plot
+  (before faint, after bright, one shared scale), readouts with before →
+  after, the parameters written and each step. History shows the same.
 - **Tune, rebuilt around positioning** (issue #13, 2026-12-25): one line per
   axis (tick, state, position) and one pendant-style position panel for the
   axis picked: Arm, hold − / + (or the left / right arrow keys), jog mode and

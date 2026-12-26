@@ -1296,6 +1296,8 @@ class DemoService:
                 if match["changes"]:
                     after = [play(m, "after", "verify") for m in scored_moves]
                     after_report = contour.contour_report(after, axes=list(req.axes))
+                    after_report["summary"] = [x for x in after_report["summary"]
+                                               if x != "Nothing was written to a drive."]
             before = [r for r in results if r.get("scored") and r.get("phase") == "before"]
             report = contour.contour_report(before, axes=list(req.axes)) if before else None
             if matching and report is not None:

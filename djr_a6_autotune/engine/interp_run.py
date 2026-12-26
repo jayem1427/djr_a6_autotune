@@ -455,6 +455,8 @@ class InterpolationRun:
                         after.append(r)
                     self._check_start()
                     after_report = contour.contour_report(after, axes=[p.setup.name for p in self.pair])
+                    after_report["summary"] = [x for x in after_report["summary"]
+                                               if x != "Nothing was written to a drive."]
         except _Stopped as exc:
             status, error = exc.status, exc.error
         except InterpolationError as exc:

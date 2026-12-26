@@ -83,8 +83,10 @@ stop at the first one that fails. Send back the run folder and the event log
    shown.
 8. **Compare and Engines on Y** (stage 9). **Pass:** a set that rings is no
    longer picked; captures are saved under the data folder (`compare/`).
-9. **Two-axis path, X and Y** (stage 8b). Measure only, writes nothing.
-   **Pass:** diagonal shift close to the prediction at each feed.
+9. **Circle, X and Y** (stage 8b). **Measure** first (writes nothing;
+   **pass:** diagonal shift close to the prediction at each feed), then
+   **Match lags** (writes lower gains on the leading axis, backup first;
+   **pass:** lag difference down, no new sound, Cancel restores both drives).
 10. **Optional: pretend gantry** (FIRST_RUN "Optional: ganged axes"). Only
     with time to spare. Put the normal setup back afterwards.
 11. **Hand back to LinuxCNC** (stage 10) and home once.

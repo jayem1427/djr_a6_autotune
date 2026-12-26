@@ -336,7 +336,7 @@ at the E-stop. This run changes no gain and writes nothing to a drive.
 
 1. Jog X and Y to the middle of the table, clear of the vise and anything
    clamped, and Set zero here on each. The run sweeps a box, not a line.
-2. Tune, tick X and Y only, choose **Two-axis path (measure only)**.
+2. Tune, tick X and Y only, choose **Circle**, then **Measure**.
    Read the box each axis will sweep on the right. Keep it small (the default
    stroke is the single-axis test stroke). If the box does not fit, the screen
    says so and Start stays off.
@@ -348,6 +348,19 @@ at the E-stop. This run changes no gain and writes nothing to a drive.
 
 If anything trips, the run stops at once and is not retried. Read the message
 before running it again.
+
+5. **Match lags** (only after step 3 passed, someone at the E-stop). Same
+   setup, choose **Circle**, then **Match lags**. This one writes: the leading
+   axis gets a lower speed FF filter, speed FF % or position gain, backup
+   first. **Pass:** the run ends "Improved" or "No change", the lag difference
+   after is smaller than before, the parameter table lists only the leading
+   axis, and **no new sound** on either axis (the tuner cannot hear above
+   500 Hz). Cancel once mid-run on purpose: **pass** if both drives end on
+   their starting gains (Drive parameters).
+6. **Outside the app.** Hand the bus back, start LinuxCNC, cut or trace a
+   circle and a diamond at the same feed, then **Restore previous gains** and
+   repeat. The part or a dial indicator must agree with the app's direction
+   of change. The app only sees the encoders.
 
 ## Stage 9: engine against engine
 

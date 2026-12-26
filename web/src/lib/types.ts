@@ -131,7 +131,11 @@ export interface Proposal {
 export interface Progress { axis: string; phase: string; message: string; step: number; of: number; t?: number }
 
 export interface SideSummary { gains: Record<string, number>; metrics: Metrics }
-export interface AxisSummary { before: any; after: any; notes?: string[]; status?: string; backup_before?: string | null }
+export interface AxisSummary {
+  before: any; after: any; notes?: string[]; status?: string; backup_before?: string | null;
+  /** circle runs: the measure pass, the matching and the backup per drive */
+  contour?: ContourReport | null; match?: MatchResult | null; backups?: Record<string, string>; reason?: string;
+}
 
 export interface TuneRequest {
   axes: string[]; mode: 'sequential' | 'simultaneous' | 'interpolation';
@@ -146,7 +150,10 @@ export interface RunSummary {
 }
 export interface RunDetail extends RunSummary {
   events?: any[]; measurements?: Measurement[]; feedback?: Mark[];
-  contour?: { results: ContourResult[]; report: ContourReport | null; plan: ContourPlan | null };
+  contour?: {
+    results: ContourResult[]; report: ContourReport | null; plan: ContourPlan | null;
+    after?: ContourReport | null; match?: MatchResult | null;
+  };
 }
 
 /** One scored move of a two-axes-together run (engine/contour.measure_move). Lengths in mm, times in s. */
@@ -154,7 +161,27 @@ export interface ContourResult {
   kind: 'diagonal' | 'circle'; name: string; feed: number; feed_factor?: number; creep: boolean; scored: boolean;
   contour_peak?: number; contour_rms?: number; shift?: number; predicted_shift?: number;
   tau?: [number, number]; ahead?: string; radius_error_mean?: number;
+  clockwise?: boolean; centre?: [number, number]; radius?: number;
+  ellipse?: { amp: number; angle_deg: number; c2: number; s2: number };
+  reversal?: Record<string, number>;
+  /** before: the measure pass; match: a matching step; after: the verify pass. */
+  phase?: 'before' | 'match' | 'after'; label?: string;
   trace: { step: number; cmd_x: number[]; cmd_y: number[]; pos_x: number[]; pos_y: number[] };
+}
+/** One write the matcher tried (engine/matcher.Trial). */
+export interface MatchTrial {
+  step: 'filter' | 'ff' | 'kp'; axis: string; role: string; before: number; after: number;
+  tau: [number, number]; mismatch: number; circle_rms: number; kept: boolean; why: string;
+}
+/** Lag matching of a circle run (engine/matcher.Matcher.run). */
+export interface MatchResult {
+  status: 'matched' | 'already_matched' | 'no_change' | 'failed' | 'cancelled';
+  before?: { tau: [number, number]; circle_rms: number };
+  after?: { tau: [number, number]; circle_rms: number };
+  changes: Record<string, Record<string, [number, number]>>;
+  trials: MatchTrial[];
+  noise?: { tau_s: number; circle_rms: number };
+  restored?: string;
 }
 export interface ContourFeedRow {
   feed: number; feed_factor?: number; diagonal_shift?: number; predicted_shift?: number;

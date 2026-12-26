@@ -322,13 +322,16 @@ How each part treats the pair:
 * LinuxCNC import: two joints on one letter become one ganged axis, with a
   warning. Squaring the two sides stays with LinuxCNC's homing.
 
-## Two axes together (interpolation, measure only)
+## Circle (interpolation): measure, and match lags
 
-`mode = "interpolation"` takes exactly two armed linear axes on different
-drives, neither ganged. It runs `engine/interp_run.py` instead of a tuning
-engine and writes nothing: `dry_run` is forced on and any option other than
-`stroke`, `feed`, `feed_factors` and `scored_turns` is refused, as is
-`parent_run`. Stroke and feed must be finite and positive, `feed_factors` 1 to
+`mode = "interpolation"` (Tune: **Circle**) takes exactly two armed linear
+axes on different drives, neither ganged. It runs `engine/interp_run.py`
+instead of a tuning engine. Without `match` it writes nothing: `dry_run` is
+on. With `options.match = true` (a bool) it measures, then runs
+`engine/matcher.py` on the drives and writes lower gains on the leading axis
+(docs/ALGORITHM.md, "Lag matching"); `dry_run` is then off and both drives
+need a gain map. Any option other than `stroke`, `feed`, `feed_factors`,
+`scored_turns` and `match` is refused, as is `parent_run`. Stroke and feed must be finite and positive, `feed_factors` 1 to
 6 values from 0.05 to 4, `scored_turns` a whole number from 1 to 10. The feed
 cap from the gains uses the run's own fastest factor. The plan route is
 refused while a run is in progress. The plan is `engine/contour.build_plan` (docs/ALGORITHM.md,
@@ -347,14 +350,27 @@ commands within one count of the start point. Any trip, obstruction or stop
 ends the run with nothing more played; nothing is retried. Cancel works
 between moves and through the stop latch during one.
 
+**Matching** (`match`). After the measure pass the matcher plays the
+test-feed set (both diagonals, both circles) for two baselines and after each
+write. It reads and writes through `interp_run.GainAccess`, which the service
+builds on `StandaloneTuneIO` (`_match_gains`): a backup per drive before its
+first write, every write logged with code and object. After each write the
+moves restart from where the axis settled (an A6 gain write switches the
+drive off and on). When something changed, the whole scored plan runs again
+(the verify pass, `phase = "after"`). A failed or cancelled run writes the
+starting gains back to both drives.
+
 Events: `tune.started` (estimate from the plan), `tune.progress` with
-`axis = "X+Y"`, phase `contour`, one `tune.contour` per scored move, and
-`tune.finished` with status `dry_run`, `failed` or `cancelled` and
-`summary = {"X+Y": {status, reason, contour: contour_report}}`. The run
+`axis = "X+Y"`, phase `contour`, `match` or `verify`, one `tune.contour` per
+scored move (each result carries `phase`: `before`, `match` or `after`, and a
+circle carries `centre` and `radius`), and `tune.finished` with status
+`dry_run` (measure), `improved` (matched), `no_change`, `failed` or
+`cancelled` and `summary = {"X+Y": {status, reason, contour: contour_report,
+match, after, backups}}` (the last three with `match` only). The run
 folder holds `run.json` (with `plan`), `contour.json`, `events.json` and a
 CSV per move (`NN_<move>.csv`: t, both commands, both positions, in axis
 units from the start point). `GET /api/runs/{id}` adds
-`contour: {results, report, plan}` for such a run.
+`contour: {results, report, plan, after, match}` for such a run.
 
 ## LinuxCNC
 

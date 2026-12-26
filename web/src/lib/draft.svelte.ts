@@ -38,10 +38,15 @@ class TuneConfig {
   noNotch = $state(false);
   noFf = $state(false);
   algorithm = $state('');
+  /** Circle mode: match the two axes' lags (writes) instead of measuring only. */
+  match = $state(false);
 
   request(): TuneRequest {
-    // Two axes together only measures: it takes no options and writes nothing.
-    if (this.mode === 'interpolation') return { axes: [...this.axes], mode: this.mode, profile: this.profile, dry_run: true, options: {} };
+    // Circle (two axes interpolating): measures, and with `match` also brings
+    // the two lags together (lowers gains on the leading axis only).
+    if (this.mode === 'interpolation') {
+      return { axes: [...this.axes], mode: this.mode, profile: this.profile, dry_run: !this.match, options: this.match ? { match: true } : {} };
+    }
     const options: Record<string, any> = {};
     if (this.margin) options.margin = this.margin;
     if (this.repeats) options.repeats = this.repeats;

@@ -7,7 +7,7 @@
   import Dialog from '../components/Dialog.svelte';
   import RunCharts from '../components/RunCharts.svelte';
   import SummaryTable from '../components/SummaryTable.svelte';
-  import ContourView from '../components/ContourView.svelte';
+  import CircleView from '../components/CircleView.svelte';
   import AxisList from '../components/AxisList.svelte';
   import PositionPanel from '../components/PositionPanel.svelte';
   import { jog } from '../lib/jog.svelte';
@@ -53,6 +53,7 @@
   const run = $derived(live.tune);
   const running = $derived(!!run && !run.finished);
   const runContour = $derived(run?.request?.mode === 'interpolation' || !!run?.contour.length);
+  const runMatch = $derived(runContour && !!run?.request?.options?.match);
   const pairKey = $derived(run?.request?.axes?.join('+') ?? Object.keys(run?.progress ?? {}).find((k) => k.includes('+')) ?? '');
   const runAxes = $derived(run?.request?.axes ?? [...new Set([...Object.keys(run?.progress ?? {}), ...(run?.measurements ?? []).map((m) => m.axis)])]);
 
@@ -145,9 +146,14 @@
   const undoable = $derived.by(() => {
     const f = live.tune?.finished;
     if (!f || live.tune?.request?.dry_run) return [] as [string, string][];
-    return Object.entries<any>(f.summary)
+    const out = Object.entries<any>(f.summary)
       .filter(([, v]) => v?.backup_before && (v.status === 'improved' || v.status === 'margin_limited'))
       .map(([k, v]) => [k, v.backup_before] as [string, string]);
+    // circle runs that matched: one backup per drive written
+    for (const v of Object.values<any>(f.summary)) {
+      if (v?.status === 'improved' && v?.backups) out.push(...Object.entries<string>(v.backups));
+    }
+    return out;
   });
   let undoOpen = $state(false);
   let undoing = $state(false);
@@ -310,7 +316,7 @@
     <div class="runhead">
       <div class="title">
         {#if running}
-          <h1>{runContour ? `Measuring ${runAxes.join(' + ')}` : `Tuning ${runAxes.join(', ')}`}</h1>
+          <h1>{runContour ? `${runMatch ? 'Matching' : 'Measuring'} ${runAxes.join(' + ')}` : `Tuning ${runAxes.join(', ')}`}</h1>
           <p class="now">
             {#if runContour && run.progress[pairKey]}
               <strong>{pairKey}{run.progress[pairKey].of ? `, move ${run.progress[pairKey].step} of ${run.progress[pairKey].of}` : ''}</strong>&ensp;{progressText(run.progress[pairKey].message)}
@@ -322,6 +328,8 @@
           <h1>Run {run.finished?.status === 'cancelled' || run.finished?.status === 'failed' ? 'ended' : 'complete'} <span class="tag big {statusClass(run.finished?.status)}">{STATUS_TEXT[run.finished?.status ?? ''] ?? run.finished?.status}</span></h1>
           <p class="now">
             {#if undone === run.runId}Previous gains on the drives.
+            {:else if runMatch && run.finished?.status === 'improved'}Matched gains stored on the drives. Backup first.
+            {:else if runMatch && (run.finished?.status === 'cancelled' || run.finished?.status === 'failed')}Starting gains on the drives.
             {:else if run.finished?.status === 'dry_run' || runContour}Nothing written to the drives.
             {:else if run.finished?.status === 'cancelled' || run.finished?.status === 'failed'}Original gains on the drives.
             {:else}New gains stored on the drives.{/if}
@@ -332,13 +340,13 @@
       <dl class="clock">
         <div><dt>Elapsed</dt><dd class="num">{duration(elapsed)}</dd></div>
         {#if running && run.estimate}<div><dt>Estimate</dt><dd class="num">{duration(run.estimate)}</dd></div>{/if}
-        {#if run.request && runContour}<div><dt>Mode</dt><dd>measure only</dd></div>
+        {#if run.request && runContour}<div><dt>Mode</dt><dd>{runMatch ? 'circle, match lags' : 'circle, measure only'}</dd></div>
         {:else if run.request}<div><dt>Profile</dt><dd>{run.request.profile}{run.request.dry_run ? ', dry run' : ''}</dd></div>{/if}
       </dl>
       {#if running}
         <button class="cancel" onclick={cancel} disabled={cancelling}>
           <span>Cancel run</span>
-          <small>{runContour ? 'motion stops, both axes hold' : 'stop, restore original gains'}</small>
+          <small>{runContour && !runMatch ? 'motion stops, both axes hold' : 'stop, restore original gains'}</small>
         </button>
       {:else}
         <div class="done-acts">
@@ -362,8 +370,10 @@
 
     {#if runContour}
       <section class="section">
-        <div class="section-head"><h2>Path, top view</h2><span class="muted small">measure only, nothing written</span></div>
-        <ContourView results={run.contour} report={run.finished?.summary?.[pairKey]?.contour ?? null} axes={runAxes} unit={live.unitOf(runAxes[0] ?? '')} />
+        <div class="section-head"><h2>Circle</h2><span class="muted small">{runMatch ? 'lag matching, leading axis only' : 'measure only, nothing written'}</span></div>
+        <CircleView results={run.contour} report={run.finished?.summary?.[pairKey]?.contour ?? null}
+          after={run.finished?.summary?.[pairKey]?.after ?? null} match={run.finished?.summary?.[pairKey]?.match ?? null}
+          axes={runAxes} unit={live.unitOf(runAxes[0] ?? '')} {running} />
       </section>
       <section class="section">
         <h2>Event log</h2>
@@ -487,12 +497,18 @@
             <button aria-pressed={cfg.mode === 'sequential'} onclick={() => (cfg.mode = 'sequential')} title="One axis tuned at a time, the others hold position">One at a time</button>
             <button aria-pressed={cfg.mode === 'simultaneous'} onclick={() => (cfg.mode = 'simultaneous')} title="All axes move in the same step. Coupling between axes is measured.">Together</button>
             {#if pairable}
-              <button aria-pressed={cfg.mode === 'interpolation'} onclick={() => (cfg.mode = 'interpolation')} title="Both axes trace lines and circles together, path error measured. No gain changed.">Path check</button>
+              <button aria-pressed={cfg.mode === 'interpolation'} onclick={() => (cfg.mode = 'interpolation')} title="Both axes interpolate circles and diagonals. Contour error and lag per axis measured, lags matched on request.">Circle</button>
             {/if}
           </div>
         {/if}
         {#if together}
-          <p class="small">Diagonals and circles with both axes moving: creep passes, then three feeds. Path error and lag between the axes measured. Nothing written to the drives.</p>
+          <div class="seg wide" role="radiogroup" aria-label="Circle run">
+            <label title="Circles and diagonals at three feeds. Nothing written."><input type="radio" name="cmatch" value={false} bind:group={cfg.match} />Measure</label>
+            <label title="Measure, then bring the leading axis' lag down to the other's: FF filter, FF %, position gain. Gains only lowered. Backup first."><input type="radio" name="cmatch" value={true} bind:group={cfg.match} />Match lags</label>
+          </div>
+          <p class="small muted">{cfg.match
+            ? 'Measure pass, then the leading axis slowed to match: C01.15 FF filter, C01.14 FF %, C01.00 position gain. Gains only lowered. Verify pass.'
+            : 'Creep passes, then circles and diagonals at three feeds. Contour error and lag per axis. Nothing written.'}</p>
         {:else}
           <div class="prof">
             <div class="seg wide" role="radiogroup" aria-label="Profile">

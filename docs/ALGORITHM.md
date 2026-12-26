@@ -580,8 +580,8 @@ same capture rows):
 error, squareness and frame flex are after the encoder and are invisible.
 This is servo matching, not a ballbar test.
 
-**How a run uses it** (`engine/interp_run.py`, Tune screen mode "Two axes
-together (measure only)"). The service builds the plan from the two axes'
+**How a run uses it** (`engine/interp_run.py`, Tune screen mode **Circle**,
+**Measure**). The service builds the plan from the two axes'
 setups, lowers the top feed if either axis would trail more than half its
 following-error limit (a drive with no speed feedforward trails v / Kp),
 and checks the box against both travel windows from where the axes sit. The
@@ -591,9 +591,60 @@ rows. Any trip or obstruction ends the run there. After each move both axes
 must be back on the start point within one count. `contour_report` turns the
 scored moves into the table and sentences the Tune screen shows.
 
-**Not built:** the matching stage of issue #10 (equalise the feedforward
-filter, trim feedforward, lower the faster axis' position gain). It waits
-until this measurement has been checked on the machine.
+### Lag matching (Circle, Match lags)
+
+`engine/matcher.py`, issue #10 stage 2. Built 2026-12-26, simulator only.
+
+**Goal.** Equal lag on the two axes, so circles stay round and diagonals stay
+on the line. The leading axis is made slower; the lagging axis is not
+touched. No gain is ever raised, so neither axis can lose the stability margin
+its own tune found.
+
+**Model.** At steady speed, with speed feedforward ff (%) and position gain
+Kp, an axis trails its command by about
+
+    tau = (1 - ff/100) / Kp  +  ff/100 * 1 / (2 pi f_ff)
+
+where f_ff is the feedforward filter cutoff (C01.15). The first term is the
+plain P loop; the second is the delay of a first-order low-pass. The model
+only picks the first value to try; every step is kept or dropped on what the
+encoders measure.
+
+**Run.** The normal measure pass first (creep passes, every shape at every
+feed). Then, on the test-feed set (both diagonals, both circle directions):
+
+| Step | Parameter, leading axis only | First value | Kept when |
+|---|---|---|---|
+| Baseline | none, measured twice | | sets the noise bar: spread of \|tau_a − tau_b\| (at least 20 µs) and of circle RMS (at least 0.5 µm) |
+| 1 | C01.15 speed FF filter | the other axis' cutoff, only if the leading axis' is higher | lag difference down by more than the noise bar, circle RMS not up by more than 2 × its noise bar |
+| 2 | C01.14 speed FF % | model: ff − 100 × Δtau × Kp, at most 40 points per write, never above the start; then the secant of the measured \|Δtau\| (up to 3 writes) | same |
+| 3 | C01.00 position gain | model: Kp that adds Δtau; only when FF is off or below 100 %; never below ¼ of the start (up to 3 writes) | same |
+| Verify | none | the whole scored plan again | gives the "after" report |
+
+A step that is not kept is written back at once. Matching stops as soon as
+the lag difference is inside 2 × the noise bar, or when the leading axis
+changes (it went past).
+
+**Writes.** Each axis gets a backup before its first write. Every write is
+one log line (drive, code, object, old → new). An A6 needs the drive off for
+a gain write, so the axis is switched off and on and must settle before the
+next move; the moves then start from where it settled. A failed or cancelled
+run writes the starting values back to both drives; if that fails, the run's
+error says so first.
+
+**Not touched:** speed gain, integral time, torque filter, notches, inertia
+ratio, torque feedforward. They set each axis' stability.
+
+**The trade-off.** A lower position gain or less feedforward makes the
+leading axis softer against cutting forces and slower to follow. The run
+reports the circle error and the lag difference before and after; the
+parameter table shows exactly what was given up. **Measure** writes nothing.
+
+**Unverified.** Whether the A6's residual lag at 100 % feedforward behaves
+like the model (the C simulator leads its command at 100 % FF, so tau is
+negative there and the matcher trims the axis that leads most). Whether the
+lag measured on 4 mm circles holds at real cutting feeds. Whether a matched
+pair cuts rounder holes: only a cut part shows that (FIRST_RUN stage 8b, step 6).
 
 ## Feedback from the user
 
