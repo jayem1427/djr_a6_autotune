@@ -727,7 +727,7 @@
   .summary { margin-top: 2px; }
   .log.short { height: 220px; }
   .log { height: 100%; overflow: auto; background: var(--well); border: 1px solid var(--edge); border-radius: var(--r); padding: 6px 10px; font-size: 14.5px; }
-  .ln { display: grid; grid-template-columns: 80px minmax(12px, auto) 1fr; gap: 8px; padding: 1px 0; line-height: 1.35; font-size: 12.5px; color: var(--ink-2); }
+  .ln { display: grid; grid-template-columns: 92px minmax(12px, auto) 1fr; gap: 8px; padding: 1px 0; line-height: 1.35; font-size: 12.5px; color: var(--ink-2); }
   .ln .t { color: var(--ink-3); }
   .ln strong { font-weight: 600; color: var(--ink); }
   .ln .tx { white-space: pre-wrap; }

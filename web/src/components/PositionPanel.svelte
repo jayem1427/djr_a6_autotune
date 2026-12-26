@@ -117,21 +117,17 @@
         {/each}
       </div>
       <div class="picks">
-        <span class="pair">
-          <span class="label">Jog</span>
-          <span class="seg" role="group" aria-label="{a.name} jog mode">
-            {#each JOG_STEPS as s}<button class="num" aria-pressed={st === s} onclick={() => jog.pick(a.name, { step: s })}>{s === 0 ? 'Hold' : `${s} ${u}`}</button>{/each}
-          </span>
+        <span class="label">Jog</span>
+        <span class="seg" role="group" aria-label="{a.name} jog mode">
+          {#each JOG_STEPS as s}<button class="num" aria-pressed={st === s} onclick={() => jog.pick(a.name, { step: s })}>{s === 0 ? 'Hold' : `${s} ${u}`}</button>{/each}
         </span>
-        <span class="pair">
-          <span class="label">Speed</span>
-          <span class="seg" role="group" aria-label="{a.name} jog speed">
-            {#each (['slow', 'fast'] as const) as k}<button aria-pressed={spKey === k} onclick={() => jog.pick(a.name, { speed: k })}
-              title="{speeds[k]} {u}/s">{k === 'slow' ? 'Slow' : 'Fast'}</button>{/each}
-          </span>
-          <span class="small muted num rate">{speeds[spKey]} {u}/s</span>
+        <span class="small muted kbd">{#if keys}{#if kind === 'vertical'}<kbd>↓</kbd><kbd>↑</kbd>{:else}<kbd>←</kbd><kbd>→</kbd>{/if} keys{/if}</span>
+        <span class="label">Speed</span>
+        <span class="seg" role="group" aria-label="{a.name} jog speed">
+          {#each (['slow', 'fast'] as const) as k}<button aria-pressed={spKey === k} onclick={() => jog.pick(a.name, { speed: k })}
+            title="{speeds[k]} {u}/s">{k === 'slow' ? 'Slow' : 'Fast'}</button>{/each}
         </span>
-        {#if keys}<span class="small muted kbd">{#if kind === 'vertical'}<kbd>↓</kbd> <kbd>↑</kbd>{:else}<kbd>←</kbd> <kbd>→</kbd>{/if}</span>{/if}
+        <span class="small muted num">{speeds[spKey]} {u}/s</span>
       </div>
     </div>
 
@@ -158,7 +154,7 @@
         title="This spot becomes zero. The run moves inside the window around it. The drive stays on.">Set zero here</button>
     </div>
     <p class="fine small muted">
-      Jog range {num(range[0], 0)} to {num(range[1], 0, true)} {u} from zero, slow. End stops not known to the app: watch the axis, STOP or Esc halts.
+      Jog range {num(range[0], 0)} to {num(range[1], 0, true)} {u} from zero. End stops unknown to the app: watch the axis. STOP or Esc halts.
     </p>
     {#if a.gang}<RackingGauge gang={a.gang} unit={unit} lead={a.slave} />{/if}
   {/if}
@@ -195,21 +191,20 @@
   .u { font-size: 16px; color: var(--ink-2); }
   .from { margin-left: 6px; font-size: 15px; }
   .jogrow { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
-  .keys { display: grid; grid-template-columns: 108px 108px; gap: 8px; }
+  .keys { display: grid; grid-template-columns: 108px 108px; gap: 8px; align-self: stretch; }
   .jk {
-    position: relative; min-height: 60px; padding: 0; touch-action: none; user-select: none;
+    position: relative; min-height: 72px; padding: 0; touch-action: none; user-select: none;
     display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-    transition: background-color 80ms, color 80ms, transform 60ms;
+    transition: background-color 80ms, color 80ms;
   }
-  .jk:active:not(:disabled) { transform: translateY(1px); }
   .jk .sgn { position: absolute; top: 4px; left: 8px; font-family: var(--num); font-size: 13px; line-height: 1; color: var(--ink-3); }
   .jk .stp { font-family: var(--num); font-size: 12px; line-height: 1; color: var(--ink-2); }
-  .jk.held { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  .jk.held, .jk.held:hover:not(:disabled) { background: var(--ink); color: var(--panel); border-color: var(--ink); box-shadow: inset 0 2px 6px rgb(0 0 0 / 0.35); }
   .jk.held .sgn, .jk.held .stp { color: inherit; opacity: 0.7; }
-  .rate { min-width: 56px; }
-  .picks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
-  .pair { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
-  .picks .seg button { min-height: 30px; padding: 0 10px; font-size: 14px; }
+  .picks { display: grid; grid-template-columns: auto auto auto; align-items: center; justify-items: start; gap: 8px 10px; }
+  .picks .seg { justify-self: stretch; }
+  .picks .seg button { flex: 1; min-height: 30px; padding: 0 12px; font-size: 14px; }
+  .kbd { display: inline-flex; align-items: center; gap: 3px; }
   .kbd kbd { font-family: var(--num); font-size: 12px; padding: 0 5px; border: 1px solid var(--edge); border-bottom-width: 2px; border-radius: 3px; background: var(--panel-raised); }
   .zerorow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--rule); }
   .win { display: inline-flex; align-items: center; gap: 4px; }
@@ -222,6 +217,6 @@
     .pp { padding: 12px 14px; gap: 8px; }
     .pos { font-size: 30px; }
     .keys { grid-template-columns: 96px 96px; }
-    .jk { min-height: 54px; }
+    .jk { min-height: 68px; }
   }
 </style>

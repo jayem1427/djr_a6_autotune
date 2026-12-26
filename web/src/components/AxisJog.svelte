@@ -131,7 +131,7 @@
   .jog .btn { position: relative; padding: 0; min-height: 48px; touch-action: none; user-select: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
   .jog .btn .sgn { position: absolute; top: 3px; left: 7px; font-size: 12px; line-height: 1; color: var(--ink-3); }
   .jog .btn .stp { font-size: 13px; }
-  .jog .btn.held { background: var(--ink); color: var(--panel); }
+  .jog .btn.held, .jog .btn.held:hover:not(:disabled) { background: var(--ink); color: var(--panel); border-color: var(--ink); }
   .jog .btn.held .sgn { color: inherit; opacity: 0.7; }
   .pick { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 8px; }
   .pair { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
