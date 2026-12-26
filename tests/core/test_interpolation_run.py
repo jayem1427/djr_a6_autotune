@@ -169,6 +169,27 @@ def test_demo_service_runs_the_mode():
     assert run["summary"]["X+Y"]["contour"]["ahead"] == "X"
 
 
+def test_demo_service_matches():
+    from djr_a6_autotune.server.demo_service import DemoService
+
+    d = DemoService(step_s=0.0, autostart=False)
+    setup = d.get_setup()
+    setup.interface = "sim://a6x4"
+    d.connect(setup)
+    for a in ("X", "Y"):
+        d.arm(a)
+    ff0 = d.read_params("X")["params"]["C01.14"]
+    run_id = d.start_tune(TuneRequest(axes=["X", "Y"], mode="interpolation", options=MATCH))
+    d._tune_thread.join(60)
+    run = d.get_run(run_id)
+    assert run["status"] == "improved", run["summary"]
+    entry = run["summary"]["X+Y"]
+    assert entry["match"]["changes"]["X"]["speed_ff_pct"][1] < ff0
+    assert d.read_params("X")["params"]["C01.14"] < ff0
+    assert entry["after"]["contour_peak"] < entry["contour"]["contour_peak"]
+    assert entry["backups"]["X"]
+
+
 def test_interpolation_options_are_bounded(svc):
     svc.arm("X")
     svc.arm("Y")
