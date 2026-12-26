@@ -1166,14 +1166,27 @@ class DemoService:
         pair = [PairAxis(self._setup_axis(n), 0.0, 0.0) for n in axes]
         return plan_to_json(make_plan(pair, self._setup.cycle_us, req.options))
 
+    DEMO_ROLE_KEYS = {"pos_gain_rad_s": "C01.00", "speed_ff_pct": "C01.14"}
+
+    def _demo_tau(self, axis: str, start: Dict[str, float]) -> float:
+        """Lag of one axis: DEMO_TAU_S at the starting gains, then the model
+        tau = (1 - ff/100) / Kp for what matching changed since."""
+        p = self._params[axis]
+        kp0, ff0 = float(start["C01.00"]), float(start["C01.14"])
+        kp, ff = float(p["C01.00"]), float(p["C01.14"])
+        return self.DEMO_TAU_S.get(axis, 0.0007) + (1 - ff / 100) / kp - (1 - ff0 / 100) / kp0
+
     def _run_contour(self, run_id: str, req: TuneRequest) -> None:
-        """Plays nothing: the measured path is the command through a first-order lag per axis."""
+        """Plays nothing: the measured path is the command through a first-order lag per axis.
+        With ``match`` the lag follows the demo gains, so the matcher really changes them."""
         from ..engine import contour  # noqa: PLC0415
+        from ..engine import matcher as matcher_mod  # noqa: PLC0415
         from ..engine.interp_run import PairAxis, make_plan, plan_to_json  # noqa: PLC0415
 
         started = datetime.now().replace(microsecond=0)
         journal: List[Dict[str, Any]] = []
         pair_name = "+".join(req.axes)
+        matching = bool((req.options or {}).get("match"))
 
         def emit(ev: Dict[str, Any]) -> None:
             ev = dict(ev, run_id=run_id)
@@ -1182,30 +1195,39 @@ class DemoService:
             self._emit(ev)
 
         status, error, report, plan_json = "dry_run", "", None, None
+        after_report, match, backups = None, None, {}
         results: List[Dict[str, Any]] = []
+        start = {n: dict(self._params[n]) for n in req.axes}
+        rng = np.random.default_rng(7)
+        counter = {"i": 0, "of": 0}
         try:
             pair = [PairAxis(self._setup_axis(n), 0.0, 0.0) for n in req.axes]
             dt = self._setup.cycle_us * 1e-6
             plan = make_plan(pair, self._setup.cycle_us, req.options)
             plan_json = plan_to_json(plan)
+            scored_moves = [m for m in plan["moves"] if not m.meta.get("creep")]
+            match_moves = [m for m in scored_moves if m.meta.get("feed_factor") == 1.0] or scored_moves[:4]
+            counter["of"] = len(plan["moves"]) + (8 * len(match_moves) + len(scored_moves) if matching else 0)
             emit({"type": "tune.started", "request": asdict(req),
-                  "estimate_s": round(len(plan["moves"]) * max(self._step_s, 0.01), 1)})
-            rng = np.random.default_rng(7)
-            taus = [self.DEMO_TAU_S.get(n, 0.0007) for n in req.axes]
-            for i, move in enumerate(plan["moves"], start=1):
+                  "estimate_s": round(counter["of"] * min(0.3, max(self._step_s, 0.01)), 1)})
+
+            def play(move: Any, phase: str, label: str = "") -> Dict[str, Any]:
                 if self._cancel.is_set():
-                    status, error = "cancelled", ""
-                    break
+                    raise matcher_mod.MatchCancelled()
+                counter["i"] += 1
+                i = counter["i"]
+                stage = "match" if phase == "match" else "verify" if phase == "after" else "contour"
                 with self._lock:
-                    self._tune.update(phase="contour", axis=pair_name)
-                emit({"type": "tune.progress", "axis": pair_name, "phase": "contour",
-                      "message": f"{move.meta['name']} {move.meta['feed']:.3g} mm/s, move {i} of {len(plan['moves'])}",
-                      "step": i, "of": len(plan["moves"])})
+                    self._tune.update(phase=stage, axis=pair_name)
+                emit({"type": "tune.progress", "axis": pair_name, "phase": stage,
+                      "message": f"{label + ': ' if label else ''}{move.meta['name']} at {move.meta['feed']:.3g} mm/s",
+                      "step": min(i, counter["of"]), "of": counter["of"]})
                 time.sleep(min(0.3, self._step_s))
                 pre = int(round(0.1 / dt))
                 cmd = [np.concatenate([np.zeros(pre), arr, np.zeros(pre)]) for arr in (move.x, move.y)]
                 pos = []
-                for c, tau in zip(cmd, taus):
+                for c, name in zip(cmd, req.axes):
+                    tau = max(self._demo_tau(name, start[name]), 1e-5)
                     out = np.zeros_like(c)
                     k = dt / (tau + dt)
                     for j in range(1, c.size):
@@ -1213,22 +1235,94 @@ class DemoService:
                     pos.append(out + rng.normal(0.0, 0.00004, c.size))
                 res = contour.measure_move(move.meta, cmd[0], cmd[1], pos[0], pos[1], dt, offset=pre)
                 res["index"] = i
+                res["phase"] = phase
+                if label:
+                    res["label"] = label
                 results.append(res)
                 if not move.meta.get("creep"):
                     emit({"type": "log", "level": "info", "message": contour_line(pair_name, res)})
                     emit({"type": "tune.contour", "axis": pair_name, "result": res})
-            scored = [r for r in results if r.get("scored")]
-            report = contour.contour_report(scored, axes=list(req.axes)) if scored else None
+                return res
+
+            for move in plan["moves"]:
+                play(move, "before")
+            if matching:
+                def measure(label: str) -> Dict[str, Any]:
+                    rs = [play(m, "match", label) for m in match_moves]
+                    d = [r for r in rs if r.get("scored") and r["kind"] == "diagonal"]
+                    c = [r for r in rs if r.get("scored") and r["kind"] == "circle"]
+                    return {"tau": [float(np.mean([r["tau"][0] for r in d])), float(np.mean([r["tau"][1] for r in d]))],
+                            "circle_rms": max((float(r["contour_rms"]) for r in c), default=0.0)}
+
+                def read(i: int) -> Dict[str, float]:
+                    p = self._params[req.axes[i]]
+                    return {"pos_gain_rad_s": float(p["C01.00"]), "speed_ff_pct": float(p["C01.14"]),
+                            "speed_ff_source": 1.0}
+
+                def write(i: int, values: Dict[str, float]) -> Dict[str, float]:
+                    name = req.axes[i]
+                    schema = {s_["key"]: s_ for s_ in self._schema()}
+                    with self._lock:
+                        if name not in backups:
+                            backups[name] = self._add_backup(name, f"Before lag matching ({pair_name})")
+                        out = {}
+                        for role, v in values.items():
+                            key = self.DEMO_ROLE_KEYS[role]
+                            old = float(self._params[name][key])
+                            v = round(float(v), 1)
+                            self._params[name][key] = v
+                            out[role] = v
+                            emit({"type": "log", "level": "info", "message": write_line(
+                                name, self._axes[name].setup.slave, _code_ref(key), old, v, schema[key]["unit"])})
+                    return out
+
+                def limits(i: int, role: str) -> Tuple[float, float]:
+                    s_ = next(x for x in self._schema() if x["key"] == self.DEMO_ROLE_KEYS[role])
+                    return float(s_["min"]), float(s_["max"])
+
+                matcher = matcher_mod.Matcher(
+                    list(req.axes), measure, read, write, limits=limits,
+                    writable=lambda i, role: role in self.DEMO_ROLE_KEYS, cancel=self._cancel,
+                    log=lambda m: emit({"type": "log", "level": "info", "message": line(pair_name, "match", m)}),
+                )
+                try:
+                    match = matcher.run()
+                except matcher_mod.MatchCancelled:
+                    with self._lock:
+                        for n in req.axes:
+                            self._params[n].update({k: start[n][k] for k in self.DEMO_ROLE_KEYS.values()})
+                    raise
+                status = "improved" if match["status"] == "matched" else "no_change"
+                if match["changes"]:
+                    after = [play(m, "after", "verify") for m in scored_moves]
+                    after_report = contour.contour_report(after, axes=list(req.axes))
+            before = [r for r in results if r.get("scored") and r.get("phase") == "before"]
+            report = contour.contour_report(before, axes=list(req.axes)) if before else None
+            if matching and report is not None:
+                report["summary"] = [x for x in report["summary"] if x != "Nothing was written to a drive."]
+        except matcher_mod.MatchCancelled:
+            status, error = "cancelled", ""
         except Exception as exc:  # noqa: BLE001
             status, error = "failed", str(exc)
-        summary = {pair_name: {"status": status, "reason": error or "Measured. Nothing written to the drives.", "contour": report}}
+        entry: Dict[str, Any] = {"status": status, "contour": report}
+        if matching:
+            entry.update({"match": match, "after": after_report, "backups": backups})
+            entry["reason"] = error or (
+                "Lags matched. New gains stored on the drives." if status == "improved"
+                else "Lags already matched. Nothing written." if (match or {}).get("status") == "already_matched"
+                else "No step reduced the lag difference. Starting gains on the drives." if match
+                else "Starting gains on the drives.")
+        else:
+            entry["reason"] = error or "Measured. Nothing written to the drives."
+        summary = {pair_name: entry}
         run = {
             "run_id": run_id, "started": started.isoformat(),
             "finished": datetime.now().replace(microsecond=0).isoformat(),
             "status": status, "axes": list(req.axes), "mode": req.mode, "profile": req.profile,
-            "dry_run": True, "request": asdict(req), "summary": summary, "parent_run": "",
+            "dry_run": not matching, "request": asdict(req), "summary": summary, "parent_run": "",
             "machine": self._setup.name, "interface": self._interface, "plan": plan_json,
-            "contour": {"results": [r for r in results if not r.get("creep")], "report": report, "plan": plan_json},
+            "contour": {"results": [r for r in results if not r.get("creep")], "report": report, "plan": plan_json,
+                        "after": after_report, "match": match},
             "measurements": [], "events": journal,
         }
         with self._lock:

@@ -650,6 +650,8 @@ def measure_move(
             reversal[str(deg)] = float(np.max(np.abs(resid[near]))) if np.any(near) else 0.0
         out["reversal"] = reversal
         out["clockwise"] = bool(meta.get("clockwise"))
+        out["centre"] = [ccx, ccy]
+        out["radius"] = radius
     else:
         return out
     out["scored"] = True

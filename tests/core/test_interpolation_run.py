@@ -103,7 +103,7 @@ def test_refusals(svc):
     svc.arm("A")
     with pytest.raises(BadRequest, match="rotary"):
         svc.start_tune(TuneRequest(axes=["X", "A"], mode="interpolation"))
-    with pytest.raises(BadRequest, match="only measures"):
+    with pytest.raises(BadRequest, match="do not take these options"):
         svc.start_tune(TuneRequest(axes=["X", "Y"], mode="interpolation", options={"speed_gain_max_hz": 50}))
     svc._bus.stop_all("test")
     with pytest.raises(ServiceError, match="latched"):
@@ -169,6 +169,27 @@ def test_demo_service_runs_the_mode():
     assert run["summary"]["X+Y"]["contour"]["ahead"] == "X"
 
 
+def test_demo_service_matches():
+    from djr_a6_autotune.server.demo_service import DemoService
+
+    d = DemoService(step_s=0.0, autostart=False)
+    setup = d.get_setup()
+    setup.interface = "sim://a6x4"
+    d.connect(setup)
+    for a in ("X", "Y"):
+        d.arm(a)
+    ff0 = d.read_params("X")["params"]["C01.14"]
+    run_id = d.start_tune(TuneRequest(axes=["X", "Y"], mode="interpolation", options=MATCH))
+    d._tune_thread.join(60)
+    run = d.get_run(run_id)
+    assert run["status"] == "improved", run["summary"]
+    entry = run["summary"]["X+Y"]
+    assert entry["match"]["changes"]["X"]["speed_ff_pct"][1] < ff0
+    assert d.read_params("X")["params"]["C01.14"] < ff0
+    assert entry["after"]["contour_peak"] < entry["contour"]["contour_peak"]
+    assert entry["backups"]["X"]
+
+
 def test_interpolation_options_are_bounded(svc):
     svc.arm("X")
     svc.arm("Y")
@@ -207,3 +228,85 @@ def test_contour_plan_is_refused_while_a_run_is_in_progress(svc):
     finally:
         svc._tune.running = False
     svc.contour_plan(["X", "Y"], FAST)
+
+
+# ---------------------------------------------------------------- matching
+
+MATCH = dict(FAST, match=True)
+
+
+def _gains(svc, axis):
+    k = _keys(svc, axis)
+    p = svc.read_params(axis)["params"]
+    return {r: p[k[r]] for r in ("pos_gain_rad_s", "speed_ff_pct", "speed_ff_filter_hz")}
+
+
+def test_match_lowers_the_stiffer_axis_and_the_circle_gets_rounder(svc):
+    kx, ky = _keys(svc, "X"), _keys(svc, "Y")
+    svc.write_params("X", {kx["pos_gain_rad_s"]: 120.0, kx["speed_ff_pct"]: 0.0})
+    svc.write_params("Y", {ky["pos_gain_rad_s"]: 40.0, ky["speed_ff_pct"]: 0.0})
+    svc.arm("X")
+    svc.arm("Y")
+    run = _run(svc, options=MATCH)
+    assert run["status"] == "improved", run.get("error")
+    entry = run["summary"]["X+Y"]
+    assert set(entry["match"]["changes"]) == {"X"}
+    assert _gains(svc, "Y")["pos_gain_rad_s"] == 40.0
+    assert 30.0 <= _gains(svc, "X")["pos_gain_rad_s"] < 120.0
+    assert entry["after"]["contour_peak"] < entry["contour"]["contour_peak"]
+    m = entry["match"]
+    assert abs(m["after"]["tau"][0] - m["after"]["tau"][1]) < abs(m["before"]["tau"][0] - m["before"]["tau"][1]) / 3
+    assert "X" in entry["backups"] and "Y" not in entry["backups"]
+    assert run["dry_run"] is False
+    # the run record carries the before and after for History
+    assert run["contour"]["after"] and run["contour"]["match"]["status"] == "matched"
+    for a in svc.status()["axes"][:2]:
+        assert a["armed"] and a["enabled"]
+
+
+def test_match_with_feedforward_trims_the_leading_axis(svc):
+    kx, ky = _keys(svc, "X"), _keys(svc, "Y")
+    svc.write_params("X", {kx["speed_ff_source"]: 1, kx["speed_ff_pct"]: 100.0, kx["speed_ff_filter_hz"]: 1250})
+    svc.write_params("Y", {ky["speed_ff_source"]: 1, ky["speed_ff_pct"]: 100.0, ky["speed_ff_filter_hz"]: 318})
+    before = {a: _gains(svc, a) for a in ("X", "Y")}
+    svc.arm("X")
+    svc.arm("Y")
+    run = _run(svc, options=MATCH)
+    assert run["status"] in ("improved", "no_change"), run.get("error")
+    for a in ("X", "Y"):
+        for role, v in _gains(svc, a).items():
+            assert v <= before[a][role] + 1e-9  # nothing raised
+    if run["status"] == "improved":
+        m = run["summary"]["X+Y"]["match"]
+        assert abs(m["after"]["tau"][0] - m["after"]["tau"][1]) < abs(m["before"]["tau"][0] - m["before"]["tau"][1])
+
+
+def test_cancel_during_matching_restores_the_starting_gains(svc):
+    kx, ky = _keys(svc, "X"), _keys(svc, "Y")
+    svc.write_params("X", {kx["pos_gain_rad_s"]: 120.0, kx["speed_ff_pct"]: 0.0})
+    svc.write_params("Y", {ky["pos_gain_rad_s"]: 40.0, ky["speed_ff_pct"]: 0.0})
+    start = {a: _gains(svc, a) for a in ("X", "Y")}
+    svc.arm("X")
+    svc.arm("Y")
+    seen = threading.Event()
+
+    def watch(ev):
+        if ev.get("type") == "log" and " write " in f" {ev.get('message', '')} ":
+            seen.set()
+
+    svc.subscribe(watch)
+    run_id = svc.start_tune(TuneRequest(axes=["X", "Y"], mode="interpolation", options=MATCH))
+    assert seen.wait(120.0), "no gain was written"
+    svc.cancel_tune()
+    assert svc.wait_tune(120.0)
+    run = svc.get_run(run_id)
+    assert run["status"] == "cancelled"
+    for a in ("X", "Y"):
+        assert _gains(svc, a) == start[a]
+
+
+def test_match_option_must_be_a_bool(svc):
+    svc.arm("X")
+    svc.arm("Y")
+    with pytest.raises(BadRequest):
+        svc.start_tune(TuneRequest(axes=["X", "Y"], mode="interpolation", options={"match": "yes"}))
