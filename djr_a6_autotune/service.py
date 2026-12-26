@@ -2902,7 +2902,7 @@ class AutotuneService:
         from .engine.interp_run import InterpolationError, check_pair  # noqa: PLC0415
 
         if req.parent_run:
-            raise BadRequest("two axes together measures only: it cannot be a re-tune")
+            raise BadRequest("a circle run cannot be a re-tune")
         try:
             check_pair([self._axis(n) for n in req.axes], req.options)
         except InterpolationError as exc:
@@ -2914,6 +2914,62 @@ class AutotuneService:
             _, rt, _ = self._require(name)
             if not rt.armed or rt.origin_counts is None:
                 raise ServiceError(f"axis {name} is not armed")
+            if (req.options or {}).get("match") and not rt.profile.has_gain_map():
+                raise ServiceError(
+                    f"axis {name}: no gain map for this drive ({rt.profile.name}). "
+                    "Measuring works; matching writes gains and needs a drive profile"
+                )
+
+    def _match_gains(self, names: Sequence[str], state: "_TuneState", pair_name: str,
+                     backups: Dict[str, str]) -> Any:
+        """Read/write access to the two drives for the matching stage. A
+        backup of each drive is saved before its first write."""
+        from .engine.interp_run import GainAccess  # noqa: PLC0415
+        from .engine.matcher import ROLES  # noqa: PLC0415
+
+        axes = [self._require(n) for n in names]
+
+        def io(i: int) -> Any:
+            axis, rt, _ = axes[i]
+            return self._io(axis, rt)
+
+        def read(i: int) -> Dict[str, float]:
+            values, failed = io(i).read_params()
+            need = [r for r in ROLES if r in failed]
+            if need:
+                raise ServiceError(f"axis {names[i]}: could not read {', '.join(need)}")
+            return {k: float(v) for k, v in values.items()
+                    if k in ROLES + ("speed_ff_source",) and v is not None}
+
+        def write(i: int, values: Dict[str, float]) -> Dict[str, float]:
+            axis, rt, _ = axes[i]
+            if axis.name not in backups:
+                backups[axis.name] = self._save_backup(axis.name, f"before_match_{pair_name}",
+                                                       "before lag matching")
+            before = read(i)
+            rt.writing = True
+            try:
+                result = io(i).write_params(values)
+            finally:
+                rt.writing = False
+            if result["failed"]:
+                raise ServiceError(f"axis {axis.name}: write failed: "
+                                   + "; ".join(f"{k}: {e}" for k, e in result["failed"]))
+            for role, new in result["values"].items():
+                key = rt.profile.tuning.as_dict().get(role, role)
+                defn = rt.profile.param_by_key.get(key)
+                ref = param_ref(defn.label, defn.index, defn.sub) if defn else role
+                self._log_run(state, "info", write_line(axis.name, axis.slave, ref, before.get(role), new,
+                                                        getattr(defn, "unit", "") or ""))
+            return dict(result["values"])
+
+        def limits(i: int, role: str) -> Tuple[float, float]:
+            return io(i).param_limits(role)
+
+        def writable(i: int, role: str) -> bool:
+            return io(i).is_writable(role)
+
+        return GainAccess(read, write, limits, writable)
 
     def _pair(self, names: Sequence[str]) -> List[Any]:
         from .engine.interp_run import PairAxis  # noqa: PLC0415
@@ -2982,13 +3038,14 @@ class AutotuneService:
 
         run_dir = os.path.join(self.paths.runs_dir, state.run_id)
         pair_name = "+".join(req.axes)
+        matching = bool((req.options or {}).get("match"))
         meta = {
             "run_id": state.run_id,
             "started": datetime.now().isoformat(timespec="seconds"),
             "axes": list(req.axes),
             "mode": req.mode,
             "profile": req.profile,
-            "dry_run": True,
+            "dry_run": not matching,
             "request": asdict(req),
             "machine": self._setup.name,
             "interface": self._ifname,
@@ -2997,11 +3054,14 @@ class AutotuneService:
         }
         _write_json(os.path.join(run_dir, "run.json"), {**meta, "status": "running"})
         out: Dict[str, Any] = {"status": "failed", "error": "", "report": None, "results": [], "plan": None}
+        backups: Dict[str, str] = {}
 
         def progress(message: str, step: int, of: int) -> None:
-            state.phase, state.axis = "contour", pair_name
+            phase = "match" if message.startswith(("baseline", "filter", "ff ", "kp ")) else \
+                "verify" if message.startswith("verify") else "contour"
+            state.phase, state.axis = phase, pair_name
             self._emit_run(state, {"type": "tune.progress", "run_id": state.run_id, "axis": pair_name,
-                                   "phase": "contour", "message": message, "step": step, "of": of})
+                                   "phase": phase, "message": message, "step": step, "of": of})
 
         def on_move(result: Dict[str, Any]) -> None:
             self._log_run(state, "info", contour_line(pair_name, result))
@@ -3014,6 +3074,8 @@ class AutotuneService:
                     self._bus, self._pair(req.axes), self._setup.cycle_us, req.options,
                     cancel=state.cancel, run_dir=run_dir, progress=progress, on_move=on_move,
                     feed_cap=self._lag_feed_cap(req.axes, req.options),
+                    gains=self._match_gains(req.axes, state, pair_name, backups) if matching else None,
+                    log=lambda m: self._log_run(state, "info", line(pair_name, "match", m)),
                 )
                 out = runner.run()
             except Exception as exc:  # noqa: BLE001 - never lose a run to a bug
@@ -3022,8 +3084,17 @@ class AutotuneService:
                 status = out["status"]
                 if out["error"] and status != "cancelled":
                     self._log("error", f"{pair_name}  path check  failed  {out['error']}")
-                summary = {pair_name: {"status": status, "reason": out["error"] or "Measured. Nothing written to the drives.",
-                                       "contour": out["report"]}}
+                entry: Dict[str, Any] = {"status": status, "contour": out["report"]}
+                if matching:
+                    m = out.get("match") or {}
+                    entry.update({"match": m, "after": out.get("after"), "backups": dict(backups)})
+                    entry["reason"] = out["error"] or (
+                        "Lags matched. New gains stored on the drives." if status == "improved"
+                        else "Lags already matched. Nothing written." if m.get("status") == "already_matched"
+                        else "No step reduced the lag difference. Starting gains on the drives.")
+                else:
+                    entry["reason"] = out["error"] or "Measured. Nothing written to the drives."
+                summary = {pair_name: entry}
                 record = {**meta, "status": status, "finished": datetime.now().isoformat(timespec="seconds"),
                           "error": out["error"] if status != "cancelled" else "", "summary": summary,
                           "coupling": [], "plan": out["plan"]}
@@ -3036,7 +3107,8 @@ class AutotuneService:
                 try:
                     _write_json(os.path.join(run_dir, "run.json"), record)
                     _write_json(os.path.join(run_dir, "contour.json"),
-                                {"plan": out["plan"], "results": out["results"], "report": out["report"]})
+                                {"plan": out["plan"], "results": out["results"], "report": out["report"],
+                                 "after": out.get("after"), "match": out.get("match")})
                     _write_json(os.path.join(run_dir, "events.json"), state.events, indent=None)
                 except Exception as exc:  # noqa: BLE001
                     self._log("error", f"run  files NOT written  {exc}")
@@ -3044,7 +3116,8 @@ class AutotuneService:
     def start_tune(self, req: TuneRequest) -> str:
         req = tune_request_from(req)
         if req.mode == "interpolation":
-            req.dry_run = True  # measures only, always
+            # Measure only, unless the request asks to match the two lags.
+            req.dry_run = not bool((req.options or {}).get("match"))
         self._no_readout()
         self._no_head_to_head()
         with self._lock:
@@ -3076,6 +3149,8 @@ class AutotuneService:
             try:
                 # Before the worker starts, so this read cannot meet the run's own.
                 estimate = self._contour_plan(req.axes, req.options)["duration_s"] * 1.3 + 2.0
+                if (req.options or {}).get("match"):
+                    estimate *= 3.0  # baselines, up to six trials, verify pass
             except Exception:  # noqa: BLE001 - the worker reports the real refusal
                 estimate = 0.0
         for name in req.axes if req.mode != "interpolation" else []:
@@ -3563,14 +3638,19 @@ class AutotuneService:
         data["events"] = events
         data["measurements"] = [e for e in events if e.get("type") == "tune.measurement"]
         if data.get("mode") == "interpolation":
-            report = None
+            report, after, match = None, None, None
             for res in (data.get("summary") or {}).values():
                 if isinstance(res, dict) and res.get("contour"):
                     report = res["contour"]
+                if isinstance(res, dict):
+                    after = res.get("after") or after
+                    match = res.get("match") or match
             data["contour"] = {
                 "results": [e.get("result") for e in events if e.get("type") == "tune.contour"],
                 "report": report,
                 "plan": data.get("plan"),
+                "after": after,
+                "match": match,
             }
         csv_names: Dict[str, List[str]] = {}
         for name in data.get("axes") or []:
