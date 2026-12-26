@@ -33,7 +33,7 @@ POST_S = 0.2
 START_TOLERANCE_COUNTS = 1.0
 # Options this mode understands. Anything else would be an engine option that
 # could write a gain, and this mode writes nothing: refused.
-ALLOWED_OPTIONS = ("stroke", "feed", "feed_factors", "scored_turns")
+ALLOWED_OPTIONS = ("stroke", "feed", "feed_factors", "scored_turns", "match")
 
 
 LAG_FEED_RATIO = 0.5  # expected lag v / Kp kept under this share of the following-error limit
@@ -113,7 +113,7 @@ def check_pair(axes: Sequence[AxisSetup], options: Optional[Dict[str, Any]] = No
     unknown = sorted(set(options or {}) - set(ALLOWED_OPTIONS) - {"algorithm"})
     if unknown:
         raise InterpolationError(
-            "two axes together only measures; it does not take these options: " + ", ".join(unknown)
+            "circle and diagonal runs do not take these options: " + ", ".join(unknown)
         )
     if (options or {}).get("algorithm"):
         raise InterpolationError("two axes together has no tuning algorithm to choose")
@@ -151,6 +151,8 @@ def check_options(options: Optional[Dict[str, Any]]) -> None:
         bad = [f for f in factors if not lo <= f <= hi]
         if bad:
             raise InterpolationError(f"feed factor {bad[0]:g} is outside {lo:g}..{hi:g}")
+    if opts.get("match") is not None and not isinstance(opts["match"], bool):
+        raise InterpolationError("match must be true or false")
     if opts.get("scored_turns") is not None:
         turns = opts["scored_turns"]
         if isinstance(turns, bool) or not isinstance(turns, (int, float)) or not math.isfinite(float(turns)) \
@@ -178,7 +180,7 @@ def make_plan(
 ) -> Dict[str, Any]:
     """``feed_cap``: highest base feed (units/s) the axes' gains allow, from lag_feed_cap."""
     check_pair([p.setup for p in pair], options)
-    opts = {k: v for k, v in (options or {}).items() if k in ALLOWED_OPTIONS}
+    opts = {k: v for k, v in (options or {}).items() if k in ALLOWED_OPTIONS and k != "match"}
     capped = False
     if feed_cap is not None and feed_cap > 0:
         base = float(opts.get("feed") or min(
@@ -224,6 +226,28 @@ def plan_to_json(plan: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+class _Stopped(Exception):
+    def __init__(self, status: str, error: str) -> None:
+        super().__init__(error)
+        self.status = status
+        self.error = error
+
+
+@dataclasses.dataclass
+class GainAccess:
+    """How a matching run reads and writes the two drives (the service's IO).
+
+    ``read(i)`` and ``write(i, values)`` use canonical role names, ``i`` is
+    0 or 1 (the pair's order). ``write`` returns what the drive holds after
+    rounding. ``limits(i, role)`` -> (lo, hi); ``writable(i, role)`` -> bool.
+    """
+
+    read: Callable[[int], Dict[str, float]]
+    write: Callable[[int, Dict[str, float]], Dict[str, float]]
+    limits: Callable[[int, str], Sequence[float]]
+    writable: Callable[[int, str], bool]
+
+
 class InterpolationRun:
     def __init__(
         self,
@@ -236,6 +260,8 @@ class InterpolationRun:
         progress: Optional[Callable[[str, int, int], None]] = None,
         on_move: Optional[Callable[[Dict[str, Any]], None]] = None,
         feed_cap: Optional[float] = None,
+        gains: Optional[GainAccess] = None,
+        log: Optional[Callable[[str], None]] = None,
     ) -> None:
         self.feed_cap = feed_cap
         self.bus = bus
@@ -247,12 +273,21 @@ class InterpolationRun:
         self.run_dir = run_dir
         self._progress = progress
         self._on_move = on_move
+        self._log = log
+        self.gains = gains
         self.results: List[Dict[str, Any]] = []
         self.plan: Optional[Dict[str, Any]] = None
+        self._played = 0
+        self._of = 0
+        self._phase = "before"
 
     @property
     def name(self) -> str:
         return "+".join(p.setup.name for p in self.pair)
+
+    @property
+    def matching(self) -> bool:
+        return bool(self.options.get("match"))
 
     def _say(self, message: str, step: int, of: int) -> None:
         if self._progress is not None:
@@ -279,68 +314,192 @@ class InterpolationRun:
                     f"({abs(float(a.cmd_counts) - p.start_counts):.0f} counts off)"
                 )
 
+    def _restart_points(self) -> None:
+        """After a gain write (the drive was switched off and on) the command
+        is wherever the axis settled: the moves start from there now."""
+        by, _ = self._snapshot_cmds()
+        for p in self.pair:
+            a = by.get(p.setup.slave)
+            if a is not None:
+                p.start_counts = float(a.cmd_counts)
+        if self.plan is not None:
+            check_travel(self.pair, self.plan)
+
+    def _play(self, move: Any, label: str = "") -> Dict[str, Any]:
+        """Play one move on both axes, save its CSV, return its metrics. Raises _Stopped."""
+        if self.cancel.is_set():
+            raise _Stopped("cancelled", "cancelled")
+        self._check_start()
+        self._played += 1
+        i = self._played
+        meta = move.meta
+        what = meta["name"] + f" at {meta['feed']:.3g} mm/s"
+        self._say(f"{label + ': ' if label else ''}{what}", min(i, self._of), self._of)
+        trajs = {
+            self.pair[0].setup.slave: self.pair[0].to_counts(move.x),
+            self.pair[1].setup.slave: self.pair[1].to_counts(move.y),
+        }
+        handle = self.bus.play(
+            trajs, pre_s=PRE_S, post_s=POST_S,
+            capture_slaves=[p.setup.slave for p in self.pair],
+        )
+        capture = wait_play(handle, self.cancel, move.x.size * self.dt)
+        self._save_csv(i, meta, capture)
+        if capture.aborted:
+            reason = str(capture.abort_reason or "stopped")
+            snap = self.bus.snapshot()
+            if is_obstruction(snap.stop_reason):
+                reason = snap.stop_reason
+            if self.cancel.is_set() or reason == "cancelled":
+                raise _Stopped("cancelled", "cancelled")
+            raise _Stopped("failed", f"{what}: {reason}. Remaining moves not run.")
+        result = self._measure(meta, capture)
+        result["index"] = i
+        result["phase"] = self._phase
+        if label:
+            result["label"] = label
+        return result
+
+    def _scored(self) -> List[Any]:
+        return [m for m in self.plan["moves"] if not m.meta.get("creep")] if self.plan else []
+
+    def _match_moves(self) -> List[Any]:
+        """The short set a matching step plays: every shape once at the test feed."""
+        moves = self._scored()
+        base = [m for m in moves if m.meta.get("feed_factor") == 1.0]
+        if not base and moves:
+            first = moves[0].meta.get("feed_factor")
+            base = [m for m in moves if m.meta.get("feed_factor") == first]
+        return base
+
+    def _emit(self, result: Dict[str, Any]) -> None:
+        if self._on_move is not None and not result.get("creep"):
+            try:
+                self._on_move(result)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _measure_set(self, label: str) -> Dict[str, Any]:
+        """One matching measurement: lags from the diagonals, worst circle RMS."""
+        rs = []
+        for move in self._match_moves():
+            r = self._play(move, label)
+            self.results.append(r)
+            self._emit(r)
+            rs.append(r)
+        diags = [r for r in rs if r.get("scored") and r["kind"] == "diagonal"]
+        circles = [r for r in rs if r.get("scored") and r["kind"] == "circle"]
+        if not diags:
+            raise _Stopped("failed", "no diagonal could be scored: lags not measured")
+        return {
+            "tau": [float(np.mean([r["tau"][0] for r in diags])), float(np.mean([r["tau"][1] for r in diags]))],
+            "circle_rms": max((float(r["contour_rms"]) for r in circles), default=0.0),
+        }
+
     def run(self) -> Dict[str, Any]:
-        """Returns {"status": dry_run|failed|cancelled, "error", "report", "results", "plan"}."""
+        """Returns {"status", "error", "report", "results", "plan"} and, when
+        matching, "after" (report of the verify pass) and "match".
+
+        status: dry_run (measured only), improved (matched, gains written),
+        no_change (matching ran, nothing kept), failed, cancelled. A failed or
+        cancelled matching run writes the starting gains back.
+        """
         error = ""
         status = "dry_run"
+        match: Optional[Dict[str, Any]] = None
+        matcher = None
+        after_report = None
         try:
+            if self.matching and self.gains is None:
+                raise InterpolationError("matching needs access to the drive gains")
             self.plan = make_plan(self.pair, self.cycle_us, self.options, self.feed_cap)
             moves = self.plan["moves"]
-            of = len(moves)
-            for i, move in enumerate(moves, start=1):
-                if self.cancel.is_set():
-                    status, error = "cancelled", "cancelled"
-                    break
-                self._check_start()
-                meta = move.meta
-                what = meta["name"] + f" at {meta['feed']:.3g} mm/s"
-                self._say(f"{what}, {i} of {of}", i, of)
-                trajs = {
-                    self.pair[0].setup.slave: self.pair[0].to_counts(move.x),
-                    self.pair[1].setup.slave: self.pair[1].to_counts(move.y),
-                }
-                handle = self.bus.play(
-                    trajs, pre_s=PRE_S, post_s=POST_S,
-                    capture_slaves=[p.setup.slave for p in self.pair],
-                )
-                capture = wait_play(handle, self.cancel, move.x.size * self.dt)
-                if capture.aborted:
-                    reason = str(capture.abort_reason or "stopped")
-                    snap = self.bus.snapshot()
-                    if is_obstruction(snap.stop_reason):
-                        reason = snap.stop_reason
-                    if self.cancel.is_set() or reason == "cancelled":
-                        status, error = "cancelled", "cancelled"
-                    else:
-                        status = "failed"
-                        error = f"{what}: {reason}. Remaining moves not run."
-                    self._save_csv(i, meta, capture)
-                    break
-                self._save_csv(i, meta, capture)
-                result = self._measure(meta, capture)
-                result["index"] = i
-                self.results.append(result)
-                if self._on_move is not None and not meta.get("creep"):
+            self._of = len(moves)
+            if self.matching:
+                from . import matcher as matcher_mod  # noqa: PLC0415
+
+                # before + up to 2 baselines and 6 trials of the short set + verify
+                self._of = len(moves) + 8 * len(self._match_moves()) + len(self._scored())
+            for move in moves:
+                r = self._play(move)
+                self.results.append(r)
+                self._emit(r)
+            self._check_start()
+            if self.matching:
+                self._phase = "match"
+                g = self.gains
+
+                def write(i: int, values: Dict[str, float]) -> Dict[str, float]:
                     try:
-                        self._on_move(result)
-                    except Exception:  # noqa: BLE001
-                        pass
-            else:
-                self._check_start()
+                        return g.write(i, values)
+                    finally:
+                        self._restart_points()
+
+                matcher = matcher_mod.Matcher(
+                    [p.setup.name for p in self.pair], self._measure_set, g.read, write,
+                    limits=g.limits, writable=g.writable, cancel=self.cancel,
+                    log=lambda s: self._log(s) if self._log else None,
+                )
+                try:
+                    match = matcher.run()
+                except matcher_mod.MatchCancelled:
+                    raise _Stopped("cancelled", "cancelled") from None
+                status = "improved" if match["status"] == "matched" else "no_change"
+                if match["changes"]:
+                    self._phase = "after"
+                    after = []
+                    for move in self._scored():
+                        r = self._play(move, "verify")
+                        self.results.append(r)
+                        self._emit(r)
+                        after.append(r)
+                    self._check_start()
+                    after_report = contour.contour_report(after, axes=[p.setup.name for p in self.pair])
+        except _Stopped as exc:
+            status, error = exc.status, exc.error
         except InterpolationError as exc:
             status, error = "failed", str(exc)
         except Exception as exc:  # noqa: BLE001 - a run never dies without a record
             status = "failed"
             error = str(exc) if isinstance(exc, RuntimeError) else f"{type(exc).__name__}: {exc}"
-        scored = [r for r in self.results if r.get("scored")]
-        report = contour.contour_report(scored, axes=[p.setup.name for p in self.pair]) if scored else None
-        return {
+        restored = None
+        if status in ("failed", "cancelled") and matcher is not None and matcher.gains:
+            restored = self._restore(matcher)
+            if restored:  # a write-back failed: that is the line to read first
+                error = restored + (f" ({error})" if error else "")
+        before = [r for r in self.results if r.get("scored") and r.get("phase") == "before"]
+        report = contour.contour_report(before, axes=[p.setup.name for p in self.pair]) if before else None
+        if match is not None and report is not None:
+            report["summary"] = [s for s in report["summary"] if s != "Nothing was written to a drive."]
+        out = {
             "status": status,
             "error": error,
             "report": report,
             "results": self.results,
             "plan": plan_to_json(self.plan) if self.plan else None,
         }
+        if self.matching:
+            out["after"] = after_report
+            out["match"] = match
+            if matcher is not None and match is None:  # stopped mid-way: what was tried
+                out["match"] = {"status": status, "trials": [t.to_dict() for t in matcher.trials],
+                                "changes": {}, "restored": restored or "starting gains written back"}
+        return out
+
+    def _restore(self, matcher: Any) -> str:
+        """Write the starting gains back to every axis that changed. Returns a note on failure."""
+        bad = []
+        for i, name in enumerate(matcher.names):
+            changed = {r: v for r, v in matcher.original[i].items()
+                       if r in matcher.gains[i] and abs(float(matcher.gains[i][r]) - float(v)) > 1e-9}
+            if not changed:
+                continue
+            try:
+                self.gains.write(i, changed)
+                matcher.gains[i].update(changed)
+            except Exception as exc:  # noqa: BLE001
+                bad.append(f"{name}: {exc}")
+        return ("starting gains NOT restored on " + "; ".join(bad)) if bad else ""
 
     def _measure(self, meta: Dict[str, Any], capture: Any) -> Dict[str, Any]:
         a, b = self.pair
