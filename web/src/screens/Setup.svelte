@@ -5,6 +5,7 @@
   import { AXIS_NAMES, blankAxis, progress, scanCache, setupDraft as sd } from '../lib/draft.svelte';
   import { diLabel, hex, revision, trim, unitLabel } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
+  import GantryDiagram from '../components/GantryDiagram.svelte';
   import Connect from './Connect.svelte';
   import type { AxisSetup, BusHandover, IniCandidate, LimitInput, MachineSetup } from '../lib/types';
 
@@ -296,6 +297,74 @@
     axis.followers = [{ slave, direction: follower?.direction ?? 1, limit_inputs: follower?.slave === slave ? follower.limit_inputs : [] }];
     if (!(axis.racking_limit && axis.racking_limit > 0)) axis.racking_limit = 0.2;
   }
+  // START gantry join: two drives on one beam become one axis. Offered when a
+  // push on the beam turns both motors (status moved_together), or by hand.
+  const inGang = (slave: number) => !!draft?.axes.some((a) => a.slave === slave ? !!a.followers?.length : (a.followers ?? []).some((f) => f.slave === slave));
+  const axisOn = (slave: number) => draft?.axes.find((a) => a.slave === slave);
+  const posOf = (slave: number) => live.axes.find((a) => a.slave === slave)?.pos ?? null;
+  let dismissed = $state<string[]>([]);
+  const offer = $derived.by(() => {
+    if (!draft) return undefined;
+    return (live.status?.moved_together ?? []).find((p) => {
+      const [x, y] = p.slaves;
+      return !dismissed.includes(`${x}-${y}`) && !inGang(x) && !inGang(y) && (axisOn(x) || axisOn(y));
+    });
+  });
+  // Drives free to pair: any drive on the bus that is not already in a gang.
+  const pairable = $derived(slaveChoices.filter((s) => !inGang(s)));
+  let joinOpen = $state(false);
+  let join = $state({ lead: 0, second: 1, direction: 1, racking: 0.2, measured: false });
+  function openJoin(p?: { slaves: [number, number]; direction: number }) {
+    const [x, y] = p ? p.slaves : [pairable[0] ?? 0, pairable[1] ?? 1];
+    // The first drive is the one that already carries an axis, else the lower.
+    const lead = !axisOn(x) && axisOn(y) ? y : x;
+    join = { lead, second: lead === x ? y : x, direction: p ? p.direction : 1, racking: 0.2, measured: !!p };
+    joinOpen = true;
+  }
+  const joinTurning = $derived(turning(join.lead) || turning(join.second));
+  const joinProblem = $derived(
+    join.lead === join.second ? 'Two different drives.'
+    : !(join.racking > 0) ? 'Racking limit above 0.'
+    : '');
+  function joinGang() {
+    if (!draft || joinProblem) return;
+    const { lead, second, direction, racking } = join;
+    let i = draft.axes.findIndex((a) => a.slave === lead);
+    if (i < 0) {
+      const used = new Set(draft.axes.map((a) => a.name));
+      draft.axes.push(blankAxis(AXIS_NAMES.find((n) => !used.has(n)) ?? `J${draft.axes.length}`, lead));
+      i = draft.axes.length - 1;
+    }
+    const j = draft.axes.findIndex((a) => a.slave === second);
+    // The second drive's own limit switches stay with it, in its own count direction.
+    const own = j >= 0 ? draft.axes[j].limit_inputs.filter((l) => l.source_slave == null || l.source_slave === second).map((l) => ({ ...l, source_slave: null })) : [];
+    const ax = draft.axes[i];
+    ax.followers = [{ slave: second, direction, limit_inputs: own }];
+    ax.racking_limit = racking;
+    if (j >= 0) draft.axes.splice(j, 1);
+    sd.selected = draft.axes.indexOf(ax);
+    expanded = -1;
+    dismissed = [...dismissed, `${Math.min(lead, second)}-${Math.max(lead, second)}`];
+    joinOpen = false;
+  }
+  function splitGang() {
+    if (!draft || !axis || !follower) return;
+    const f = follower;
+    const used = new Set(draft.axes.map((a) => a.name));
+    const nb: AxisSetup = blankAxis(AXIS_NAMES.find((n) => !used.has(n)) ?? `J${draft.axes.length}`, f.slave);
+    nb.unit = axis.unit; nb.counts_per_unit = axis.counts_per_unit;
+    nb.limit_inputs = f.limit_inputs.map((l) => ({ ...l }));
+    axis.followers = [];
+    draft.axes.splice(sd.selected + 1, 0, nb);
+  }
+  // Simulator only: turn a motor by hand.
+  let pushSlave = $state(0);
+  let pushError = $state('');
+  async function push(d: number) {
+    pushError = '';
+    try { await api.simPush(pushSlave, d); } catch (e) { pushError = msg(e); }
+  }
+  // END gantry join
   const fixedGains = $derived(liveAxis?.tunable === false || scanCache.slaves?.find((s) => s.position === axis?.slave)?.tunable === false);
 </script>
 
@@ -336,6 +405,17 @@
   {#if loading && !draft}
     <p class="empty">Reading setup</p>
   {:else if draft}
+    {#if offer}
+      <div class="gang-offer" role="status">
+        <span class="gl" aria-hidden="true"><i></i><b></b><i></i></span>
+        <div class="gt">
+          <strong>Drives {offer.slaves[0]} and {offer.slaves[1]} turned together</strong>
+          <span>{offer.direction < 0 ? 'Mirrored' : 'Same direction'}. One beam, two motors: a gantry axis.</span>
+        </div>
+        <button class="btn quiet" onclick={() => (dismissed = [...dismissed, `${offer.slaves[0]}-${offer.slaves[1]}`])}>Dismiss</button>
+        <button class="btn primary" onclick={() => openJoin(offer)}>Join as one axis</button>
+      </div>
+    {/if}
     <div class="table" role="table" aria-label="Axes">
       <div class="tr th" role="row">
         <span role="columnheader">Drive</span>
@@ -353,7 +433,7 @@
             <select class="input num" bind:value={a.slave} aria-label="Drive of axis {a.name} (bus position)">
               {#each slaveChoices as s}<option value={s}>{s}</option>{/each}
             </select>
-            {#if a.followers?.length}<span class="small num">+{a.followers[0].slave}</span>{/if}
+            {#if a.followers?.length}<span class="pairchip num" title="Gantry: drive {a.followers[0].slave} {a.followers[0].direction < 0 ? 'mirrored' : 'same direction'}, moves with drive {a.slave}"><span class="lk" aria-hidden="true"></span>{a.followers[0].slave}</span>{/if}
             {#if turning(a.slave)}<em>moving</em>{/if}
           </span>
           <span role="cell"><input class="input nm" bind:value={a.name} maxlength="8" aria-label="Axis name" /></span>
@@ -507,6 +587,7 @@
                     <p class="small muted">{follower.limit_inputs.length} limit switch{follower.limit_inputs.length > 1 ? 'es' : ''} on drive {follower.slave}, imported. Each stops the whole axis.</p>
                   {/if}
                   <p class="small muted">Both drives are armed, jogged, tuned and stopped together, with the same gains. Squaring is done by LinuxCNC's homing.</p>
+                  <div><button class="btn sm quiet" onclick={splitGang}>Split into two axes</button></div>
                   <p class="note warn">Verify the direction with a 0.1 mm jog before faster moves. A wrong direction twists the beam.</p>
                 {:else}
                   <p class="small muted">Gantry with one motor at each end of the beam.</p>
@@ -527,7 +608,8 @@
 
     <div class="foot">
       <button class="btn sm" onclick={addAxis}>Add axis</button>
-      {#if draft.axes.length > 1}<span class="small muted">Row turns green while its motor is turned by hand.</span>{/if}
+      {#if pairable.length >= 2}<button class="btn sm" onclick={() => openJoin()} title="Gantry: one axis, a motor at each end of the beam">Join two drives</button>{/if}
+      {#if draft.axes.length > 1}<span class="small muted">Turning a motor by hand lights its row. Pushing a gantry beam lights both and offers to join them.</span>{/if}
       <span class="spacer"></span>
       {#if canGive}
         <button class="btn sm" onclick={giveBus} disabled={!!busWorking || live.tuning || live.axes.some((x) => x.armed)}
@@ -537,6 +619,18 @@
       {/if}
       <button class="btn sm" onclick={disconnect} disabled={!!busWorking || live.tuning} title="Switches every drive off and closes the interface">Disconnect</button>
     </div>
+    {#if live.status?.sim && !live.status?.replay && !live.status?.demo}
+      <div class="simpush">
+        <span class="small muted">Simulator, hand push</span>
+        <select class="input num" bind:value={pushSlave} aria-label="Drive to push by hand">
+          {#each slaveChoices as s}<option value={s}>Drive {s}</option>{/each}
+        </select>
+        <button class="btn sm quiet" onclick={() => push(-1)}>−1 {u}</button>
+        <button class="btn sm quiet" onclick={() => push(1)}>+1 {u}</button>
+        {#if live.status?.interface?.startsWith('sim://gantry')}<span class="small muted">Drives 0 and 1 share a beam.</span>{/if}
+        {#if pushError}<span class="small err">{pushError}</span>{/if}
+      </div>
+    {/if}
 
     <details class="set bus">
       <summary><span>Machine and bus</span><span class="val"><span class="num">{draft.name}, {draft.cycle_us} &micro;s</span></span></summary>
@@ -609,8 +703,65 @@
   {/snippet}
 </Dialog>
 
+<Dialog bind:open={joinOpen} title="Gantry axis">
+  <GantryDiagram lead={join.lead} second={join.second} direction={join.direction}
+    leadPos={posOf(join.lead)} secondPos={posOf(join.second)} unit={unitLabel(axisOn(join.lead)?.unit)} moving={joinTurning} />
+  <div class="jg">
+    <label class="field"><span>First drive{#if axisOn(join.lead)}<span class="unit">axis {axisOn(join.lead)?.name}</span>{/if}</span>
+      <select class="input num" bind:value={join.lead}>{#each pairable as s}<option value={s}>Drive {s}</option>{/each}</select>
+    </label>
+    <label class="field"><span>Second drive</span>
+      <select class="input num" bind:value={join.second}>{#each pairable.filter((s) => s !== join.lead) as s}<option value={s}>Drive {s}</option>{/each}</select>
+    </label>
+    <div class="field"><span>Direction of drive {join.second}{#if join.measured}<span class="tag ok sm-tag">measured</span>{/if}</span>
+      <div class="seg">
+        <button aria-pressed={join.direction === 1} onclick={() => { join.direction = 1; join.measured = false; }}>Same</button>
+        <button aria-pressed={join.direction === -1} onclick={() => { join.direction = -1; join.measured = false; }}>Mirrored</button>
+      </div>
+    </div>
+    <label class="field"><span>Racking limit</span>
+      <div class="with-unit"><input class="input num" type="number" step="any" min="0" bind:value={join.racking} /><span class="unit">{unitLabel(axisOn(join.lead)?.unit)}</span></div>
+    </label>
+  </div>
+  <p class="small muted">
+    {#if join.measured}Direction from the push on the beam.{:else}Push the beam by hand: both readouts move, the same sign for Same, opposite signs for Mirrored.{/if}
+    One axis, two drives: armed, jogged, tuned and stopped together with the same gains. The bus stops when the two ends drift apart by more than the racking limit.
+  </p>
+  {#if axisOn(join.second)}<p class="small muted">Axis {axisOn(join.second)?.name} (drive {join.second}) is removed; its limit switches stay with drive {join.second}.</p>{/if}
+  {#if joinProblem}<p class="note warn">{joinProblem}</p>{/if}
+  {#snippet footer()}
+    <button class="btn" onclick={() => (joinOpen = false)}>Back</button>
+    <button class="btn primary" onclick={joinGang} disabled={!!joinProblem}>Join drives {join.lead} and {join.second}</button>
+  {/snippet}
+</Dialog>
+
 <style>
   .gap { margin-bottom: 10px; }
+
+  /* Gantry: the offer, the pair chip in a row, the join dialog. */
+  .gang-offer {
+    display: flex; align-items: center; gap: 14px; margin: 0 0 12px; padding: 10px 12px 10px 14px;
+    background: var(--well); border: 1px solid var(--edge); border-left: 4px solid var(--green); border-radius: var(--r);
+    animation: offer-in 0.25s ease-out;
+  }
+  @keyframes offer-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+  .gang-offer .gt { display: grid; gap: 1px; flex: 1; min-width: 0; }
+  .gang-offer .gt strong { font-size: 17px; font-weight: 600; }
+  .gang-offer .gt span { font-size: 14.5px; color: var(--ink-2); }
+  .gl { display: inline-flex; align-items: center; flex: none; }
+  .gl i { width: 12px; height: 18px; border: 2px solid var(--green); border-radius: 2px; background: var(--green-wash); }
+  .gl b { width: 26px; height: 6px; background: var(--green); }
+  .pairchip {
+    display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px 0 4px; font-size: 13px;
+    border: 1px solid var(--edge); border-radius: 11px; background: var(--panel-raised); color: var(--ink-2); white-space: nowrap;
+  }
+  .pairchip .lk { width: 12px; height: 6px; border: 2px solid var(--blue); border-radius: 4px; position: relative; }
+  .jg { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; margin-top: 12px; }
+  .jg .with-unit { grid-template-columns: minmax(0, 1fr) 30px; }
+  .sm-tag { height: 18px; padding: 0 6px; font-size: 12px; margin-left: 8px; }
+  .simpush { display: flex; align-items: center; gap: 8px; margin: -4px 0 14px; padding: 6px 8px; border: 1px dashed var(--rule); border-radius: var(--r); }
+  .simpush select { width: 100px; }
+  .simpush .err { color: var(--stop-deep); }
   .machine { max-width: 1110px; margin: 0 auto; }
   .tr .with-unit { grid-template-columns: minmax(0, 1fr) 26px; }
   .tr .with-unit.scale { grid-template-columns: minmax(0, 1fr) 72px; }
@@ -629,7 +780,7 @@
   /* The axes: one row each, only what cannot be guessed. */
   .table { display: grid; border-top: 2px solid var(--ink);  }
   .tr {
-    display: grid; grid-template-columns: 84px 76px 170px 220px 72px 1fr;
+    display: grid; grid-template-columns: 124px 76px 170px 220px 72px 1fr;
     gap: 12px; align-items: center; padding: 8px 6px; border-bottom: 1px solid var(--rule);
   }
   .tr.th { padding: 6px; font-size: 14px; font-weight: 500; color: var(--ink-2); }
@@ -715,7 +866,7 @@
 
   @media (max-width: 1500px) {
     .page-head { gap: 10px; }
-    .tr { grid-template-columns: 80px 70px 150px 200px 64px 1fr; gap: 10px; }
+    .tr { grid-template-columns: 118px 70px 150px 200px 64px 1fr; gap: 10px; }
     .detail { gap: 0 16px; }
     .g3 { gap: 6px; }
     .with-unit { gap: 4px; }

@@ -74,10 +74,13 @@ TOKEN_FREE = {
     # at-the-machine tick.
     ("POST", "/api/proposals"): "proposal added",
 }
-# What a request marked as coming from the MCP server may reach, token or not.
-# The MCP server never asks for the token; this holds even if it had one.
+# What a request marked as coming from the command line or the MCP server may
+# reach, token or not. Neither asks for the token; this holds even if one had
+# it. The label is not a lock (anything can leave it out): the lock is the
+# token. The label keeps an honest client inside this list and names it in the log.
 CLIENT_HEADER = "X-DJR-Client"
-MCP_ROUTES = {
+CLIENT_LABELS = ("cli", "mcp")
+CLIENT_ROUTES = {
     ("GET", "/api/status"),
     ("GET", "/api/runs"),
     ("GET", "/api/runs/{id}"),
@@ -424,17 +427,21 @@ def _has_token(request: web.Request) -> bool:
     return hmac.compare_digest(given.encode(), request.app[TOKEN_KEY].encode())
 
 
-def _from_mcp(request: web.Request) -> bool:
-    return request.headers.get(CLIENT_HEADER, "").strip().lower() == "mcp"
+def _client(request: web.Request) -> str:
+    """'cli' or 'mcp' when the request says so, else ''."""
+    label = request.headers.get(CLIENT_HEADER, "").strip().lower()
+    return label if label in CLIENT_LABELS else ""
 
 
 def _source(request: web.Request) -> str:
-    """Who made a mark: the app's own page has the token, nothing else counts as it."""
-    return "ui" if _has_token(request) and not _from_mcp(request) else "mcp"
+    """Who made a mark or a proposal: the app's own page has the token and no
+    client label; anything else is the CLI or MCP (unlabelled counts as MCP)."""
+    label = _client(request)
+    return "ui" if _has_token(request) and not label else (label or "mcp")
 
 
-# Log lines for the write routes MCP may use.
-MCP_SAID = {
+# Log lines for the write routes the CLI and MCP may use.
+CLIENT_SAID = {
     "/api/runs/{id}/feedback": "mark a step",
     "/api/runs/{id}/feedback/{axis}/{step}": "remove a mark",
     "/api/proposals": "propose",
@@ -494,13 +501,14 @@ def _make_guard(bound_host: str, allowed_hosts: Optional[Sequence[str]] = None):
         if request.path.startswith("/api/") and request.method in ("POST", "PUT") and request.can_read_body:
             if request.content_type != "application/json":
                 return _error("Send JSON (Content-Type: application/json)", 415)
-        if _from_mcp(request):
+        label = _client(request)
+        if label:
             key = _route_key(request)
-            if key not in MCP_ROUTES:
-                return _error("Not available over MCP. Use the app.", 403)
-            log.info("via MCP: %s %s", request.method, request.path)
+            if key not in CLIENT_ROUTES:
+                return _error(f"Not available {'over MCP' if label == 'mcp' else 'from the CLI'}. Use the app.", 403)
+            log.info("via %s: %s %s", label.upper(), request.method, request.path)
             if request.method != "GET":
-                request.app[_HUB].emit_log("info", f"MCP  {MCP_SAID.get(key[1], key[1])}")
+                request.app[_HUB].emit_log("info", f"{label.upper()}  {CLIENT_SAID.get(key[1], key[1])}")
         if request.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
             if _route_key(request) not in TOKEN_FREE:
                 if not _has_token(request):
@@ -715,6 +723,22 @@ async def arm(request):
 
 async def rebase_gang(request):
     return _json(await _call(request, _svc(request).rebase_gang, _axis(request)))
+
+
+async def sim_push(request):
+    """Simulator only: push a drive by hand, as a person would turn a motor."""
+    body = await _body(request)
+    slave = body.get("slave") if isinstance(body, dict) else None
+    distance = body.get("distance") if isinstance(body, dict) else None
+    if not isinstance(slave, int) or isinstance(slave, bool) or slave < 0:
+        raise BadRequest("slave must be a bus position")
+    if not isinstance(distance, (int, float)) or isinstance(distance, bool):
+        raise BadRequest("distance must be a number")
+    fn = getattr(_svc(request), "sim_push", None)
+    if fn is None:
+        raise BadRequest("hand push is a simulator feature")
+    await _call(request, fn, slave, float(distance))
+    return _json({"ok": True})
 
 
 async def disarm(request):
@@ -1015,7 +1039,7 @@ async def proposal_add(request):
     body = await _body(request)
     if not isinstance(body, dict):
         raise BadRequest("Body must be an object")
-    return _json(await _call(request, request.app[_DESK].create, body))
+    return _json(await _call(request, request.app[_DESK].create, body, _source(request)))
 
 
 async def proposal_pending(request):
@@ -1238,6 +1262,7 @@ def create_app(
     r.add_post("/api/axes/{axis}/arm", arm)
     r.add_post("/api/axes/{axis}/disarm", disarm)
     r.add_post("/api/axes/{axis}/rebase_gang", rebase_gang)
+    r.add_post("/api/sim/push", sim_push)
     r.add_post("/api/axes/{axis}/jog", jog)
     r.add_post("/api/axes/{axis}/jog/keep", jog_keep)
     r.add_post("/api/axes/{axis}/jog/release", jog_release)

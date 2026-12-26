@@ -80,6 +80,8 @@
   // A "still in alarm" message is stale once no drive reports a fault (an arm reset it) or the bus
   // is gone. The drives' own fault bits, not the alarm list: a new alarm stays out of that list for
   // its first 0.5 s, which would wipe "went back into alarm right after the reset".
+  // A gantry axis counts its second drive too.
+  const driveCount = $derived(live.axes.reduce((n, a) => n + (a.gang ? 2 : 1), 0));
   const anyFault = $derived(live.axes.some((a) => a.fault || a.gang?.fault));
   let hadFault = false;
   $effect(() => {
@@ -136,7 +138,7 @@
         <details class="chip" bind:this={chip} class:trouble={!bus.in_op || !bus.wkc_ok || jit === 'bad'}>
           <summary title="Connection details">
             <span class="lamp green" class:on={bus.in_op && bus.wkc_ok}></span>
-            <span>{live.axes.length} {live.axes.length === 1 ? 'drive' : 'drives'}</span>
+            <span>{driveCount} {driveCount === 1 ? 'drive' : 'drives'}</span>
             {#if live.status?.replay}<span class="tag" title="Runs recorded on a mill. No motion.">replay</span>
             {:else if live.status?.sim}<span class="tag" title="Simulated drives. No motion.">simulator</span>{/if}
             {#if !bus.in_op}<span class="tag bad">offline</span>{/if}

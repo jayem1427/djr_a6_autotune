@@ -63,7 +63,7 @@ stop at the first one that fails. Send back the run folder and the event log
    without a second click. If the "Cycle jitter too high" bar shows, note the
    numbers.
 4. **Position each axis on Tune** (stages 4 to 6, issue #13). Click the axis
-   in the list, Arm it, then hold − or + (or the arrow keys) to walk it off
+   in the list, Arm it, then hold an arrow button (or the arrow keys) to walk it off
    LinuxCNC's home to a spot with room both ways: the jog is not limited by
    the tuning window any more (up to 500 mm, held, slow). The dashed window
    rides on the pointer until **Set zero here** drops it. Try the **here**
@@ -121,6 +121,7 @@ To see real tuning runs instead of simulated ones, run
 |---|---|
 | ![Start](docs/screenshots/00-start-1366.png) | **1. Machine.** One button: **Scan for drives** looks on each network card, stops at the one with servo drives on it and connects. No hardware? The simulator is one click away. |
 | ![Machine](docs/screenshots/03-setup-1366.png) | The same screen then lists one row per drive, in cable order: axis letter, linear or rotary and scale, plus a Vertical tick. That is all a run needs. Turn a motor by hand and its row turns green, which settles which drive is which. Limit switches, speeds, the test move, the following-error trip, direction and a second gantry drive have safe starting values under each row's **More**. A LinuxCNC user can fill the table from an INI file with **Import LinuxCNC INI**. |
+| ![Gantry](docs/screenshots/03h-gantry-join-1366.png) | **Gantry (two drives, one axis).** Push the beam by hand with the drives off: the two drives that turn together are offered as one axis, with the direction measured from the push. One dialog to check it and join. From then on both drives arm, jog, tune and stop together with the same gains, and the bus stops if the two ends drift apart by more than the racking limit (live bar on Tune). Untested on a real gantry. |
 | ![Jog](docs/screenshots/04-jog-1366.png) | **Jog.** Arm an axis where it stands (that spot becomes zero for the session, there is no homing) and nudge it to check direction and scale before anything automatic runs. |
 | ![Limits](docs/screenshots/05-limits-1366.png) | **Limits.** Live view of every drive input and end stop, with a log of each edge. Useful on its own when wiring a machine. |
 | ![Tune](docs/screenshots/08-tune-setup-1366.png) | **2. Tune.** The app does not assume where the machine is. Pick an axis in the list, **Arm** it, and hold **−** / **+** (or the arrow keys) to walk it to a spot with room both ways: the jog is not limited by the tuning window, so an axis parked at LinuxCNC's home or against an end stop walks off it in one go. **Set zero here** drops the tuning window where the axis stands (the two numbers beside it set its size, and **here** measures each side from the machine). Then the run column on the right: profile (Conservative is the default), the moves, the at-the-machine tick, Start. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. |
@@ -130,12 +131,15 @@ To see real tuning runs instead of simulated ones, run
 | ![Drive parameters](docs/screenshots/06-params-1366.png) | **Drive parameters.** Read and edit the gains by hand. Every write is preceded by a full backup, and any backup can be restored. |
 | ![History](docs/screenshots/12-runs-1366.png) | **History.** Every tuning run is kept: each step, its trace and spectrum, and the verdict. |
 
-The same engine runs without the UI:
+**Command line and Claude.** With the app running, a terminal, a script or
+Claude can read runs, mark the step that rang and put a re-tune on the Tune
+screen. Nothing there starts motion: the person at the machine presses Start.
+Text by default, `--json` for programs. [docs/CLI.md](docs/CLI.md), [docs/MCP.md](docs/MCP.md)
 
 ```sh
-djr_a6_autotune scan enp3s0
-djr_a6_autotune tune --axis X --axis Y --simultaneous --profile conservative
-djr_a6_autotune tune --axis Z --dry-run          # measure only, write nothing
+djr_a6_autotune runs list --axis Y
+djr_a6_autotune marks add 20261226-101500 Y 12      # step 12 rang
+djr_a6_autotune propose retune Y 20261226-101500    # waits on the Tune screen
 ```
 
 ## How it keeps the machine safe
@@ -265,6 +269,7 @@ other's tuning ([docs/LINUXCNC.md](docs/LINUXCNC.md)).
 - [docs/COMPARE.md](docs/COMPARE.md): A/B testing a tuned machine, reading the result, where candidates come from, adding a tuning algorithm
 - [docs/QUESTIONS.md](docs/QUESTIONS.md): questions from the first mill sessions and the answers (handover, crash detection, ringing, engines, inertia, presets, travel)
 - [docs/RIGIDITY.md](docs/RIGIDITY.md): what each of the A6-EC's rigidity levels sets (measured), and the developer tool that reads it out without moving anything
+- [docs/CLI.md](docs/CLI.md) and [docs/MCP.md](docs/MCP.md): reading runs, marking steps and proposing a re-tune from a terminal, a script or Claude. No motion
 - [docs/LINUXCNC.md](docs/LINUXCNC.md): when to use the app, what it needs first, and how it and a LinuxCNC config keep out of each other's way
 - [docs/INSTALL.md](docs/INSTALL.md): installing, updating, removing, Windows, troubleshooting
 - [docs/PERMISSIONS.md](docs/PERMISSIONS.md): what real hardware needs from the operating system, and why

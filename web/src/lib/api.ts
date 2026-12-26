@@ -57,6 +57,7 @@ export const api = {
   linuxcncConfigs: () => call<IniCandidate[]>('GET', '/api/import/linuxcnc/configs'),
   arm: (a: string) => call<{ ok: boolean; warning?: string }>('POST', `${ax(a)}/arm`),
   disarm: (a: string) => call('POST', `${ax(a)}/disarm`),
+  simPush: (slave: number, distance: number) => call<{ ok: boolean }>('POST', '/api/sim/push', { slave, distance }),
   rebaseGang: (a: string) => call<{ racking_before: number | null }>('POST', `${ax(a)}/rebase_gang`),
   jog: (a: string, distance: number, speed?: number) => call('POST', `${ax(a)}/jog`, { distance, speed, window: windowId }),
   /** Hold-to-move: runs toward the end of the jog range while jogKeep is sent every ~150 ms. */

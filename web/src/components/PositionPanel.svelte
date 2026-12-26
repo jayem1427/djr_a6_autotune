@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Position one axis before a run, like a pendant: arm, hold − / + (or the
+  // Position one axis before a run, like a pendant: arm, hold an arrow (or the
   // arrow keys) to walk it anywhere in the jog range, then Set zero here to
   // drop the tuning window where it stands. Jogging is not boxed into the
   // window (issue #13): the window is only where the run moves.
@@ -8,6 +8,8 @@
   import { jog, JOG_STEPS } from '../lib/jog.svelte';
   import { errUnit, num, posDigits, trim, unitLabel } from '../lib/fmt';
   import PositionBar from './PositionBar.svelte';
+  import RackingGauge from './RackingGauge.svelte';
+  import JogArrow from './JogArrow.svelte';
   import type { AxisState } from '../lib/types';
 
   let { a, keys = true }: { a: AxisState; /** Arrow keys jog this axis while held. */ keys?: boolean } = $props();
@@ -18,7 +20,9 @@
   const setup = $derived(live.setup?.axes.find((s) => s.name === a.name));
   const maxVel = $derived(setup?.max_vel);
   const st = $derived(jog.stepOf(a.name));
-  const sp = $derived(jog.speedOf(a.name, maxVel));
+  const speeds = $derived(jog.speedsOf(maxVel));
+  const spKey = $derived(jog.speedKeyOf(a.name));
+  const kind = $derived(unit === 'deg' ? 'rotary' : setup?.vertical ? 'vertical' : 'linear');
   const blocked = $derived(live.stopLatched || live.tuning);
   const busy = $derived(!!jog.pending[a.name]);
   const fixed = $derived(a.tunable === false);
@@ -50,7 +54,9 @@
   $effect(() => {
     if (!keys) return;
     const typing = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest('input, select, textarea, [contenteditable]');
-    const dirOf = (k: string) => (k === 'ArrowLeft' ? -1 : k === 'ArrowRight' ? 1 : 0);
+    // Left/right on every axis; up/down too on a vertical one, where the buttons point that way.
+    const dirOf = (k: string) => (k === 'ArrowLeft' ? -1 : k === 'ArrowRight' ? 1
+      : kind === 'vertical' && k === 'ArrowDown' ? -1 : kind === 'vertical' && k === 'ArrowUp' ? 1 : 0);
     const down = (e: KeyboardEvent) => {
       const dir = dirOf(e.key);
       if (!dir || typing(e.target) || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -89,7 +95,7 @@
   {#if !a.armed}
     <div class="off">
       <button class="btn primary big" onclick={() => jog.arm(a.name)} disabled={busy || live.stopLatched}>Arm {a.name}</button>
-      <span class="muted">Drive on, holding position. No motion.</span>
+      <span class="muted">{a.gang ? `Drives ${a.slave} and ${a.gang.slave} on together` : "Drive on"}, holding position. No motion.</span>
     </div>
   {:else}
     <PositionBar travel={a.travel} {rel} {zeroSet} limits={a.limits} {unit} />
@@ -104,7 +110,9 @@
             disabled={!canJog}
             title={st === 0 ? 'Hold to move, release to stop' : undefined}
             aria-label={st === 0 ? `Hold to jog ${a.name} ${dir < 0 ? 'negative' : 'positive'}` : `Jog ${a.name} ${dir < 0 ? 'negative' : 'positive'} by ${st} ${u}`}>
-            <span class="sym">{dir < 0 ? '−' : '+'}</span>{#if st !== 0}<span class="stp">{st}</span>{/if}
+            <span class="sgn">{dir < 0 ? '−' : '+'}</span>
+            <JogArrow {dir} {kind} size={30} />
+            {#if st !== 0}<span class="stp">{st} {u}</span>{/if}
           </button>
         {/each}
       </div>
@@ -117,12 +125,13 @@
         </span>
         <span class="pair">
           <span class="label">Speed</span>
-          <span class="seg" role="group" aria-label="{a.name} jog speed, {u} per second">
-            {#each jog.speedsOf(maxVel) as v}<button class="num" aria-pressed={sp === v} onclick={() => jog.pick(a.name, { speed: v })}>{v}</button>{/each}
+          <span class="seg" role="group" aria-label="{a.name} jog speed">
+            {#each (['slow', 'fast'] as const) as k}<button aria-pressed={spKey === k} onclick={() => jog.pick(a.name, { speed: k })}
+              title="{speeds[k]} {u}/s">{k === 'slow' ? 'Slow' : 'Fast'}</button>{/each}
           </span>
-          <span class="small muted">{u}/s</span>
+          <span class="small muted num rate">{speeds[spKey]} {u}/s</span>
         </span>
-        {#if keys}<span class="small muted kbd"><kbd>←</kbd> <kbd>→</kbd> jog</span>{/if}
+        {#if keys}<span class="small muted kbd">{#if kind === 'vertical'}<kbd>↓</kbd> <kbd>↑</kbd>{:else}<kbd>←</kbd> <kbd>→</kbd>{/if}</span>{/if}
       </div>
     </div>
 
@@ -151,13 +160,7 @@
     <p class="fine small muted">
       Jog range {num(range[0], 0)} to {num(range[1], 0, true)} {u} from zero, slow. End stops not known to the app: watch the axis, STOP or Esc halts.
     </p>
-    {#if a.gang}
-      <p class="small muted">
-        Second drive {a.gang.slave}{a.gang.direction < 0 ? ', reversed' : ''}. Racking
-        <span class="num">{a.gang.racking != null ? num(a.gang.racking * 1000, 1, true) : '--'}</span> {errUnit(unit)},
-        stop at <span class="num">{num(a.gang.racking_limit * 1000, 0)}</span> {errUnit(unit)}.
-      </p>
-    {/if}
+    {#if a.gang}<RackingGauge gang={a.gang} unit={unit} lead={a.slave} />{/if}
   {/if}
 
   {#if a.gang && !a.armed && !a.enabled && !a.gang.enabled && a.gang.racking != null && Math.abs(a.gang.racking) > a.gang.racking_limit}
@@ -192,11 +195,18 @@
   .u { font-size: 16px; color: var(--ink-2); }
   .from { margin-left: 6px; font-size: 15px; }
   .jogrow { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
-  .keys { display: grid; grid-template-columns: 96px 96px; gap: 8px; }
-  .jk { min-height: 56px; padding: 0; touch-action: none; user-select: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
-  .jk .sym { font-size: 28px; line-height: 1; font-family: var(--sans); font-weight: 600; }
-  .jk .stp { font-size: 15px; }
+  .keys { display: grid; grid-template-columns: 108px 108px; gap: 8px; }
+  .jk {
+    position: relative; min-height: 60px; padding: 0; touch-action: none; user-select: none;
+    display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    transition: background-color 80ms, color 80ms, transform 60ms;
+  }
+  .jk:active:not(:disabled) { transform: translateY(1px); }
+  .jk .sgn { position: absolute; top: 4px; left: 8px; font-family: var(--num); font-size: 13px; line-height: 1; color: var(--ink-3); }
+  .jk .stp { font-family: var(--num); font-size: 12px; line-height: 1; color: var(--ink-2); }
   .jk.held { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+  .jk.held .sgn, .jk.held .stp { color: inherit; opacity: 0.7; }
+  .rate { min-width: 56px; }
   .picks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
   .pair { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
   .picks .seg button { min-height: 30px; padding: 0 10px; font-size: 14px; }
@@ -211,7 +221,7 @@
   @media (max-width: 1500px) {
     .pp { padding: 12px 14px; gap: 8px; }
     .pos { font-size: 30px; }
-    .keys { grid-template-columns: 84px 84px; }
-    .jk { min-height: 50px; }
+    .keys { grid-template-columns: 96px 96px; }
+    .jk { min-height: 54px; }
   }
 </style>

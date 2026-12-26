@@ -19,9 +19,23 @@ emulator only.
   gives the after picture. The run view is a ballbar-style polar plot
   (before faint, after bright, one shared scale), readouts with before →
   after, the parameters written and each step. History shows the same.
+- **Command line for the running app** (issue #14, 2026-12-26): `status`,
+  `runs list|show|step`, `params`, `backups`, `preview`, `marks list|add|rm`,
+  `limits`, `propose retune|restore`, `proposal`, `stop`. Text by default,
+  `--json` for programs; exit codes 0 / 1 refused / 2 usage / 3 app not
+  running. The same powers as MCP: read, mark, propose, stop. docs/CLI.md.
+- The CLI and the MCP server share one client and one route list
+  (`client.py`, `CLIENT_ROUTES`). The app names `CLI` or `MCP` in its log,
+  on marks, on proposals and on a run started from one.
+
+- **Jog arrows and two speeds** (2026-12-26): the jog buttons are arrows
+  that point the way the axis moves: left / right on a linear axis, down / up
+  on a vertical one (which also takes the up / down keys), a turn on a rotary
+  one (+ is counter-clockwise). Speed is **Slow** (2 units/s) or **Fast**
+  (20 units/s), both capped at a quarter of the axis maximum.
 - **Tune, rebuilt around positioning** (issue #13, 2026-12-25): one line per
   axis (tick, state, position) and one pendant-style position panel for the
-  axis picked: Arm, hold − / + (or the left / right arrow keys), jog mode and
+  axis picked: Arm, hold an arrow button (or the arrow keys), jog mode and
   speed, the tuning window and **Set zero here**. The run settings (profile,
   mode, dry run, moves, the at-the-machine tick, Start) are one column beside
   it. The whole first run fits 1366x768 without scrolling.
@@ -38,6 +52,17 @@ emulator only.
 - A run is refused when an axis stands outside its tuning window, and Start
   stays off when the test move has no room from where the axis stands.
 - Ganged (gantry) axes: set up, arm, jog, tune and stop as one axis.
+- **Gantry setup by hand push** (2026-12-26): with the drives off, push the
+  beam; the two drives that turn together light up and an offer appears,
+  "Drives 0 and 1 turned together". **Join as one axis** opens a dialog with a
+  top view of the beam, both live positions, the direction measured from the
+  push (Same / Mirrored) and the racking limit. **Join two drives** opens the
+  same dialog without a push; **Split into two axes** undoes it. The status
+  carries `moved_together` (`gang_detect.py`). Tune shows racking as a
+  centre-zero bar against the limit, with the peak marked.
+- Simulator: hand push on the Machine screen (`POST /api/sim/push`, sim param
+  `push`; on `sim://gantry` drives 0 and 1 move together) and an **Open gantry
+  simulator** link on the scan screen.
 - Measure-only two-axis interpolation run.
 - Ringing and Clean marks on a step, and re-tune below it.
 - Debian package with a capability launcher and a first-run system check.
@@ -50,6 +75,10 @@ emulator only.
 
 ### Changed
 
+- `djr_a6_autotune tune` runs on the simulated machine only. On real drives it
+  is refused before the bus opens (tune in the app, or `propose retune`), and
+  `--yes`, which skipped the only confirmation, is gone. `scan` is refused
+  while the app runs.
 - STOP is always a filled red button; its second line no longer clips.
 - Machine asks per axis only drive, letter, linear or rotary, scale and
   Vertical. The tuning window moved to Tune (and to the row's More).

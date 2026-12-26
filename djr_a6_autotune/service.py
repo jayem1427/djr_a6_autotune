@@ -58,6 +58,7 @@ from .engine.config import PROFILES, OneClickConfig, OptionError, config_for_axi
 from .engine.io import StandaloneTuneIO, wait_play
 from . import fastcapture, feedback
 from .alarms import DriveAlarms, fault_words, stop_slave
+from .gang_detect import GangDetector
 from .engine.journal import jsonable
 from .engine.simultaneous import Member, SimultaneousCoordinator
 from .engine.tracking import rest_torque_noise
@@ -518,6 +519,10 @@ class AutotuneService:
         self._threads_started = False
         self._closing = threading.Event()
         self._last_stop = False
+        # Two drives turned together by hand (a gantry beam pushed): offered
+        # on the Machine screen as one ganged axis.
+        self._gang_detect = GangDetector()
+        self._gang_detect_lock = threading.Lock()
         self._foreign_stop_sent = False
         self._alarms = DriveAlarms(self._log)
         self.last_import_warnings: List[str] = []
@@ -760,6 +765,8 @@ class AutotuneService:
             else:
                 setup = setup_from_dict(self._merge_saved(data))
         new_setup: Optional[MachineSetup] = None
+        with self._gang_detect_lock:
+            self._gang_detect.reset()  # positions from another bus session mean nothing
         with self._lock:
             if self._connected:
                 raise ServiceError("already connected: disconnect first")
@@ -1281,7 +1288,55 @@ class AutotuneService:
         self._last_stop = snap.stop_latched
         self._alarms.update(self._bus, snap, self._alarm_slaves())
         event["alarms"] = self._alarms.items()
+        event["moved_together"] = self._moved_together(event["t"], snap)
         return event
+
+    def _moved_together(self, t: float, snap: Any) -> List[Dict[str, Any]]:
+        """Pairs of drives that turned together by hand, drives off (gang_detect).
+
+        Only drives that are off, not armed and in no gang take part. The
+        threshold is 0.15 mm (1 degree) of the drive's own axis setup."""
+        busy = self._tune.running or bool(self._fast.owner)
+        ganged: set = set()
+        min_counts: Dict[int, float] = {}
+        for axis in self._setup.axes:
+            rt = self._rt.get(axis.name)
+            if axis.followers or (rt is not None and rt.armed):
+                ganged.add(axis.slave)
+                ganged.update(f.slave for f in axis.followers)
+            if axis.counts_per_unit > 0:
+                min_counts[axis.slave] = abs(axis.counts_per_unit) * (0.15 if axis.unit == "mm" else 1.0)
+        counts = {
+            a.position: float(a.pos_counts)
+            for a in snap.axes
+            if not busy and not a.enabled and not a.fault and a.position not in ganged
+        }
+        with self._gang_detect_lock:
+            self._gang_detect.feed(float(t), counts, min_counts)
+            return self._gang_detect.pairs(float(t), exclude=ganged)
+
+    def sim_push(self, slave: int, distance: float) -> None:
+        """Simulator only: push a drive by hand (drive off), ``distance`` in
+        the units of the axis on that drive (counts when no axis uses it).
+        On ``sim://gantry`` drives 0 and 1 share a beam, so both move."""
+        with self._lock:
+            if not self._connected or self._bus is None or not self._ifname.startswith(SIM_PREFIX):
+                raise ServiceError("hand push is a simulator feature")
+            setter = getattr(self._bus, "sim_set_param", None)
+            if not callable(setter):
+                raise ServiceError("this simulator has no hand push (no real-time core)")
+            if not isinstance(distance, (int, float)) or not math.isfinite(distance):
+                raise ServiceError("distance must be a number")
+            axis = next((a for a in self._setup.axes if a.slave == slave), None)
+            counts = float(distance)
+            if axis is not None:
+                counts = float(distance) * axis.counts_per_unit * (1.0 if axis.direction >= 0 else -1.0)
+            if abs(counts) > 5e7:
+                raise ServiceError("push too far")
+            try:
+                setter(int(slave), "push", counts)
+            except Exception as exc:  # noqa: BLE001
+                raise ServiceError(f"hand push on drive {slave}: {exc}") from exc
 
     def _alarm_slaves(self) -> Dict[int, Tuple[str, DriveProfile]]:
         """Every drive of the setup: position -> (label, profile)."""
@@ -3703,7 +3758,7 @@ class AutotuneService:
             "info",
             line(clean["axis"], f"step {clean['step']} marked",
                  "fine" if clean["kind"] == "fine" else f"{clean['kind']}, {clean['severity']}",
-                 "via MCP" if source == "mcp" else "", f"run {run_id}"),
+                 f"via {source.upper()}" if source in ("cli", "mcp") else "", f"run {run_id}"),
         )
         if live and clean["kind"] != "fine":
             self._hold_live(state, run, marks, clean)

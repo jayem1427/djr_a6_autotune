@@ -5,34 +5,34 @@ import { api, msg } from './api';
 
 // 0 = hold to move. Few choices on purpose (issue #13).
 export const JOG_STEPS = [0, 0.1, 1];
-export const JOG_SPEEDS = [1, 5, 20]; // axis units per second
+// Two speeds, like a pendant: Slow to creep up on something, Fast to cross the table.
+export const JOG_SPEEDS = { slow: 2, fast: 20 }; // axis units per second
+export type JogSpeed = keyof typeof JOG_SPEEDS;
 const DEFAULT_STEP = 0;
-const DEFAULT_SPEED = 5;
+const DEFAULT_SPEED: JogSpeed = 'slow';
 const MAX_SHARE = 0.25; // of the axis maximum; the server enforces the same cap
 const KEEP_MS = 150; // hold lease renewal; the server stops after 400 ms without one
 
 class Jog {
   // Kept while the app is open, never saved.
-  picked = $state<Record<string, { step?: number; speed?: number }>>({});
+  picked = $state<Record<string, { step?: number; speed?: JogSpeed }>>({});
   errors = $state<Record<string, string>>({});
   warns = $state<Record<string, string>>({});
   pending = $state<Record<string, boolean>>({});
   holding = $state<{ axis: string; dir: number } | null>(null);
   #timer: ReturnType<typeof setInterval> | null = null;
 
-  /** Speeds offered for an axis: the list, cut off at a quarter of its maximum. */
-  speedsOf(maxVel?: number): number[] {
-    if (!maxVel) return JOG_SPEEDS;
-    const ok = JOG_SPEEDS.filter((v) => v <= maxVel * MAX_SHARE + 1e-9);
-    return ok.length ? ok : [Number((maxVel * MAX_SHARE).toPrecision(2))];
+  /** Slow and Fast in axis units per second, both held under a quarter of the axis maximum. */
+  speedsOf(maxVel?: number): Record<JogSpeed, number> {
+    const cap = maxVel ? maxVel * MAX_SHARE : Infinity;
+    const r = (v: number) => Number(v.toPrecision(2));
+    const fast = Math.min(JOG_SPEEDS.fast, r(cap));
+    return { slow: Math.min(JOG_SPEEDS.slow, r(fast / 4)), fast };
   }
   stepOf(name: string): number { return this.picked[name]?.step ?? DEFAULT_STEP; }
-  speedOf(name: string, maxVel?: number): number {
-    const list = this.speedsOf(maxVel);
-    const want = this.picked[name]?.speed ?? DEFAULT_SPEED;
-    return list.includes(want) ? want : list.filter((v) => v <= want).pop() ?? list[0];
-  }
-  pick(name: string, what: { step?: number; speed?: number }) { this.picked = { ...this.picked, [name]: { ...this.picked[name], ...what } }; }
+  speedKeyOf(name: string): JogSpeed { return this.picked[name]?.speed ?? DEFAULT_SPEED; }
+  speedOf(name: string, maxVel?: number): number { return this.speedsOf(maxVel)[this.speedKeyOf(name)]; }
+  pick(name: string, what: { step?: number; speed?: JogSpeed }) { this.picked = { ...this.picked, [name]: { ...this.picked[name], ...what } }; }
 
   /** Run one request for an axis, keeping its busy flag and error line. */
   async act(name: string, fn: () => Promise<unknown>): Promise<boolean> {
