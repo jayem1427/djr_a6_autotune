@@ -43,7 +43,9 @@ djr_a6_autotune/
     service.py          implements contracts.Service on top of a MotionBus
     linuxcnc_import.py  reads a LinuxCNC INI (+ HAL + ethercat-conf.xml) into MachineSetup
     server/             aiohttp app: REST + one WebSocket, serves web/dist
-    cli.py              `djr_a6_autotune` command (server + opens UI), `djr_a6_autotune tune ...` headless
+    cli.py              `djr_a6_autotune` command (server + opens UI), local commands, `tune --sim` headless (simulator only)
+    cli_client.py       commands for the running app (status, runs, marks, propose, stop): docs/CLI.md
+    client.py           the one client and route list the CLI and MCP share
   web/                  UI source (TypeScript, Vite). Built output -> djr_a6_autotune/server/static/
   docs/                 user docs (install, first run, safety, adding a drive)
   tests/                pytest

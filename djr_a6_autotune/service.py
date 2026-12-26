@@ -3623,7 +3623,7 @@ class AutotuneService:
             "info",
             line(clean["axis"], f"step {clean['step']} marked",
                  "fine" if clean["kind"] == "fine" else f"{clean['kind']}, {clean['severity']}",
-                 "via MCP" if source == "mcp" else "", f"run {run_id}"),
+                 f"via {source.upper()}" if source in ("cli", "mcp") else "", f"run {run_id}"),
         )
         if live and clean["kind"] != "fine":
             self._hold_live(state, run, marks, clean)

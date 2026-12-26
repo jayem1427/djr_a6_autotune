@@ -64,13 +64,29 @@ def test_tune_dry_run_and_bad_arguments(fast_cli, capsys):
     assert fast_cli[-1].sdo_write_log == []
     assert cli.main(["tune", "--sim", "--axis", "Q"]) == 2
     assert "unknown axis Q" in capsys.readouterr().err
-    # no saved setup and no --sim: a clear message, not a traceback
-    assert cli.main(["tune", "--axis", "X"]) == 2
+    # no saved setup and no --sim: a clear refusal, not a traceback
+    assert cli.main(["tune", "--axis", "X"]) == 1
     with pytest.raises(SystemExit):
         cli.main(["tune"])
 
 
-def test_real_drives_need_a_typed_yes(fast_cli, capsys, monkeypatch):
+def test_tune_is_refused_on_real_drives_before_the_bus_opens(fast_cli, capsys, monkeypatch, tmp_path):
+    # a saved setup on a real interface: refused, nothing opened
+    from djr_a6_autotune.service import default_sim_setup
+
+    setup = default_sim_setup()
+    setup.interface = "enp3s0"
+    AutotuneService(bus_factory=lambda: FakeBus()).put_setup(setup)
+    fast_cli.clear()
+    assert cli.main(["tune", "--axis", "X"]) == 1
+    err = capsys.readouterr().err
+    assert "simulated machine only" in err and "propose retune" in err
+    assert all(not b._open and b.play_log == [] and b.sdo_write_log == [] for b in fast_cli)
+    with pytest.raises(SystemExit):  # the old confirmation skip is gone
+        cli.main(["tune", "--sim", "--axis", "X", "--yes"])
+
+
+def test_tune_refuses_a_bus_that_turns_out_real(fast_cli, capsys, monkeypatch):
     class NotSim(FakeBus):
         def snapshot(self):
             snap = super().snapshot()
@@ -82,11 +98,16 @@ def test_real_drives_need_a_typed_yes(fast_cli, capsys, monkeypatch):
         cli, "AutotuneService",
         lambda **kw: AutotuneService(bus_factory=lambda: bus, disable_settle_s=0.0, **kw),
     )
-    monkeypatch.setattr(cli.sys, "stdin", __import__("io").StringIO("no\n"))
     assert cli.main(["tune", "--sim", "--axis", "X"]) == 1
-    out = capsys.readouterr().out
-    assert "REAL DRIVES" in out and "E-stop" in out and "not started" in out
+    assert "simulated machine only" in capsys.readouterr().err
     assert bus.play_log == [] and bus.sdo_write_log == []
+
+
+def test_scan_refuses_while_the_app_runs(fast_cli, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "_already_running", lambda host, port: f"http://127.0.0.1:{port}/")
+    assert cli.main(["scan", "sim://a6x4"]) == 1
+    assert "the app holds the bus" in capsys.readouterr().err
+    assert fast_cli == []
 
 
 @pytest.mark.skipif(not os.path.isfile(MILL_INI), reason="mill config not present")

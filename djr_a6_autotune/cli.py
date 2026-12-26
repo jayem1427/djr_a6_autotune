@@ -4,16 +4,20 @@
     djr_a6_autotune serve [--host H] [--allowed-host NAME] [--port P] [--no-window] [--sim]
     djr_a6_autotune interfaces           list network interfaces the core can open
     djr_a6_autotune scan IFACE           list the drives on an interface
-    djr_a6_autotune tune --axis X [--axis Y] [--simultaneous] [--profile P]
-                  [--dry-run] [--sim] [--yes]
+    djr_a6_autotune tune --sim --axis X [--axis Y] [--simultaneous] [--profile P] [--dry-run]
     djr_a6_autotune import-linuxcnc PATH [--save]
     djr_a6_autotune bus status|take|give  hand the EtherCAT port over from / back to LinuxCNC
     djr_a6_autotune mcp [--port P]       MCP server on stdio for the app running on this PC
     djr_a6_autotune check                is this PC set up for real drives? Changes nothing
     djr_a6_autotune --version
 
-``tune`` runs headless on the saved setup (or the built-in simulated machine
-with ``--sim``): connect, arm the axes where they stand, tune, disarm.
+Commands for the app that is running (status, runs, params, backups, preview,
+marks, limits, propose, proposal, stop): cli_client.py and docs/CLI.md. They
+have the same powers as MCP: read, mark, propose, stop.
+
+``tune`` runs headless on the simulated machine only: connect, arm, tune,
+disarm. On real drives a tune starts in the app, by the person at the machine;
+from a script or an assistant, ``propose retune`` puts one on the Tune screen.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ import threading
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from . import cli_client
 from .contracts import TuneRequest
 from .service import AutotuneService, ServiceError, default_sim_setup, setup_to_dict
 
@@ -51,10 +56,11 @@ def _parser() -> argparse.ArgumentParser:
 
     sub.add_parser("interfaces", help="list network interfaces")
 
-    scan = sub.add_parser("scan", help="list the drives on an interface")
+    scan = sub.add_parser("scan", help="list the drives on an interface (not while the app runs)")
     scan.add_argument("interface")
+    scan.add_argument("--port", type=int, default=8765, help="the port the app listens on, to check it is closed")
 
-    tune = sub.add_parser("tune", help="tune one or more axes without the UI")
+    tune = sub.add_parser("tune", help="tune axes of the simulated machine without the UI")
     tune.add_argument("--axis", action="append", required=True, help="axis name (repeatable)")
     tune.add_argument("--simultaneous", action="store_true", help="tune the axes in lockstep")
     tune.add_argument("--profile", default="conservative",
@@ -62,7 +68,6 @@ def _parser() -> argparse.ArgumentParser:
     tune.add_argument("--dry-run", action="store_true",
                       help="measure the baseline only, write nothing")
     tune.add_argument("--sim", action="store_true", help="use the simulated machine")
-    tune.add_argument("--yes", action="store_true", help="skip the confirmation before motion")
     tune.add_argument("--option", action="append", default=[], metavar="KEY=VALUE",
                       help="engine option override (repeatable)")
 
@@ -77,6 +82,8 @@ def _parser() -> argparse.ArgumentParser:
     imp = sub.add_parser("import-linuxcnc", help="read a LinuxCNC INI into a setup")
     imp.add_argument("path")
     imp.add_argument("--save", action="store_true", help="store it as the current setup")
+
+    cli_client.add_commands(sub)
     return parser
 
 
@@ -147,6 +154,10 @@ def _cmd_interfaces(_args: argparse.Namespace) -> int:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
+    running = _already_running("127.0.0.1", getattr(args, "port", 8765))
+    if running:
+        print(f"djr_a6_autotune: the app holds the bus ({running}): scan in the app", file=sys.stderr)
+        return 1
     service = AutotuneService()
     rows = service.scan(args.interface)
     if not rows:
@@ -197,13 +208,23 @@ class _Printer:
             self.done.set()
 
 
+SIM_ONLY = ("headless tune runs on the simulated machine only (--sim). On real drives: "
+            "start the app and tune there, or `djr_a6_autotune propose retune AXIS RUN` "
+            "to put a re-tune on its Tune screen")
+
+
 def _cmd_tune(args: argparse.Namespace) -> int:
     service = AutotuneService(force_sim=args.sim)
-    printer = _Printer()
-    service.subscribe(printer)
     setup = service.get_setup()
     if args.sim and not setup.interface.startswith("sim://"):
         setup = default_sim_setup()
+    if not setup.interface.startswith("sim://"):
+        # Refused before the bus opens: no motion path outside the app.
+        service.close()
+        print(f"djr_a6_autotune: {SIM_ONLY}", file=sys.stderr)
+        return 1
+    printer = _Printer()
+    service.subscribe(printer)
     names = {a.name for a in setup.axes}
     missing = [a for a in args.axis if a not in names]
     if missing:
@@ -225,18 +246,10 @@ def _cmd_tune(args: argparse.Namespace) -> int:
     try:
         service.connect(setup)
         state = service.status()
-        print(f"connected to {state['interface']} ({'simulated' if state['sim'] else 'REAL DRIVES'})")
-        if not state["sim"] and not args.yes:
-            print(
-                "Axes to be enabled and moved: "
-                + ", ".join(args.axis)
-                + "\nPath clear and E-stop within reach required. Type 'yes' to start motion: ",
-                end="",
-                flush=True,
-            )
-            if sys.stdin.readline().strip().lower() != "yes":
-                print("not started")
-                return 1
+        if not state["sim"]:
+            print(f"djr_a6_autotune: {SIM_ONLY}", file=sys.stderr)
+            return 1
+        print(f"connected to {state['interface']} (simulated)")
         for name in args.axis:
             out = service.arm(name) or {}
             armed.append(name)
@@ -342,6 +355,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             from . import mcp_server  # noqa: PLC0415
 
             return mcp_server.main(args.port)
+        if args.command in cli_client.COMMANDS:
+            return cli_client.run(args)
         if args.command == "check":
             from . import syscheck  # noqa: PLC0415
 

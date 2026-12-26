@@ -11,7 +11,8 @@ pytest.importorskip("mcp.server.mcpserver")
 from mcp import Client  # noqa: E402
 
 from djr_a6_autotune import mcp_server  # noqa: E402
-from djr_a6_autotune.server.app import MCP_ROUTES  # noqa: E402
+from djr_a6_autotune import client as shared  # noqa: E402
+from djr_a6_autotune.server.app import CLIENT_ROUTES  # noqa: E402
 from server_harness import Harness, run  # noqa: E402
 
 TOOLS = {
@@ -22,7 +23,7 @@ TOOLS = {
 
 
 def _server(h):
-    return mcp_server.build(mcp_server.AppClient(h.client.port))
+    return mcp_server.build(mcp_server.AppClient(h.client.port, client="mcp"))
 
 
 async def _use(c, name, ok=True, **args):
@@ -33,7 +34,7 @@ async def _use(c, name, ok=True, **args):
 
 
 def test_the_tool_list_is_closed_and_its_routes_match_the_app():
-    assert mcp_server.ROUTES == MCP_ROUTES
+    assert shared.ROUTES == CLIENT_ROUTES and mcp_server.ROUTES is shared.ROUTES
 
     async def go():
         async with Harness() as h:
@@ -47,14 +48,14 @@ def test_the_tool_list_is_closed_and_its_routes_match_the_app():
 
 def test_the_client_refuses_other_routes_and_odd_names():
     async def go():
-        client = mcp_server.AppClient(1)
+        client = mcp_server.AppClient(1, client="mcp")
         for method, route in (("POST", "/api/tune"), ("GET", "/api/session"), ("POST", "/api/proposals/{id}/accept")):
             with pytest.raises(mcp_server.AppError, match="not available"):
-                await client.call(method, route, id="x")
+                await client.acall(method, route, id="x")
         with pytest.raises(mcp_server.AppError, match="bad name"):
-            await client.call("GET", "/api/runs/{id}", id="..")
-        with pytest.raises(mcp_server.AppError, match="not answering"):
-            await client.call("GET", "/api/status")
+            await client.acall("GET", "/api/runs/{id}", id="..")
+        with pytest.raises(shared.AppNotRunning, match="not answering"):
+            await client.acall("GET", "/api/status")
         assert mcp_server._segment("../tune") == "..%2Ftune"
     run(go())
 

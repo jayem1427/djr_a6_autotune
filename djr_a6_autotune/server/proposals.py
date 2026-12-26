@@ -124,7 +124,9 @@ class ProposalDesk:
 
     # -- making one ------------------------------------------------------------
 
-    def create(self, body: Dict[str, Any]) -> Dict[str, Any]:
+    def create(self, body: Dict[str, Any], source: str = "mcp") -> Dict[str, Any]:
+        """A proposal from the CLI or MCP (``source``), pending on the Tune screen."""
+        source = source if source in ("cli", "mcp") else "mcp"
         kind = body.get("kind")
         axis = body.get("axis")
         if kind not in ("retune", "restore"):
@@ -140,9 +142,9 @@ class ProposalDesk:
                 raise RuntimeError("a proposal is already pending: it must be started, refused or expire first")
             self._ready()
             stops, setup = self._stops, self._setup_key()
-            made = self._retune(axis, body) if kind == "retune" else self._restore(axis, body)
+            made = self._retune(axis, body, source) if kind == "retune" else self._restore(axis, body)
             p = {
-                "id": secrets.token_hex(6), "kind": kind, "axis": axis, "source": "mcp",
+                "id": secrets.token_hex(6), "kind": kind, "axis": axis, "source": source,
                 "made": datetime.now().isoformat(timespec="seconds"), "status": "pending", "reason": "",
                 "new_run_id": None, **made,
                 "_until": self._clock() + TTL_S, "_stops": stops, "_setup": setup,
@@ -151,7 +153,7 @@ class ProposalDesk:
             self._all[p["id"]] = p
             for old in list(self._all)[:-KEEP]:
                 del self._all[old]
-            self._say(line("proposal", p["id"], "pending", f"{kind} {axis}", "from MCP"))
+            self._say(line("proposal", p["id"], "pending", f"{kind} {axis}", f"from {source.upper()}"))
             self._emit({"type": "proposal", "id": p["id"], "status": "pending"})
             return self._view(p, self._clock())
 
@@ -176,7 +178,7 @@ class ProposalDesk:
                 return a
         raise KeyError(f"unknown axis {axis}")
 
-    def _retune(self, axis: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    def _retune(self, axis: str, body: Dict[str, Any], source: str = "mcp") -> Dict[str, Any]:
         run_id = body.get("run_id")
         if not isinstance(run_id, str) or not run_id:
             raise ValueError("run_id is required")
@@ -210,8 +212,8 @@ class ProposalDesk:
             name, unit = LIMITS[key]
             reasons = [r for r in reasons if r["option"] != key]
             reasons.append({"option": key, "value": float(value), "step": None,
-                            "text": f"{name} max {value:.4g} {unit}, from the MCP request"})
-        req = TuneRequest(axes=[axis], profile=profile, options=dict(options), parent_run=run_id, proposed_by="mcp")
+                            "text": f"{name} max {value:.4g} {unit}, from the {source.upper()} request"})
+        req = TuneRequest(axes=[axis], profile=profile, options=dict(options), parent_run=run_id, proposed_by=source)
         self._checked(req)
         a = self._axis_setup(axis)
         return {
@@ -272,7 +274,7 @@ class ProposalDesk:
             self._ready()
             if p["kind"] == "retune":
                 req = TuneRequest(axes=[p["axis"]], profile=p["profile"], options=dict(p["limits"]["options"]),
-                                  parent_run=p["run_id"], proposed_by="mcp")
+                                  parent_run=p["run_id"], proposed_by=p["source"])
                 self._checked(req)
                 new_run = self._service.start_tune(req)
             else:

@@ -4,7 +4,7 @@ import asyncio
 import pytest
 
 from djr_a6_autotune.server import proposals
-from djr_a6_autotune.server.app import _DESK, MCP_ROUTES, TOKEN_FREE
+from djr_a6_autotune.server.app import _DESK, CLIENT_ROUTES, TOKEN_FREE
 from server_harness import Harness, run
 
 MCP = {"X-DJR-Client": "mcp"}
@@ -183,7 +183,7 @@ def test_mcp_reaches_only_its_own_routes_even_with_the_token():
             assert (await h.get("/api/status"))["bus"]["stop_latched"]
     run(go())
     # Every write it may reach needs no token, so none of them moves or writes by itself.
-    assert {r for r in MCP_ROUTES if r[0] != "GET"} <= set(TOKEN_FREE)
+    assert {r for r in CLIENT_ROUTES if r[0] != "GET"} <= set(TOKEN_FREE)
 
 
 def test_a_run_in_progress_is_marked_only_from_the_page():

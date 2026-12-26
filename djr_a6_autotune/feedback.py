@@ -31,7 +31,7 @@ from .engine.config import PROFILES, OneClickConfig
 
 KINDS = ("ringing", "hiss", "whine", "rough", "fine")
 SEVERITIES = ("slight", "bad")
-SOURCES = ("ui", "mcp")
+SOURCES = ("ui", "cli", "mcp")
 NOTE_MAX = 280
 FILE_NAME = "feedback.json"
 
