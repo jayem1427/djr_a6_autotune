@@ -717,6 +717,22 @@ async def rebase_gang(request):
     return _json(await _call(request, _svc(request).rebase_gang, _axis(request)))
 
 
+async def sim_push(request):
+    """Simulator only: push a drive by hand, as a person would turn a motor."""
+    body = await _body(request)
+    slave = body.get("slave") if isinstance(body, dict) else None
+    distance = body.get("distance") if isinstance(body, dict) else None
+    if not isinstance(slave, int) or isinstance(slave, bool) or slave < 0:
+        raise BadRequest("slave must be a bus position")
+    if not isinstance(distance, (int, float)) or isinstance(distance, bool):
+        raise BadRequest("distance must be a number")
+    fn = getattr(_svc(request), "sim_push", None)
+    if fn is None:
+        raise BadRequest("hand push is a simulator feature")
+    await _call(request, fn, slave, float(distance))
+    return _json({"ok": True})
+
+
 async def disarm(request):
     await _call(request, _svc(request).disarm, _axis(request))
     return _json({"ok": True})
@@ -1238,6 +1254,7 @@ def create_app(
     r.add_post("/api/axes/{axis}/arm", arm)
     r.add_post("/api/axes/{axis}/disarm", disarm)
     r.add_post("/api/axes/{axis}/rebase_gang", rebase_gang)
+    r.add_post("/api/sim/push", sim_push)
     r.add_post("/api/axes/{axis}/jog", jog)
     r.add_post("/api/axes/{axis}/jog/keep", jog_keep)
     r.add_post("/api/axes/{axis}/jog/release", jog_release)

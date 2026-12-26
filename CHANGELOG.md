@@ -29,6 +29,17 @@ emulator only.
 - A run is refused when an axis stands outside its tuning window, and Start
   stays off when the test move has no room from where the axis stands.
 - Ganged (gantry) axes: set up, arm, jog, tune and stop as one axis.
+- **Gantry setup by hand push** (2026-12-26): with the drives off, push the
+  beam; the two drives that turn together light up and an offer appears,
+  "Drives 0 and 1 turned together". **Join as one axis** opens a dialog with a
+  top view of the beam, both live positions, the direction measured from the
+  push (Same / Mirrored) and the racking limit. **Join two drives** opens the
+  same dialog without a push; **Split into two axes** undoes it. The status
+  carries `moved_together` (`gang_detect.py`). Tune shows racking as a
+  centre-zero bar against the limit, with the peak marked.
+- Simulator: hand push on the Machine screen (`POST /api/sim/push`, sim param
+  `push`; on `sim://gantry` drives 0 and 1 move together) and an **Open gantry
+  simulator** link on the scan screen.
 - Measure-only two-axis interpolation run.
 - Ringing and Clean marks on a step, and re-tune below it.
 - Debian package with a capability launcher and a first-run system check.

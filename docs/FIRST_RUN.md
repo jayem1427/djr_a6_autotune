@@ -370,17 +370,33 @@ before running it again.
 
 The Lemontart mill has no ganged axis, so none of the stages above use one.
 A gantry axis (a motor at each end of the beam) is set up as one axis with a
-second drive: Machine, the axis row's More, Second drive (gantry). A
-LinuxCNC config with two joints on one letter imports that way.
+second drive. Three ways in:
+
+- **Push the beam by hand** with the drives off. Both rows light up and an
+  offer appears: "Drives 0 and 1 turned together". **Join as one axis**
+  opens the gantry dialog with the direction already measured (same sign on
+  both readouts = Same, opposite = Mirrored). Check the racking limit, join,
+  save.
+- **Join two drives** under the table: the same dialog, direction set by hand.
+- A LinuxCNC config with two joints on one letter imports as a gantry.
+
+The axis row then shows the second drive as a chip next to the drive number.
+More, Second drive (gantry) holds the same settings and **Split into two
+axes**. A push is only an offer: nothing is joined until Join and Save.
+
+To try it with no hardware: **Open gantry simulator** on the scan screen, then
+the hand push row under the table (drives 0 and 1 share a beam).
 
 **Plumbing test on the mill (X and Y as a pretend gantry).** X and Y are not
 joined, so nothing can twist; the table moves on a diagonal. This checks the
 wiring of the feature on real A6 drives, not a gantry's behaviour. Someone
 stays at the E-stop.
 
-1. Save the normal setup first (or note it). Then edit it: remove axis Y and
-   give X a second drive, drive 1, same way. Set the racking limit to 0.05 mm.
-   Save; the bus reconnects.
+1. Save the normal setup first (or note it). Then press **Join two drives**:
+   first drive 0, second drive 1, Same, racking limit 0.05 mm. Join (axis Y
+   goes away), save; the bus reconnects. Optional check of the detector
+   before that: turn the X and Y motors by hand at the same time, the same
+   way. The offer should name drives 0 and 1. Turn only one: no offer.
 2. Arm X. **Pass:** both drives come on together; the X readout shows `rck`
    near 0. Disarm. **Pass:** both go off. Arm refuses a pair whose two drives
    hold different gains: restore a backup or press Restore previous gains first.

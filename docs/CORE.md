@@ -520,6 +520,10 @@ What to expect from it:
   stop for the load at that position (a spring ten times stiffer than the
   coupling, critically damped, that only pushes back). `"wall_off"` removes
   both. This is what a travel window set past a real end stop looks like.
+- `rd_sim_set_param(bus, slave, "push", counts)`: a hand push with the drive
+  off. Load and motor move by `counts` (signed). On `sim://gantry`, drive 0 or
+  1 moves both ends of the beam. The Machine screen uses it to show which
+  drive is which and which two drives share a beam.
 - `rd_sim_set_limit_switch(bus, slave, slot, bit, lo, hi, level)`: digital
   input `bit` reads `level` while the load is between `lo` and `hi` counts.
   Eight slots per drive; several slots may share one bit (the bit is active

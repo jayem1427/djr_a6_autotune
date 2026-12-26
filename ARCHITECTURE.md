@@ -321,6 +321,17 @@ How each part treats the pair:
   refuse a ganged axis for now.
 * LinuxCNC import: two joints on one letter become one ganged axis, with a
   warning. Squaring the two sides stays with LinuxCNC's homing.
+* Finding the pair (`gang_detect.GangDetector`): every status call feeds it
+  the raw counts of each drive that is off, not armed and in no gang. Two
+  drives that each moved at least 0.15 mm (1 degree; 2000 counts with no
+  axis) in the last 2 s, by sizes within a factor 1.6, with increments that
+  correlate at |r| >= 0.9, are listed in the status as `moved_together:
+  [{slaves, direction, age_s}]` for 20 s. `direction` is the sign of r, in
+  counts, as `Follower.direction` takes it. Three drives moving at once name
+  no pair. It only suggests: the Machine screen offers the join, Save makes it.
+* Simulator: `sim_push(slave, distance)` / `POST /api/sim/push` turns a drive
+  by hand (drive off, axis units). On `sim://gantry` drives 0 and 1 move
+  together.
 
 ## Two axes together (interpolation, measure only)
 

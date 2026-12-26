@@ -29,6 +29,9 @@ export interface AxisSetup {
 
 export interface Follower { slave: number; direction: number; limit_inputs: LimitInput[] }
 
+/** Two drives that turned together by hand, drives off. direction: +1 same count direction, -1 mirrored. */
+export interface MovedTogether { slaves: [number, number]; direction: number; age_s: number }
+
 /** The second drive of a ganged axis, as the status shows it. Racking in axis units. */
 export interface GangState {
   slave: number; direction: number; enabled: boolean; fault: boolean; error: string;
@@ -85,6 +88,7 @@ export interface StateEvent {
   type: 'state'; t: number; connected: boolean; sim: boolean; demo?: boolean; replay?: boolean; interface: string;
   backend?: string; fallback?: boolean; fallback_reason?: string;
   bus: BusState; axes: AxisState[]; alarms?: DriveAlarm[];
+  moved_together?: MovedTogether[]; // drives turned together by hand: a gantry beam (gang_detect.py)
   tune: { running: boolean; run_id: string; phase: string; axis: string };
   fast_capture?: { axis: string; cycle_us: number } | null;
 }

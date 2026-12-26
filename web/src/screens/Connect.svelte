@@ -133,9 +133,11 @@
     } finally { scanning = false; looking = ''; }
   }
 
-  async function useSim() {
+  // The gantry simulator: drives 0 and 1 are the two ends of one beam.
+  const gantrySim = $derived(interfaces.find((i) => i.is_sim && i.name.startsWith('sim://gantry')));
+  async function useSim(name?: string) {
     if (!sim) return;
-    selected = sim.name;
+    selected = name ?? sim.name;
     await scan();
     await connectFound();
   }
@@ -233,7 +235,10 @@
         <p class="note ok left">Bus released to LinuxCNC's EtherCAT master. Home all axes in LinuxCNC: positions are not valid until homed.</p>
       {/if}
       {#if sim && real.length}
-        <button class="link" onclick={useSim} disabled={scanning}>Open simulator</button>
+        <button class="link" onclick={() => useSim()} disabled={scanning}>Open simulator</button>
+      {/if}
+      {#if gantrySim}
+        <button class="link" onclick={() => useSim(gantrySim.name)} disabled={scanning}>Open gantry simulator</button>
       {/if}
       {#if shared && handover?.holder === 'free' && handover?.installed}
         <button class="link" onclick={giveBus} disabled={!!handing || scanning}>

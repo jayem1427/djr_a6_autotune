@@ -8,6 +8,7 @@
   import { jog, JOG_STEPS } from '../lib/jog.svelte';
   import { errUnit, num, posDigits, trim, unitLabel } from '../lib/fmt';
   import PositionBar from './PositionBar.svelte';
+  import RackingGauge from './RackingGauge.svelte';
   import type { AxisState } from '../lib/types';
 
   let { a, keys = true }: { a: AxisState; /** Arrow keys jog this axis while held. */ keys?: boolean } = $props();
@@ -89,7 +90,7 @@
   {#if !a.armed}
     <div class="off">
       <button class="btn primary big" onclick={() => jog.arm(a.name)} disabled={busy || live.stopLatched}>Arm {a.name}</button>
-      <span class="muted">Drive on, holding position. No motion.</span>
+      <span class="muted">{a.gang ? `Drives ${a.slave} and ${a.gang.slave} on together` : "Drive on"}, holding position. No motion.</span>
     </div>
   {:else}
     <PositionBar travel={a.travel} {rel} {zeroSet} limits={a.limits} {unit} />
@@ -151,13 +152,7 @@
     <p class="fine small muted">
       Jog range {num(range[0], 0)} to {num(range[1], 0, true)} {u} from zero, slow. End stops not known to the app: watch the axis, STOP or Esc halts.
     </p>
-    {#if a.gang}
-      <p class="small muted">
-        Second drive {a.gang.slave}{a.gang.direction < 0 ? ', reversed' : ''}. Racking
-        <span class="num">{a.gang.racking != null ? num(a.gang.racking * 1000, 1, true) : '--'}</span> {errUnit(unit)},
-        stop at <span class="num">{num(a.gang.racking_limit * 1000, 0)}</span> {errUnit(unit)}.
-      </p>
-    {/if}
+    {#if a.gang}<RackingGauge gang={a.gang} unit={unit} lead={a.slave} />{/if}
   {/if}
 
   {#if a.gang && !a.armed && !a.enabled && !a.gang.enabled && a.gang.racking != null && Math.abs(a.gang.racking) > a.gang.racking_limit}

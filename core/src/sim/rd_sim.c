@@ -1248,6 +1248,28 @@ static void sim_rt_cmd(rd_transport *tr, rd_cmd *c)
             }
             return;
         }
+        if (strcmp(c->text, "push") == 0) {
+            /* A hand push (set only, drive off): moves the load and motor by this
+             * many counts. On the gantry, drives 0 and 1 are one beam: both ends
+             * move, as when the beam itself is pushed. */
+            int g = S->gantry && c->slave < 2, j;
+            if (c->i[0] == RD_SIM_GET_PARAM) {
+                c->d[0] = 0.0;
+            } else if (!isfinite(c->d[0])) {
+                fail(c, RD_ERR_ARG, "bad value", 0);
+            } else if (d->state == S_OE || d->state == S_QSA ||
+                       (g && (S->d[1 - c->slave].state == S_OE || S->d[1 - c->slave].state == S_QSA))) {
+                fail(c, RD_ERR_STATE, "drive is enabled", 0);
+            } else {
+                for (j = 0; j < (g ? 2 : 1); j++) {
+                    sim_drive *e = g ? &S->d[j] : d;
+                    e->thm += c->d[0] / K_CNT;
+                    e->thl += c->d[0] / K_CNT;
+                    e->wm = e->wl = 0.0;
+                }
+            }
+            return;
+        }
         if (strcmp(c->text, "position") == 0) { /* read back / place the axis (drive off only) */
             if (c->i[0] == RD_SIM_GET_PARAM) {
                 c->d[0] = d->thl * K_CNT;
