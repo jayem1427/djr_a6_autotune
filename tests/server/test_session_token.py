@@ -165,16 +165,15 @@ def test_each_app_gets_its_own_token():
 
 
 def test_retune_tighter_than_profile_passes():
-    check_retune_tightens(TuneRequest(axes=["Y"], profile="balanced", parent_run="r1",
-                                      options={"speed_gain_max_hz": 143.0, "rest_noise_max_ratio": 4.4,
-                                               "rest_noise_floor_pct": 1.1}))
+    check_retune_tightens(TuneRequest(axes=["Y"], parent_run="r1",
+                                      options={"speed_gain_max_hz": 143.0, "rest_noise_max_ratio": 2.4,
+                                               "rest_noise_floor_pct": 0.8}))
 
 
 @pytest.mark.parametrize("options", [
-    {"speed_gain_max_hz": 500.0},           # above balanced's 200 Hz
-    {"pos_gain_max_rad_s": 900.0},
+    {"speed_gain_max_hz": 0.0},             # 0 switches the ceiling off
     {"rest_noise_max_ratio": 0.0},          # 0 switches the gate off
-    {"rest_noise_max_ratio": 9.0},
+    {"rest_noise_max_ratio": 9.0},          # the gate is fixed at 3 x, 0.9 %
     {"rest_noise_floor_pct": 5.0},
     {"speed_ff_filter_max_hz": float("inf")},
     {"speed_gain_max_hz": True},
@@ -183,18 +182,18 @@ def test_retune_tighter_than_profile_passes():
 def test_retune_looser_than_profile_is_refused(options):
     from djr_a6_autotune.server.app import BadRequest
     with pytest.raises(BadRequest):
-        check_retune_tightens(TuneRequest(axes=["Y"], profile="balanced", parent_run="r1", options=options))
+        check_retune_tightens(TuneRequest(axes=["Y"], parent_run="r1", options=options))
 
 
 def test_without_parent_run_options_are_not_judged_here():
-    check_retune_tightens(TuneRequest(axes=["Y"], profile="balanced", options={"speed_gain_max_hz": 500.0}))
+    check_retune_tightens(TuneRequest(axes=["Y"], options={"speed_gain_max_hz": 500.0}))
 
 
 def test_retune_route_refuses_a_looser_limit():
     async def go():
         async with Harness() as h:
             await h.connect(arm=("X",))
-            err = await h.post("/api/tune", {"axes": ["X"], "profile": "conservative", "parent_run": "x",
-                                             "options": {"speed_gain_max_hz": 1000.0}}, expect=400)
+            err = await h.post("/api/tune", {"axes": ["X"], "parent_run": "x",
+                                             "options": {"rest_noise_max_ratio": 9.0}}, expect=400)
             assert "only tighten" in err["error"]
     run(go())

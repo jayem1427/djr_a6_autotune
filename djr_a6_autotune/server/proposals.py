@@ -29,14 +29,12 @@ from typing import Any, Callable, Dict, List, Optional
 
 from ..runlog import line
 from ..contracts import TuneRequest
-from ..engine.config import PROFILES, OneClickConfig
-from ..feedback import LADDERS
+from ..feedback import LADDERS, ran_with
 
 log = logging.getLogger("djr_a6_autotune.server")
 
 TTL_S = 600.0
 KEEP = 50  # resolved proposals remembered, so their outcome can be read back
-PROFILE_ORDER = ("conservative", "balanced", "aggressive")  # tightest first
 # Everything a proposal may limit. Lower is tighter for each.
 LIMITS = {opt: (name, unit) for opt, name, unit in LADDERS.values()}
 LIMITS.update(
@@ -133,7 +131,7 @@ class ProposalDesk:
             raise ValueError("kind must be retune or restore")
         if not isinstance(axis, str) or not axis:
             raise ValueError("axis is required")
-        allowed = {"retune": {"kind", "axis", "run_id", "profile", "limits"}, "restore": {"kind", "axis", "backup_id"}}[kind]
+        allowed = {"retune": {"kind", "axis", "run_id", "limits"}, "restore": {"kind", "axis", "backup_id"}}[kind]
         extra = sorted(set(body) - allowed)
         if extra:
             raise ValueError(f"a proposal cannot set {', '.join(extra)}")
@@ -185,16 +183,8 @@ class ProposalDesk:
         found = self._service.feedback_limits(run_id, axis)
         if not found.get("usable"):
             raise ValueError("no marked step of this run gives a limit: mark the step that rang first")
-        profile = body.get("profile") or found["profile"]
-        if profile not in PROFILE_ORDER:
-            raise ValueError(f"profile must be one of {', '.join(PROFILE_ORDER)}")
-        if found["profile"] in PROFILE_ORDER and PROFILE_ORDER.index(profile) > PROFILE_ORDER.index(found["profile"]):
-            raise ValueError(f"profile {profile} is looser than the run's ({found['profile']}): a re-tune can only tighten")
         options: Dict[str, float] = {k: float(v) for k, v in found["options"].items()}
-        for key in options:  # a tighter profile brings its own, lower caps
-            cap = PROFILES.get(profile, {}).get(key, getattr(OneClickConfig, key, None))
-            if isinstance(cap, (int, float)) and 0 < cap < options[key]:
-                options[key] = float(cap)
+        ran = ran_with(self._service.get_run(run_id))  # what the run itself allowed
         reasons = [{**r, "value": options.get(r["option"], r["value"])} for r in found["reasons"]]
         limits = body.get("limits") or {}
         if not isinstance(limits, dict):
@@ -206,6 +196,9 @@ class ProposalDesk:
                 raise ValueError(f"{key} must be a positive number")
             if key in options and value > options[key] + 1e-9:
                 raise ValueError(f"{key} = {value:g} is looser than the marks allow ({options[key]:g})")
+            own = ran.get(key)
+            if isinstance(own, (int, float)) and not isinstance(own, bool) and own > 0 and value > own + 1e-9:
+                raise ValueError(f"{key} = {value:g} is looser than the run allowed ({own:g})")
             if key in options and value >= options[key] - 1e-9:
                 continue
             options[key] = float(value)
@@ -213,14 +206,13 @@ class ProposalDesk:
             reasons = [r for r in reasons if r["option"] != key]
             reasons.append({"option": key, "value": float(value), "step": None,
                             "text": f"{name} max {value:.4g} {unit}, from the {source.upper()} request"})
-        req = TuneRequest(axes=[axis], profile=profile, options=dict(options), parent_run=run_id, proposed_by=source)
+        req = TuneRequest(axes=[axis], options=dict(options), parent_run=run_id, proposed_by=source)
         self._checked(req)
         a = self._axis_setup(axis)
         return {
             "run_id": run_id,
-            "profile": profile,
             "limits": {
-                "run_id": run_id, "axis": axis, "profile": profile, "options": options, "reasons": reasons,
+                "run_id": run_id, "axis": axis, "speed_ceiling_hz": found.get("speed_ceiling_hz"), "options": options, "reasons": reasons,
                 "notes": list(found.get("notes") or []), "warnings": list(found.get("warnings") or []),
                 "preview": found.get("preview"), "step": found.get("step"), "usable": True,
             },
@@ -273,7 +265,7 @@ class ProposalDesk:
         try:
             self._ready()
             if p["kind"] == "retune":
-                req = TuneRequest(axes=[p["axis"]], profile=p["profile"], options=dict(p["limits"]["options"]),
+                req = TuneRequest(axes=[p["axis"]], options=dict(p["limits"]["options"]),
                                   parent_run=p["run_id"], proposed_by=p["source"])
                 self._checked(req)
                 new_run = self._service.start_tune(req)

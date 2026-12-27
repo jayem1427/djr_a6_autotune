@@ -194,7 +194,7 @@ def test_a_feedforward_step_that_makes_the_axis_loud_at_rest_is_refused(rig):
     """Issue 2/5: a speed FF filter step that tracks better but hisses at rest is no gain."""
     r = rig("X")
     engine = r.engine("X")
-    engine._rest_noise_ref = 0.3  # conservative-like gate: max(5 x 0.3, 1.5) = 1.5 %
+    engine._rest_noise_ref = 0.3  # gate: max(3 x 0.3, 0.9) = 0.9 %
     ref = _m(10.0, 0.3)
     verdict, text = engine._speed_ff_verdict(_m(5.0, 2.8), ref, allowed_overshoot=1.0)
     assert verdict == "loud", text

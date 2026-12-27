@@ -27,7 +27,7 @@ import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from .engine.config import PROFILES, OneClickConfig
+from .engine.config import settings_for
 
 KINDS = ("ringing", "hiss", "whine", "rough", "fine")
 SEVERITIES = ("slight", "bad")
@@ -224,14 +224,18 @@ def _num(value: Any) -> Optional[float]:
     return value if value == value and abs(value) != float("inf") else None
 
 
-def _profile_value(run: Dict[str, Any], name: str) -> float:
-    """What the run's profile (and its own options, when tighter) allows."""
-    profile = run.get("profile") or (run.get("request") or {}).get("profile") or "conservative"
-    value = float(PROFILES.get(profile, {}).get(name, getattr(OneClickConfig, name)))
-    own = _num(((run.get("request") or {}).get("options") or {}).get(name))
-    if own is not None and 0 < own < value:
-        value = own
-    return value
+def ran_with(run: Dict[str, Any]) -> Dict[str, Any]:
+    """Every setting the run used: defaults, the old profile a run before
+    2026-12-27 names, then its own options (speed gain ceiling included)."""
+    request = run.get("request") or {}
+    legacy = run.get("profile") or request.get("profile") or ""
+    options = request.get("options") if isinstance(request.get("options"), dict) else {}
+    return settings_for(options, legacy)
+
+
+def _run_value(run: Dict[str, Any], name: str) -> float:
+    """What the run allowed for one setting."""
+    return float(ran_with(run)[name])
 
 
 def _noise(row: Dict[str, Any]) -> Optional[float]:
@@ -286,11 +290,10 @@ def limits_from_feedback(
     """Engine options for the next run of ``axis``, from the marks on this one.
 
     ``run`` is what ``Service.get_run`` returns (``measurements`` with
-    ``step``, ``label``, ``gains``, ``metrics``; ``profile``). Pure: no
-    hardware, no files. Limits only ever tighten what the run's profile
-    allows.
+    ``step``, ``label``, ``gains``, ``metrics``; ``request``). Pure: no
+    hardware, no files. Limits only ever tighten what the run allowed.
 
-    Returns ``{run_id, axis, profile, options, reasons, notes, blind,
+    Returns ``{run_id, axis, speed_ceiling_hz, options, reasons, notes, blind,
     noise_limit_pct, baseline_noise_pct, preview, step, usable}``:
     ``options`` go into ``TuneRequest.options`` as they are, ``reasons`` is a
     list of ``{option, value, step, text}``, ``notes`` are plain sentences,
@@ -309,12 +312,10 @@ def limits_from_feedback(
     mine = {m["step"]: m for m in marks if m.get("axis") == axis and m.get("step") in by_step}
     bad_steps = sorted(s for s, m in mine.items() if m.get("kind") != "fine")
     fine_steps = sorted(s for s, m in mine.items() if m.get("kind") == "fine")
-    profile = run.get("profile") or (run.get("request") or {}).get("profile") or "conservative"
-
     out: Dict[str, Any] = {
         "run_id": run.get("run_id", ""),
         "axis": axis,
-        "profile": profile,
+        "speed_ceiling_hz": float(ran_with(run)["speed_gain_max_hz"]),
         "options": {},
         "reasons": [],
         "notes": [],
@@ -332,7 +333,7 @@ def limits_from_feedback(
 
     # --- Rule A: a ceiling on the gain the marked step raised ----------------
     ceilings: Dict[str, Dict[str, Any]] = {}
-    margin = _profile_value(run, "margin_ratio")
+    margin = _run_value(run, "margin_ratio")
     for step in bad_steps:
         i = rows.index(by_step[step])
         row = by_step[step]
@@ -375,13 +376,13 @@ def limits_from_feedback(
                 ceilings[key] = {"value": ceiling, "step": step, "why": why}
     for key, c in ceilings.items():
         option, name, gain_unit = LADDERS[key]
-        cap = _profile_value(run, option)
+        cap = _run_value(run, option)
         value = round(c["value"], 3)
         if c["value"] >= cap * (1 - 1e-9):
-            # Still sent: the profile could change before the re-tune.
+            # Still sent: the ceiling could change before the re-tune.
             value = round(cap, 3)
             out["notes"].append(
-                f"{name}: {profile} profile limit is {_g(cap)} {gain_unit}."
+                f"{name}: run limit is {_g(cap)} {gain_unit}."
             )
         out["options"][option] = value
         out["reasons"].append(
@@ -447,12 +448,12 @@ def limits_from_feedback(
             )
             limit = None
     if limit is not None and base:
-        p_ratio = _profile_value(run, "rest_noise_max_ratio")
-        p_floor = _profile_value(run, "rest_noise_floor_pct")
+        p_ratio = _run_value(run, "rest_noise_max_ratio")
+        p_floor = _run_value(run, "rest_noise_floor_pct")
         p_limit = max(p_ratio * base, p_floor) if p_ratio > 0 else float("inf")
         # An absolute limit (rest_noise_max_pct): it must not move with the
         # next run's baseline. The tuner takes the lower of it and the
-        # profile's own limit, so it only ever tightens. Always sent.
+        # gate's own limit, so it only ever tightens. Always sent.
         out["options"]["rest_noise_max_pct"] = round(limit, 3)
         out["noise_limit_pct"] = round(limit, 3)
         out["reasons"].append(
@@ -466,7 +467,7 @@ def limits_from_feedback(
         )
         if limit >= p_limit * (1 - 1e-9):
             out["notes"].append(
-                f"Torque noise at rest: {profile} profile limit was {p_limit:.2f} % in this run, below the limit from step {limit_step}."
+                f"Torque noise at rest: run limit was {p_limit:.2f} %, below the limit from step {limit_step}."
             )
 
     out["usable"] = bool(out["options"])

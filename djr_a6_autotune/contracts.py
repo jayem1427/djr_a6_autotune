@@ -276,9 +276,11 @@ class MachineSetup:
 class TuneRequest:
     axes: List[str]
     mode: Literal["sequential", "simultaneous", "interpolation"] = "sequential"
-    profile: Literal["conservative", "balanced", "aggressive"] = "conservative"
     dry_run: bool = False
-    options: Dict[str, Any] = field(default_factory=dict)  # OneClickConfig overrides
+    # OneClickConfig overrides. The speed gain ceiling is options
+    # ["speed_gain_max_hz"] (default 120 Hz); the position gain and torque
+    # filter ceilings follow it (engine/config.py follow_ceiling).
+    options: Dict[str, Any] = field(default_factory=dict)
     parent_run: str = ""  # the run whose feedback marks gave this run its limits (feedback.py)
     proposed_by: str = ""  # "cli" or "mcp" when the run was started from a proposal; set by the server only
 

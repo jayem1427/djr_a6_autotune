@@ -87,7 +87,7 @@ export const api = {
   fastCapture: (axis: string, cycle_us: number, at_machine: boolean) => call<FastCaptureResult>('POST', '/api/fast_capture', { axis, cycle_us, at_machine }),
   // at_machine: the caller passes true only when "I am at the machine" is ticked.
   compare: (axis: string, candidates: string[], repeats: number, at_machine: boolean) => call<CompareResult>('POST', '/api/compare', { axis, candidates, repeats, at_machine }),
-  headToHead: (axis: string, contenders: { algorithm: string; profile?: string; label?: string }[], repeats: number, at_machine: boolean) =>
+  headToHead: (axis: string, contenders: { algorithm: string; label?: string }[], repeats: number, at_machine: boolean) =>
     call<HeadToHeadResult>('POST', '/api/head_to_head', { axis, contenders, repeats, at_machine }),
   algorithms: () => call<{ id: string; name: string; summary: string }[]>('GET', '/api/algorithms'),
   tune: (req: TuneRequest, at_machine: boolean) => call<{ run_id: string }>('POST', '/api/tune', { ...req, at_machine }),

@@ -45,8 +45,8 @@ chapters of the drive manuals [5] [6] [8].
 | Baseline | 1 warm-up move, then 3 scored moves. Their spread sets the smallest change that counts | `noise_k` 2 × spread, at least 3 % | Ours. Plain repeat-measurement practice |
 | Score | peak + 2 × RMS of following error over the move | `SCORE_RMS_WEIGHT` 2 | Ours. See "The score" |
 | Speed feedforward, first pass | Step toward zero lag at steady speed | 25 points per step, limit 100 % | Physics of the loop [2]; start at 100 % [7]; overshoot [3] |
-| Speed gain ladder | × 1.25 per step until the axis rings | `speed_step_ratio` 1.25 | Raise-until-it-rings is standard [1] [4] [5]. The step size is ours |
-| Margin | Settle at 0.55 × the first ringing gain | `margin_ratio` 0.55 (5.2 dB) | Ziegler and Nichols: 0.5 and 0.45 of the ultimate gain [9] |
+| Speed gain ladder | × 1.15 per step until the axis rings or reaches the ceiling | `speed_step_ratio` 1.15, ceiling `speed_gain_max_hz` 120 Hz | Raise-until-it-rings is standard [1] [4] [5]. The step size is ours |
+| Margin | Settle at 0.5 × the first ringing gain | `margin_ratio` 0.5 (6 dB) | Ziegler and Nichols: 0.5 and 0.45 of the ultimate gain [9] |
 | Speed gain cap | At most a quarter of the torque filter cutoff | `speed_vs_filter_cap` 0.25 | Vendor rule [5] |
 | Notch | One notch on a clear resonance, then try the ringing gain again | 40 to 500 Hz, width 5 %, depth 10 % | Notches for resonance are standard [1] [5]. The width and depth are ours |
 | Position gain ladder | × 1.2 per step toward 2 × the speed gain, never past 2.4 × | `pos_to_speed_ratio` 2.0 | Vendor rule is 1.57 × [5]. Ours is above it. See "Position gain" |
@@ -217,6 +217,36 @@ says so. Yaskawa sizes its position error alarm the same way round: the
 alarm level should be 1.2 to 2 times speed / Kp [16], or 2.0 times in the Σ-7 manual [5]; 60 % is
 a factor of 1.67. A drive that already has feedforward keeps the full speed.
 
+## One setting: the speed gain ceiling
+
+Until 2026-12-27 a run picked one of three profiles. They ran the same
+algorithm and differed only in ten numbers: the ceilings (speed gain
+120 / 200 / 400 Hz, position gain 250 / 400 / 800 rad/s, torque filter
+1000 / 1600 / 3200 Hz, integral floor 3 / 3 / 1 ms), how hard the ladder
+pushed (step × 1.15 / 1.25 / 1.4, 4 / 3 / 2 % needed to keep climbing,
+margin 0.5 / 0.55 / 0.65) and the rest-noise gate (3 × and 0.9 %, 5 × and
+1.5 %, 8 × and 2.5 %).
+
+On the mill only the ceilings and the gate decided the result. X from
+factory stopped at the Conservative ceilings. Balanced on Y climbed to 200 Hz
+and rang, because its looser gate let it through. So the profiles were
+replaced by one number:
+
+- **Every setting is the old Conservative value**, including the step size,
+  the margin and the rest-noise gate.
+- **Speed gain ceiling** (`speed_gain_max_hz`, default 120 Hz, Tune >
+  Advanced, `--ceiling` on the command line). The position gain ceiling
+  (× 250/120, about 2.08) and the torque filter ceiling (× 1000/120, about
+  8.3) follow it unless they are set too (`follow_ceiling` in
+  `engine/config.py`). The old profiles kept the same ratios.
+- **Raising the ceiling does not loosen anything else.** The gate still
+  stops a step that is loud at rest, so a raised ceiling only helps an axis
+  that is quiet up there.
+
+A saved run that names a profile is read with that profile's numbers
+(`LEGACY_PROFILES`), so feedback and re-tune limits from older runs stay
+right. `REVERT:` the git history of `engine/config.py`.
+
 ## Speed gain: the ladder and the margin
 
 Raising the speed loop gain until the axis rings, then backing off, is the
@@ -232,14 +262,14 @@ support's version for this drive, as passed on by a user: raise C01.01
 
 The tuner's version:
 
-- **× 1.25 per step** (1.9 dB). Ours. Smaller steps find the edge more
+- **× 1.15 per step** (1.2 dB). Ours. Smaller steps find the edge more
   finely and cost more moves. Yaskawa's guideline for a person at the
   machine is "approximately 5% each" [5].
 - **Ringing** is decided from the spectrum of the following error: a peak
   four times above the noise floor, or 35 % of the energy at high frequency,
   or a decaying oscillation. All thresholds are ours, tuned on the mill.
-- **0.55 × the first gain that rang** (5.2 dB below it). The profiles use
-  0.5 (6 dB), 0.55 and 0.65 (3.7 dB).
+- **0.5 × the first gain that rang** (6 dB below it). The old profiles used
+  0.5, 0.55 (5.2 dB) and 0.65 (3.7 dB).
 
 Where 0.55 sits: Ziegler and Nichols set a proportional controller at 0.5 of
 the ultimate gain (the gain of steady oscillation) and a PI controller at
@@ -315,7 +345,7 @@ Compare screen.
 
 Integral time is shortened × 0.7 per step while the RMS error improves by
 0.5 % and the peak does not get more than 10 % worse, down to a floor of
-3 ms (1 ms for the Aggressive profile).
+3 ms.
 
 Shortening the integral until it stops helping is the manual procedure [4]
 [5]. The floor is where this algorithm is weakest. Yaskawa ties the integral
@@ -410,8 +440,8 @@ in frequency still raises the number.
 **The gate.** The baseline's rest noise is measured first. A speed gain,
 position gain or integral step whose rest noise is above
 max(ratio × baseline, floor) is refused, and that ladder stops one step
-lower. Conservative: 3 × and 0.9 %. Balanced: 5 × and 1.5 %. Aggressive: 8 ×
-and 2.5 %. `rest_noise_max_ratio = 0` switches it off. A re-tune from
+lower: 3 × and 0.9 %, whatever the speed gain ceiling (the old Balanced
+profile used 5 × and 1.5 %, Aggressive 8 × and 2.5 %). `rest_noise_max_ratio = 0` switches it off. A re-tune from
 feedback adds `rest_noise_max_pct`, a fixed cap in %: the limit is then the
 lower of the two, so it does not grow when the next baseline is louder.
 
@@ -422,7 +452,7 @@ and need more machines. The noise of every step is in the journal
 Speed feedforward steps and speed FF filter steps go through the same gate
 (since mill-test): a step that tracks better but is too loud at rest is put
 back, and the log says "rejected" with the noise. Compare and Engine
-compare use it too, with the conservative numbers
+compare use it too, with the same numbers
 ([COMPARE.md](COMPARE.md)).
 
 ## Ganged axes: one set of gains, and the racking gate
@@ -454,7 +484,7 @@ baseline + max(2 × spread, ratio × baseline, floor) is refused like a step
 that is too loud at rest: it is put back and that ladder stops one step
 lower. It is not ringing, so no notch is tried and no margin back-off is
 taken. Ratio 0.5, floor
-0.002 mm, in every profile. `racking_gate_ratio = 0` switches it off. The
+0.002 mm, always. `racking_gate_ratio = 0` switches it off. The
 real-time core still stops the bus at the axis' `racking_limit`, and halves
 that limit during the slow travel check.
 
@@ -479,8 +509,8 @@ Now the filter follows the speed gain. When a speed step needs more room,
 the filter is raised in the same write to **6 × the new speed gain**: more
 than the 4 × minimum, for phase margin, and less than the presets' 8 ×, for
 less noise. It is never lowered below where it started, and never raised
-above the profile's limit: 1000 Hz conservative, 1600 Hz balanced, 3200 Hz
-aggressive (`torque_filter_max_hz`). A step that is reverted puts the filter
+above its ceiling: 1000 Hz at the default 120 Hz speed gain ceiling, and
+8.3 × a raised one (`torque_filter_max_hz`). A step that is reverted puts the filter
 back with it, and the rest-noise gate above judges the noise a higher filter
 lets through. `torque_filter_max_hz = 0` restores the old behaviour.
 
@@ -667,10 +697,10 @@ A mark becomes limits for the next run through fixed rules
 
 | Rule | What it does |
 |---|---|
-| A, ceiling | The gain the marked step raised (speed gain, position gain or speed feedforward filter) gets a ceiling. Slight: the value at the last earlier step that is not marked. Bad: the profile's margin times the marked step's value, if that is lower. A step that raised no gain (verify, notch, feedforward): each gain is held below the last step that raised it to the value still in effect, and a note names those steps. A ceiling is sent even when the profile already stops there, in case the profile changes |
+| A, ceiling | The gain the marked step raised (speed gain, position gain or speed feedforward filter) gets a ceiling. Slight: the value at the last earlier step that is not marked. Bad: the run's margin times the marked step's value, if that is lower. A step that raised no gain (verify, notch, feedforward): each gain is held below the last step that raised it to the value still in effect, and a note names those steps. A ceiling is sent even when the run's own ceiling already stops there, in case that changes |
 | B, noise | The marked step's torque noise at rest, times 0.8, becomes a fixed limit in % (`rest_noise_max_pct`). The tuner uses the lower of it and the profile's own limit, so it only tightens and does not move with the next baseline. If a step you marked fine measured more than that, rest noise cannot tell the two apart: no noise limit, with a note |
 | Blind | If the marked step's rest noise is under 1.5 x the baseline, the tuner did not measure what you heard. Only rule A applies, and the app says "the marked sound is not in the torque signal" |
-| D, tighten only | A ceiling is never above the profile's cap. The Tune screen keeps the parent run's profile for a re-tune; with another profile the limits are not used |
+| D, tighten only | A ceiling is never above what the parent run allowed. For a re-tune the Tune screen ignores the speed gain ceiling field: the limits carry their own |
 
 **Re-tune below step N** opens Tune with these limits listed in plain words.
 The at-the-machine tick and Start are the same as for any run; nothing is

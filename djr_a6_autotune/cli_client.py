@@ -11,7 +11,7 @@
     djr_a6_autotune marks add RUN AXIS STEP [--kind K] [--severity S] [--note TEXT]
     djr_a6_autotune marks rm RUN AXIS STEP
     djr_a6_autotune limits RUN [--axis X]
-    djr_a6_autotune propose retune AXIS RUN [--profile P] [--ceiling KEY=VALUE]
+    djr_a6_autotune propose retune AXIS RUN [--ceiling KEY=VALUE]
     djr_a6_autotune propose restore AXIS BACKUP
     djr_a6_autotune proposal ID
     djr_a6_autotune stop
@@ -30,7 +30,7 @@ import json
 import sys
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
-from .client import DEFAULT_PORT, KINDS, PROFILES, SEVERITIES, AppClient, AppError, Tools
+from .client import DEFAULT_PORT, KINDS, SEVERITIES, AppClient, AppError, Tools
 
 COMMANDS = ("status", "runs", "params", "backups", "preview", "marks", "limits", "propose", "proposal", "stop")
 
@@ -95,7 +95,6 @@ def add_commands(sub: Any) -> None:
     p = prop.add_parser("retune", help="re-tune an axis within the limits from a run's marks", **kw)
     p.add_argument("axis")
     p.add_argument("run")
-    p.add_argument("--profile", choices=PROFILES)
     p.add_argument("--ceiling", action="append", default=[], metavar="KEY=VALUE",
                    help="a tighter limit than the marks give (repeatable)")
     p = prop.add_parser("restore", help="restore a parameter backup", **kw)
@@ -171,7 +170,7 @@ def _dispatch(args: argparse.Namespace, t: Tools):
     if cmd == "limits":
         return t.limits_from_feedback(args.run, args.axis), _t_limits
     if cmd == "propose" and action == "retune":
-        return t.propose_retune(args.axis, args.run, args.profile, _ceilings(args.ceiling) or None), _t_proposal
+        return t.propose_retune(args.axis, args.run, _ceilings(args.ceiling) or None), _t_proposal
     if cmd == "propose" and action == "restore":
         return t.propose_restore(args.axis, args.backup), _t_proposal
     if cmd == "proposal":
@@ -252,10 +251,14 @@ def _t_runs(d: Dict[str, Any]) -> str:
     rows = []
     for r in d["runs"]:
         result = "  ".join(f"{a} {_arrow(x['error_rms_before'], x['error_rms_after'])}" for a, x in (r.get("result") or {}).items())
-        rows.append((r["run_id"], _date(r.get("started")), ",".join(r.get("axes") or []), r.get("profile") or DASH,
+        rows.append((r["run_id"], _date(r.get("started")), ",".join(r.get("axes") or []), _hz(r.get("speed_ceiling_hz")),
                      r.get("status") or DASH, result or DASH))
     shown = f"{len(d['runs'])} of {d['total']} runs" if d["total"] > len(d["runs"]) else f"{d['total']} runs"
-    return _table(("run", "started", "axes", "profile", "status", "rms error before -> after (0.001 unit)"), rows) + f"\n{shown}"
+    return _table(("run", "started", "axes", "ceiling", "status", "rms error before -> after (0.001 unit)"), rows) + f"\n{shown}"
+
+
+def _hz(value: Any) -> str:
+    return f"{value:g} Hz" if isinstance(value, (int, float)) and not isinstance(value, bool) else DASH
 
 
 def _date(value: Any) -> str:
@@ -264,7 +267,8 @@ def _date(value: Any) -> str:
 
 def _t_run(d: Dict[str, Any]) -> str:
     pairs = [("run", d["run_id"]), ("started", _date(d.get("started"))), ("status", d.get("status") or DASH),
-             ("axes", ", ".join(d.get("axes") or []) or DASH), ("mode", d.get("mode") or DASH), ("profile", d.get("profile") or DASH)]
+             ("axes", ", ".join(d.get("axes") or []) or DASH), ("mode", d.get("mode") or DASH),
+             ("ceiling", _hz(d.get("speed_ceiling_hz")))]
     if d.get("dry_run"):
         pairs.append(("dry run", "yes"))
     if d.get("parent_run"):
@@ -350,7 +354,8 @@ def _t_marks(d: Dict[str, Any]) -> str:
 
 
 def _t_limits(d: Dict[str, Any]) -> str:
-    out = [_kv([("run", d.get("run_id") or DASH), ("axis", d.get("axis") or DASH), ("profile", d.get("profile") or DASH),
+    out = [_kv([("run", d.get("run_id") or DASH), ("axis", d.get("axis") or DASH),
+                ("ceiling", _hz(d.get("speed_ceiling_hz"))),
                 ("usable", _v(bool(d.get("usable")))), ("from step", _v(d.get("step")))])]
     if d.get("reasons"):
         out.append("\n" + _table(("option", "max", "reason"), [(r["option"], r.get("value"), r.get("text") or "") for r in d["reasons"]]))
@@ -365,8 +370,6 @@ def _t_proposal(d: Dict[str, Any]) -> str:
         pairs.append(("from run", d["run_id"]))
     if d.get("backup_id"):
         pairs.append(("backup", d["backup_id"]))
-    if d.get("profile"):
-        pairs.append(("profile", d["profile"]))
     if d.get("source"):
         pairs.append(("source", d["source"].upper()))
     if d.get("status") == "pending" and d.get("expires_in_s") is not None:

@@ -10,6 +10,7 @@ from djr_a6_autotune.bus.fake import FakeBus
 from djr_a6_autotune.contracts import AxisSetup, SlaveConfig
 from djr_a6_autotune.drives import a6ec
 from djr_a6_autotune.engine import OneClickTuner, StandaloneTuneIO, config_for_axis
+from djr_a6_autotune.engine.config import LEGACY_PROFILES
 
 FAST = {"settle_hold_s": 0.0}  # no real-time waiting in unit tests
 
@@ -57,15 +58,17 @@ class Rig:
     def engine(
         self,
         name: str,
-        profile_name: str = "balanced",
         dry_run: bool = False,
         options: Optional[Dict[str, Any]] = None,
         drive_profile: Any = a6ec.PROFILE,
         **kw: Any,
     ) -> OneClickTuner:
-        opts = dict(FAST)
+        # The engine tests were written against the old Balanced profile
+        # (bigger steps, 200 Hz ceiling); they test the engine, not the
+        # defaults (test_tuner.py covers those).
+        opts = {**LEGACY_PROFILES["balanced"], **FAST}
         opts.update(options or {})
-        cfg, ignored = config_for_axis(self.axes[name], profile_name, dry_run, opts)
+        cfg, ignored = config_for_axis(self.axes[name], dry_run, opts)
         assert not ignored
         return OneClickTuner(cfg, self.io(name, cfg, drive_profile), **kw)
 

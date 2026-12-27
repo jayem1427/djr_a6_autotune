@@ -1,4 +1,4 @@
-"""Tuning campaign configuration: stimulus, knobs, profiles.
+"""Tuning campaign configuration: stimulus, knobs, the speed gain ceiling.
 
 Ported from the Lemontart one-click tuner (engine v2.1). The numbers are the
 ones validated on the mill on 2026-11-27; the only changes are that axis
@@ -113,16 +113,29 @@ def default_stimulus(axis: AxisSetup) -> StimulusSpec:
     )
 
 
+# The speed gain ceiling a run starts with, Hz, and how the position gain
+# ceiling (rad/s per Hz) and torque filter ceiling (Hz per Hz) follow it.
+SPEED_CEILING_HZ = 120.0
+POS_CEILING_PER_HZ = 250.0 / 120.0
+FILTER_CEILING_PER_HZ = 1000.0 / 120.0
+
+
 @dataclass
 class OneClickConfig:
     axis: str
-    profile: str = "balanced"
     stimulus: Optional[StimulusSpec] = None
     dry_run: bool = False
 
+    # One setting, the speed gain ceiling (speed_gain_max_hz), replaced the
+    # Conservative / Balanced / Aggressive profiles on 2026-12-27. Every
+    # default below is the old Conservative value. The position gain and
+    # torque filter ceilings follow the speed gain ceiling (follow_ceiling);
+    # step size, back-off and the rest-noise gate do not move with it.
+    # REVERT: git history of this file, LEGACY_PROFILES below.
+
     # Ladder shape
-    speed_step_ratio: float = 1.25
-    speed_gain_max_hz: float = 200.0
+    speed_step_ratio: float = 1.15
+    speed_gain_max_hz: float = SPEED_CEILING_HZ
     # Rule of thumb: speed gain above ~1/4 of the torque filter cutoff fights
     # the filter's phase lag. 0 disables the cap.
     speed_vs_filter_cap: float = 0.25
@@ -131,27 +144,27 @@ class OneClickConfig:
     # speed / speed_vs_filter_cap, never lowered, never above this. 0 keeps
     # the old behaviour (the filter stays put and caps the ladder).
     # REVERT: torque_filter_max_hz = 0
-    torque_filter_max_hz: float = 1600.0
+    torque_filter_max_hz: float = SPEED_CEILING_HZ * FILTER_CEILING_PER_HZ
     # When the filter is raised, it goes to this many times the speed gain:
     # more than the 4 x minimum above, for phase margin (the A6 presets use 8).
     torque_filter_ratio: float = 6.0
     pos_step_ratio: float = 1.2
     pos_to_speed_ratio: float = 2.0  # position gain rad/s ~ 2x speed gain Hz
-    pos_gain_max_rad_s: float = 400.0
+    pos_gain_max_rad_s: float = SPEED_CEILING_HZ * POS_CEILING_PER_HZ
     integral_step_ratio: float = 0.7
-    integral_min_ms: float = 2.0
+    integral_min_ms: float = 3.0
     # Optional floor that follows the speed gain: Ti >= k / (2 pi fv). 4 is
     # the servo vendors' "stable gain" rule (docs/ALGORITHM.md). 0 = off: the
     # fixed integral_min_ms is the only floor, as on the mill.
     integral_floor_k: float = 0.0
-    max_steps_per_phase: int = 8
+    max_steps_per_phase: int = 6
     max_stall_steps: int = 2
     backoff_ratio: float = 0.75  # verify backoff / rescue softening step
     rescue_max_steps: int = 3
     # Stability margin: when a ladder step rings, the gain is set to
     # margin_ratio x the FIRST ringing gain, not to the last stable step.
-    # 0.55 is ~5 dB of gain margin.
-    margin_ratio: float = 0.55
+    # 0.5 is 6 dB of gain margin.
+    margin_ratio: float = 0.5
     # Baseline is measured this many times; the run-to-run spread sets the
     # smallest score change that counts as a real improvement.
     baseline_repeats: int = 3
@@ -169,8 +182,8 @@ class OneClickConfig:
     # noise is above max(ratio x the baseline's, floor): the ladder stops one
     # step lower. Provisional numbers from one mill (docs/ALGORITHM.md).
     # REVERT: rest_noise_max_ratio = 0 switches the gate off.
-    rest_noise_max_ratio: float = 5.0
-    rest_noise_floor_pct: float = 1.5
+    rest_noise_max_ratio: float = 3.0
+    rest_noise_floor_pct: float = 0.9
     # Absolute cap on that limit, % of rated torque. 0 = none. A re-tune
     # from feedback sets it (feedback.py rule B), so the limit does not move
     # with the next run's baseline. It only ever lowers the limit.
@@ -261,7 +274,7 @@ class OneClickConfig:
     ferr_window_tuning: float = 1.0
 
     # Acceptance / stability gates
-    improvement_min_pct: float = 3.0  # keep climbing only if score improves
+    improvement_min_pct: float = 4.0  # keep climbing only if score improves
     integral_improve_min_pct: float = 0.5  # RMS gate for the integral phase
     integral_peak_guard_pct: float = 10.0  # peak may not regress more
     integral_skip_improved_pct: float = 0.0
@@ -322,22 +335,43 @@ class OneClickConfig:
     def for_axis(
         cls,
         axis: str,
-        profile: str = "balanced",
         stimulus: Optional[StimulusSpec] = None,
         **overrides: Any,
     ) -> "OneClickConfig":
-        if profile not in PROFILES:
-            raise ValueError(f"unknown profile {profile!r} (have {sorted(PROFILES)})")
-        kwargs: Dict[str, Any] = dict(PROFILES[profile])
-        kwargs.update(overrides)
-        return cls(axis=axis, profile=profile, stimulus=stimulus, **kwargs)
+        return cls(axis=axis, stimulus=stimulus, **follow_ceiling(overrides))
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
 
-# Profile knobs only: everything else stays at the dataclass defaults.
-PROFILES: Dict[str, Dict[str, Any]] = {
+def follow_ceiling(overrides: Dict[str, Any]) -> Dict[str, Any]:
+    """Overrides with the position gain and torque filter ceilings derived
+    from a given speed gain ceiling, unless they are given too.
+
+    At the 120 Hz default this gives 250 rad/s and 1000 Hz, the old
+    Conservative caps; the old profiles kept the same ratios (about 2 x and
+    8 x). Lowering the ceiling lowers them, raising it raises them.
+    """
+    out = dict(overrides)
+    speed = out.get("speed_gain_max_hz")
+    if isinstance(speed, (int, float)) and not isinstance(speed, bool) and speed > 0:
+        out.setdefault("pos_gain_max_rad_s", float(speed) * POS_CEILING_PER_HZ)
+        out.setdefault("torque_filter_max_hz", float(speed) * FILTER_CEILING_PER_HZ)
+    return out
+
+
+def settings_for(options: Optional[Dict[str, Any]] = None, legacy_profile: str = "") -> Dict[str, Any]:
+    """Every setting a run used: the defaults, an old profile when a saved
+    run names one (runs before 2026-12-27), then its options."""
+    out = {f.name: f.default for f in fields(OneClickConfig)}
+    out.update(LEGACY_PROFILES.get(legacy_profile or "", {}))
+    out.update(follow_ceiling(dict(options or {})))
+    return out
+
+
+# The three profiles as they were before 2026-12-27. Only read to interpret
+# saved runs that name one; a new run cannot choose them.
+LEGACY_PROFILES: Dict[str, Dict[str, Any]] = {
     "conservative": dict(
         speed_step_ratio=1.15,
         speed_gain_max_hz=120.0,
@@ -350,7 +384,18 @@ PROFILES: Dict[str, Dict[str, Any]] = {
         integral_min_ms=3.0,
         margin_ratio=0.5,
     ),
-    "balanced": dict(integral_min_ms=3.0),
+    "balanced": dict(
+        speed_step_ratio=1.25,
+        speed_gain_max_hz=200.0,
+        pos_gain_max_rad_s=400.0,
+        torque_filter_max_hz=1600.0,
+        max_steps_per_phase=8,
+        improvement_min_pct=3.0,
+        rest_noise_max_ratio=5.0,
+        rest_noise_floor_pct=1.5,
+        integral_min_ms=3.0,
+        margin_ratio=0.55,
+    ),
     "aggressive": dict(
         speed_step_ratio=1.4,
         speed_gain_max_hz=400.0,
@@ -365,7 +410,7 @@ PROFILES: Dict[str, Dict[str, Any]] = {
     ),
 }
 
-_RESERVED = {"axis", "profile", "stimulus", "dry_run"}
+_RESERVED = {"axis", "stimulus", "dry_run"}
 
 
 class OptionError(ValueError):
@@ -484,7 +529,6 @@ def validate_option(key: str, value: Any) -> Any:
 
 def config_for_axis(
     axis: AxisSetup,
-    profile: str = "balanced",
     dry_run: bool = False,
     options: Optional[Dict[str, Any]] = None,
 ) -> Tuple[OneClickConfig, List[str]]:
@@ -512,7 +556,6 @@ def config_for_axis(
             overrides[key] = validate_option(key, value)
     cfg = OneClickConfig.for_axis(
         axis.name,
-        profile=profile,
         stimulus=default_stimulus(axis),
         dry_run=dry_run,
         **overrides,

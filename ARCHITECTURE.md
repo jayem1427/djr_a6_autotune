@@ -145,7 +145,7 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | DELETE | /api/runs/{id}/feedback/{axis}/{step} | remove a mark -> `{marks}` |
 | GET | /api/runs/{id}/feedback/limits?axis= | engine options the marks give, with reasons and a preview (docs/ALGORITHM.md "Feedback from the user"). Reads only |
 | GET | /api/axes/{axis}/preview?backup= or ?run=&step= | `{changes: [{key, label, unit, old, new}]}`: what writing a backup, or a step's gains, would change. Reads only |
-| GET, POST | /api/proposals | the pending proposal, or null / make one: `{kind: "retune", axis, run_id, profile?, limits?}` or `{kind: "restore", axis, backup_id}`. Moves and writes nothing (docs/MCP.md) |
+| GET, POST | /api/proposals | the pending proposal, or null / make one: `{kind: "retune", axis, run_id, limits?}` or `{kind: "restore", axis, backup_id}`. Moves and writes nothing (docs/MCP.md) |
 | GET | /api/proposals/{id} | one proposal with its `status` |
 | POST | /api/proposals/{id}/accept, /refuse | the person's answer. `accept` needs `at_machine: true` and starts the run or the restore from what the server holds, after checking it is not out of date |
 | POST | /api/test_move | `{axes}` -> measurement (as in tune.measurement) |
@@ -199,11 +199,11 @@ from that click.
 **A re-tune only tightens.** When a `TuneRequest` has `parent_run`, the server
 checks the limits the marks set (`speed_gain_max_hz`, `pos_gain_max_rad_s`,
 `speed_ff_filter_max_hz`, `rest_noise_max_ratio`, `rest_noise_floor_pct`). Each must
-be a positive number no higher than the chosen profile's own value, so a re-tune
-can never loosen a cap or switch the rest-noise gate off. A looser one gets 400.
-The service checks again for every caller (`_check_retune_tightens`): the
-profile may not be looser than the parent run's, and each limit may not be
-above the parent's profile or the value the parent itself ran with.
+be a positive number (0 would switch a cap or the rest-noise gate off), and the
+rest-noise ratio and floor may not be above the defaults. A looser one gets 400.
+The service checks again for every caller (`_check_retune_tightens`): each
+limit may not be above what the parent run allowed (the defaults, the old
+profile a run before 2026-12-27 names, and its own options).
 
 **Options.** Every key in `options` must be a `OneClickConfig` field (plus
 `no_ff` and `algorithm`), of the field's type, finite and inside

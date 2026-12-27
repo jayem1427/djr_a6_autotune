@@ -22,7 +22,7 @@ const { chromium } = require('playwright');
   await p.click('text=Jog'); await p.waitForTimeout(800); await p.screenshot({ path: 'jog.png' });
   await p.click('text=Drive parameters'); await p.waitForTimeout(1200); await p.screenshot({ path: 'params.png' });
   await p.click('nav >> text=Tune'); await p.waitForTimeout(500);
-  console.log('tune', await api('POST','/api/tune',{axes:['X','Y'],mode:'simultaneous',profile:'balanced'}));
+  console.log('tune', await api('POST','/api/tune',{axes:['X','Y'],mode:'simultaneous'}));
   await p.waitForTimeout(25000); await p.screenshot({ path: 'tune-running.png' });
   for (let i=0;i<60;i++){ const s = JSON.parse((await api('GET','/api/status'))[1]); if(!s.tune.running) break; await p.waitForTimeout(5000);}
   await p.waitForTimeout(1500); await p.screenshot({ path: 'tune-done.png', fullPage:true });

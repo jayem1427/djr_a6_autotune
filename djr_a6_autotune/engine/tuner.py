@@ -339,7 +339,7 @@ class OneClickTuner:
             journal_dir,
             config.axis,
             header={
-                "profile": config.profile,
+                "speed ceiling": f"{config.speed_gain_max_hz:g} Hz",
                 "stimulus": config.stimulus.describe(),
                 "dry run": config.dry_run,
                 "io": getattr(io, "name", "?"),
@@ -2235,7 +2235,7 @@ class OneClickTuner:
     def _save_final_preset(self) -> Optional[str]:
         try:
             name = self.io.save_backup(
-                "one_click", f"tune result, {self.cfg.profile}"
+                "one_click", f"tune result, ceiling {self.cfg.speed_gain_max_hz:g} Hz"
             )
             self.journal.event("finalize", "preset", f"backup saved  {name}")
             return name

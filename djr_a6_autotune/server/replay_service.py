@@ -38,6 +38,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 import numpy as np
 
 from ..contracts import AxisSetup, LimitInput, MachineSetup, TuneRequest
+from ..engine.config import settings_for
 from ..drives.a6ec import PROFILE as A6EC
 from ..engine.resonance import compute_spectrum
 from ..runlog import GAP, RunLog, item_of, line, param_ref, spaced
@@ -549,10 +550,11 @@ class ReplayService(DemoService):
         for run in self._recorded.values():
             request = {"axes": [run.axis], "mode": "sequential", "profile": run.config.get("profile", "balanced"),
                        "dry_run": bool(run.config.get("dry_run")), "options": {}}
+            ceiling = settings_for({}, request["profile"])["speed_gain_max_hz"]  # recorded before 2026-12-27
             self._runs.append({
                 "run_id": run.run_id, "started": run.started.isoformat(),
                 "finished": datetime.fromtimestamp(run.started.timestamp() + run.duration).replace(microsecond=0).isoformat(),
-                "status": run.status, "axes": [run.axis], "mode": "sequential", "profile": request["profile"],
+                "status": run.status, "axes": [run.axis], "mode": "sequential", "speed_ceiling_hz": ceiling,
                 "dry_run": request["dry_run"], "request": request, "summary": {run.axis: run.summary()},
                 "machine": f"{MACHINE}, recorded by a6_auto_tune v{run.engine}", "interface": INTERFACE,
                 "_seed": run.name, "events": [], "measurements": [],

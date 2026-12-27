@@ -4,7 +4,7 @@
     djr_a6_autotune serve [--host H] [--allowed-host NAME] [--port P] [--no-window] [--sim]
     djr_a6_autotune interfaces           list network interfaces the core can open
     djr_a6_autotune scan IFACE           list the drives on an interface
-    djr_a6_autotune tune --sim --axis X [--axis Y] [--simultaneous] [--profile P] [--dry-run]
+    djr_a6_autotune tune --sim --axis X [--axis Y] [--simultaneous] [--ceiling HZ] [--dry-run]
     djr_a6_autotune import-linuxcnc PATH [--save]
     djr_a6_autotune bus status|take|give  hand the EtherCAT port over from / back to LinuxCNC
     djr_a6_autotune mcp [--port P]       MCP server on stdio for the app running on this PC
@@ -63,8 +63,9 @@ def _parser() -> argparse.ArgumentParser:
     tune = sub.add_parser("tune", help="tune axes of the simulated machine without the UI")
     tune.add_argument("--axis", action="append", required=True, help="axis name (repeatable)")
     tune.add_argument("--simultaneous", action="store_true", help="tune the axes in lockstep")
-    tune.add_argument("--profile", default="conservative",
-                      choices=("conservative", "balanced", "aggressive"))
+    tune.add_argument("--ceiling", type=float, metavar="HZ",
+                      help="speed gain ceiling, Hz (default 120); the position gain and "
+                      "torque filter ceilings follow it")
     tune.add_argument("--dry-run", action="store_true",
                       help="measure the baseline only, write nothing")
     tune.add_argument("--sim", action="store_true", help="use the simulated machine")
@@ -237,9 +238,9 @@ def _cmd_tune(args: argparse.Namespace) -> int:
     request = TuneRequest(
         axes=list(args.axis),
         mode="simultaneous" if args.simultaneous else "sequential",
-        profile=args.profile,
         dry_run=args.dry_run,
-        options=_options(args.option),
+        options={**_options(args.option),
+                 **({"speed_gain_max_hz": args.ceiling} if args.ceiling is not None else {})},
     )
     armed: List[str] = []
     code = 1

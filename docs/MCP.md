@@ -76,8 +76,8 @@ the STOP key.
 - It expires after 10 minutes. It is also void when the drive's gains, the
   setup or the marks have changed, or a stop has latched, since it was made.
 - A re-tune proposal starts from the limits the marks give. Claude can ask for
-  tighter ones, never looser. It can set the gain ceilings, the noise limits
-  and the profile (the run's own, or a tighter one). Nothing else.
+  tighter ones, never looser. It can set the gain ceilings and the noise limits,
+  never above what the run itself allowed. Nothing else.
 - A run in progress can be marked only in the app, because there a mark lowers
   a gain ([ALGORITHM.md](ALGORITHM.md#marks-during-a-run)).
 - A ganged axis (two drives) can be restored only in the app.

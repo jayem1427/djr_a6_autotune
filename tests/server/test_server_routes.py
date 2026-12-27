@@ -233,7 +233,7 @@ def test_tune_run_and_history():
             await h.post("/api/axes/X/arm")
             start_gain = (await h.get("/api/axes/X/params"))["params"]["C01.01"]
 
-            run_id = (await h.post("/api/tune", {"axes": ["X"], "profile": "balanced"}))["run_id"]
+            run_id = (await h.post("/api/tune", {"axes": ["X"], "options": {"speed_gain_max_hz": 200.0, "speed_step_ratio": 1.25}}))["run_id"]
             await h.post("/api/tune", {"axes": ["X"]}, expect=409)  # already running
             await h.wait_status(lambda s: not s["tune"]["running"], timeout=20)
 
@@ -383,7 +383,7 @@ def test_finished_run_names_the_backup_to_undo_with():
         async with Harness() as h:
             await h.post("/api/connect")
             await h.post("/api/axes/X/arm")
-            run_id = (await h.post("/api/tune", {"axes": ["X"], "mode": "sequential", "profile": "balanced", "dry_run": False, "options": {}}))["run_id"]
+            run_id = (await h.post("/api/tune", {"axes": ["X"], "mode": "sequential", "dry_run": False, "options": {}}))["run_id"]
             for _ in range(600):
                 st = await h.get("/api/status")
                 if not st["tune"]["running"]:

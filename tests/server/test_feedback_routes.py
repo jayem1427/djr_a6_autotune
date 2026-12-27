@@ -10,7 +10,7 @@ def test_mark_limits_and_retune_over_http():
     async def go():
         async with Harness() as h:
             await h.connect(arm=["X"])
-            run_id = (await h.post("/api/tune", {"axes": ["X"], "profile": "balanced"}))["run_id"]
+            run_id = (await h.post("/api/tune", {"axes": ["X"], "options": {"speed_gain_max_hz": 200.0}}))["run_id"]
             await h.wait_status(lambda s: not s["tune"]["running"], timeout=20)
             full = await h.get(f"/api/runs/{run_id}")
             steps = [m["step"] for m in full["measurements"]]
@@ -46,9 +46,9 @@ def test_mark_limits_and_retune_over_http():
             assert again["marks"][0]["source"] == "ui"
 
             # the re-tune is an ordinary run with extra options and a parent
-            await h.post("/api/tune", {"axes": ["X"], "profile": "balanced", "options": limits["options"], "parent_run": "nope"}, expect=404)
+            await h.post("/api/tune", {"axes": ["X"], "options": limits["options"], "parent_run": "nope"}, expect=404)
             await h.post("/api/tune", {"axes": ["X"], "parent_run": 5}, expect=400)
-            child = (await h.post("/api/tune", {"axes": ["X"], "profile": "balanced",
+            child = (await h.post("/api/tune", {"axes": ["X"],
                                                 "options": limits["options"], "parent_run": run_id}))["run_id"]
             await h.wait_status(lambda s: not s["tune"]["running"], timeout=20)
             assert (await h.get(f"/api/runs/{child}"))["parent_run"] == run_id

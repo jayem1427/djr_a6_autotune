@@ -11,7 +11,7 @@ from djr_a6_autotune.service import BadRequest, NotFound, ServiceError
 
 def _tuned(h, axis="X", **req):
     h.svc.arm(axis)
-    run_id = h.svc.start_tune(TuneRequest(axes=[axis], profile="balanced", **req))
+    run_id = h.svc.start_tune(TuneRequest(axes=[axis], **req))
     assert h.svc.wait_tune(60.0)
     return run_id
 
@@ -113,10 +113,10 @@ def test_retune_below_a_marked_step_stays_under_the_ceiling(harness):
     assert h.svc.feedback_limits(first, "X")["warnings"] == []
 
     with pytest.raises(NotFound):
-        h.svc.start_tune(TuneRequest(axes=["X"], profile="balanced", options=limits["options"], parent_run="20000101_000000_X"))
+        h.svc.start_tune(TuneRequest(axes=["X"], options=limits["options"], parent_run="20000101_000000_X"))
     with pytest.raises(BadRequest):
-        h.svc.start_tune(TuneRequest(axes=["X"], profile="balanced", options=limits["options"], parent_run="../x"))
-    second = h.svc.start_tune(TuneRequest(axes=["X"], profile="balanced", options=limits["options"], parent_run=first))
+        h.svc.start_tune(TuneRequest(axes=["X"], options=limits["options"], parent_run="../x"))
+    second = h.svc.start_tune(TuneRequest(axes=["X"], options=limits["options"], parent_run=first))
     assert h.svc.wait_tune(60.0)
 
     after = h.svc.read_params("X")["params"][key]
@@ -154,7 +154,7 @@ def test_live_marks_come_from_the_app_only_and_never_after_cancel(harness):
 
     h.svc.subscribe(on_event)
     before = h.svc.read_params("X")["params"]
-    run_id = h.svc.start_tune(TuneRequest(axes=["X"], profile="balanced"))
+    run_id = h.svc.start_tune(TuneRequest(axes=["X"]))
     assert h.svc.wait_tune(60.0)
     assert out["n"] == 1 and h.svc.get_run(run_id)["status"] == "cancelled"
     assert h.svc.read_params("X")["params"] == before

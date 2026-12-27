@@ -31,6 +31,7 @@ import numpy as np
 from .. import feedback
 from ..contracts import JOG_RANGE, AxisSetup, Event, LimitInput, MachineSetup, TuneRequest
 from ..drives.a6ec import PROFILE as A6EC
+from ..engine.config import OptionError, settings_for, validate_option
 from ..runlog import RunLog, contour_line, line, param_ref, write_line
 
 # ---------------------------------------------------------------------------
@@ -62,11 +63,15 @@ DEFAULT_STIMULI = {
     "A": {"stroke": 60.0, "feed": 3600.0, "cycles": 3},
 }
 
-PROFILES = {
-    "conservative": {"speed_cap": 120.0, "pos_cap": 250.0, "step": 1.15, "ti_floor": 3.0, "margin": 0.50},
-    "balanced": {"speed_cap": 200.0, "pos_cap": 400.0, "step": 1.25, "ti_floor": 3.0, "margin": 0.55},
-    "aggressive": {"speed_cap": 400.0, "pos_cap": 800.0, "step": 1.40, "ti_floor": 1.0, "margin": 0.65},
-}
+
+
+def _limits(options: Dict[str, Any]) -> Dict[str, float]:
+    """The simulated ladder's limits, from the same settings a real run uses:
+    the speed gain ceiling (options) and the fixed defaults."""
+    s = settings_for(options)
+    return {"speed_cap": float(s["speed_gain_max_hz"]), "pos_cap": float(s["pos_gain_max_rad_s"]),
+            "step": float(s["speed_step_ratio"]), "ti_floor": float(s["integral_min_ms"]),
+            "margin": float(s["margin_ratio"])}
 
 GAIN_KEYS = {
     "speed_gain_hz": "C01.01",
@@ -1014,7 +1019,7 @@ class DemoService:
                 self._params[axis] = dict(found["params"])
 
         def tune(c: Dict[str, Any]) -> Dict[str, Any]:
-            k = 1.2 + (zlib.crc32((c["algorithm"] + c["profile"]).encode()) % 60) / 100.0
+            k = 1.2 + (zlib.crc32((c["algorithm"] + repr(sorted(c["options"].items()))).encode()) % 60) / 100.0
             with self._lock:
                 p = self._params[axis]
                 for key in ("C01.00", "C01.01"):
@@ -1107,8 +1112,11 @@ class DemoService:
             from ..engine.interp_run import check_pair  # noqa: PLC0415
 
             check_pair([self._setup_axis(n) for n in req.axes], req.options)
-        if req.profile not in PROFILES:
-            raise ValueError(f"Unknown profile {req.profile}")
+        if "speed_gain_max_hz" in (req.options or {}):
+            try:
+                validate_option("speed_gain_max_hz", req.options["speed_gain_max_hz"])
+            except OptionError as exc:
+                raise ValueError(str(exc)) from None
         if len(set(req.axes)) != len(req.axes):
             raise ValueError("An axis is listed twice")
 
@@ -1328,7 +1336,8 @@ class DemoService:
         run = {
             "run_id": run_id, "started": started.isoformat(),
             "finished": datetime.now().replace(microsecond=0).isoformat(),
-            "status": status, "axes": list(req.axes), "mode": req.mode, "profile": req.profile,
+            "status": status, "axes": list(req.axes), "mode": req.mode,
+            "speed_ceiling_hz": _limits(req.options or {})["speed_cap"],
             "dry_run": not matching, "request": asdict(req), "summary": summary, "parent_run": "",
             "machine": self._setup.name, "interface": self._interface, "plan": plan_json,
             "contour": {"results": [r for r in results if not r.get("creep")], "report": report, "plan": plan_json,
@@ -1483,7 +1492,7 @@ class DemoService:
 
     def _axis_plan(self, axis: str, req: TuneRequest, summary: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
         """Yields events for one axis. A 'tune.measurement' costs one step of time."""
-        prof = dict(PROFILES[req.profile])
+        prof = _limits(req.options or {})
         opts = req.options or {}
         margin = float(opts.get("margin", prof["margin"]))
         use_notch = not opts.get("no_notch", False)
@@ -1748,7 +1757,8 @@ class DemoService:
                 self._live_held = {name: {} for name in req.axes}
                 self._runs.append({
                     "run_id": run_id, "started": started.isoformat(), "status": "running", "axes": list(req.axes),
-                    "mode": req.mode, "profile": req.profile, "dry_run": req.dry_run, "request": request,
+                    "mode": req.mode, "speed_ceiling_hz": _limits(req.options or {})["speed_cap"],
+                    "dry_run": req.dry_run, "request": request,
                     "summary": {}, "parent_run": req.parent_run or "", "machine": self._setup.name,
                     "interface": self._interface, "events": journal, "measurements": measured,
                     "_held": self._live_held,
@@ -1844,8 +1854,8 @@ class DemoService:
             run = {
                 "run_id": run_id, "started": started.isoformat(),
                 "finished": datetime.now().replace(microsecond=0).isoformat(),
-                "status": status, "axes": list(req.axes), "mode": req.mode, "profile": req.profile,
-                "dry_run": req.dry_run, "request": request, "summary": summary,
+                "status": status, "axes": list(req.axes), "mode": req.mode,
+                "speed_ceiling_hz": _limits(req.options or {})["speed_cap"], "dry_run": req.dry_run, "request": request, "summary": summary,
                 "parent_run": req.parent_run or "", "proposed_by": req.proposed_by or "",
                 "machine": self._setup.name, "interface": self._interface,
             }
@@ -1870,14 +1880,15 @@ class DemoService:
 
     def _seed_runs(self) -> None:
         now = datetime.now().replace(microsecond=0)
-        for days, axes, profile, mode, dry in ((6, ["Y"], "balanced", "sequential", False),
-                                               (2, ["X", "Y"], "conservative", "simultaneous", True)):
+        for days, axes, options, mode, dry in ((6, ["Y"], {"speed_gain_max_hz": 200.0}, "sequential", False),
+                                               (2, ["X", "Y"], {}, "simultaneous", True)):
             started = now - timedelta(days=days, hours=2, minutes=13)
             self._runs.append({
                 "run_id": started.strftime("%Y%m%d-%H%M%S") + "-" + "".join(axes),
                 "started": started.isoformat(), "finished": (started + timedelta(minutes=4, seconds=38)).isoformat(),
-                "status": "", "axes": axes, "mode": mode, "profile": profile, "dry_run": dry,
-                "request": {"axes": axes, "mode": mode, "profile": profile, "dry_run": dry, "options": {}},
+                "status": "", "axes": axes, "mode": mode, "dry_run": dry,
+                "speed_ceiling_hz": _limits(options)["speed_cap"],
+                "request": {"axes": axes, "mode": mode, "dry_run": dry, "options": dict(options)},
                 "summary": {}, "machine": self._setup.name, "interface": "sim://a6x4",
                 "_seed": days, "events": [], "measurements": [],
             })

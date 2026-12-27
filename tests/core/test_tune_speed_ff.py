@@ -22,7 +22,7 @@ def _tune(bus, **options):
     axis = AxisSetup(name="X", slave=0)
     opts = {"settle_hold_s": 0.05}
     opts.update(options)
-    cfg, ignored = config_for_axis(axis, "balanced", False, opts)
+    cfg, ignored = config_for_axis(axis, False, opts)
     assert not ignored
     origin = next(a.cmd_counts for a in bus.snapshot().axes if a.position == 0)
     io = StandaloneTuneIO(

@@ -2,7 +2,7 @@
 
 A Compare (compare.py) judges gain sets that already exist. A head to head
 makes them first, from the same starting point, so the only difference
-between the contenders is the tuning engine (or its profile and options):
+between the contenders is the tuning engine (or its options):
 
     1. save what is on the drive now (the start)
     2. for each contender: put the start back, run a normal tune with that
@@ -37,11 +37,10 @@ from typing import Any, Callable, Dict, List
 from .compare import MAX_CANDIDATES
 
 MAX_CONTENDERS = MAX_CANDIDATES - 1  # the start is judged too
-PROFILES = ("conservative", "balanced", "aggressive")
 
 
 def check_contenders(contenders: Any, known_algorithms: List[str]) -> List[Dict[str, Any]]:
-    """Validate and normalise ``[{"algorithm", "profile"?, "options"?, "label"?}]``."""
+    """Validate and normalise ``[{"algorithm", "options"?, "label"?}]``."""
     if not isinstance(contenders, list) or not 1 <= len(contenders) <= MAX_CONTENDERS:
         raise ValueError(f"select 1 to {MAX_CONTENDERS} engines")
     out: List[Dict[str, Any]] = []
@@ -51,17 +50,14 @@ def check_contenders(contenders: Any, known_algorithms: List[str]) -> List[Dict[
         algo = str(c.get("algorithm") or "ladder")
         if algo not in known_algorithms:
             raise ValueError(f"unknown engine {algo!r}")
-        profile = str(c.get("profile") or "balanced")
-        if profile not in PROFILES:
-            raise ValueError(f"unknown profile {profile!r}")
         options = c.get("options") or {}
         if not isinstance(options, dict):
             raise ValueError("options must be an object")
         options = {k: v for k, v in options.items() if k != "algorithm"}
         label = str(c.get("label") or "").strip() or (
-            algo if profile == "balanced" and not options else f"{algo} ({profile}{', options' if options else ''})"
+            algo if not options else f"{algo} (options)"
         )
-        out.append({"algorithm": algo, "profile": profile, "options": options, "label": label[:60]})
+        out.append({"algorithm": algo, "options": options, "label": label[:60]})
     labels = [c["label"] for c in out]
     if len(set(labels)) != len(labels):
         raise ValueError("two engines have the same name, one needs a label")

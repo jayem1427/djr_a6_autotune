@@ -49,13 +49,15 @@ hear a whine. On Y it went from 37.5 to 200 Hz speed gain and 90 to 387 rad/s
 10 times, in two jumps: speed gain above about 143 Hz (broadband hiss), and
 position gain above about 224 rad/s (a tone near 350 Hz). The conservative
 profile stopped at 86.6 Hz / 208 rad/s (2.0 µm) and was acceptable by ear.
-Use conservative, listen after every run, and keep your old gains as a preset.
+Since 2026-12-27 there is no balanced profile: every run uses the
+conservative settings with a 120 Hz speed gain ceiling, which can be raised
+under Advanced. Listen after every run, and keep your old gains as a preset.
 Fix proposed in [issue 3](https://github.com/jayem1427/djr_a6_autotune/issues/3).
 
 **Did testing engines against each other prove one better?**
 No. The plain ladder and `ladder_yaskawa_limits` reached the same gains,
 because the Yaskawa limits never applied. `serval_sweep` lost clearly (70 µm
-against 2 µm). The profile mattered far more than the engine. Compare also
+against 2 µm). The profile (now the speed gain ceiling) mattered far more than the engine. Compare also
 picked the ringing set as the winner, for the same reason as above.
 
 **Should we measure the inertia ratio (C00.06)?**

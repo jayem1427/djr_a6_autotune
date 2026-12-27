@@ -66,7 +66,7 @@ def test_read_mark_propose_and_wait_for_the_person():
             async with Client(_server(h)) as c:
                 assert (await _use(c, "status"))["connected"] is False
                 await h.connect(arm=["X"])
-                rid = (await h.post("/api/tune", {"axes": ["X"], "profile": "balanced"}))["run_id"]
+                rid = (await h.post("/api/tune", {"axes": ["X"], "options": {"speed_gain_max_hz": 200.0}}))["run_id"]
                 await h.wait_status(lambda s: not s["tune"]["running"], timeout=20)
 
                 assert [a["name"] for a in (await _use(c, "status"))["axes"] if a["armed"]] == ["X"]

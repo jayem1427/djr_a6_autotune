@@ -58,7 +58,7 @@ def build(client: AppClient) -> Any:
 
     @server.tool(annotations=read)
     async def list_runs(limit: int = 20, axis: Optional[str] = None) -> Dict[str, Any]:
-        """Past runs, newest first: id, axes, profile, status, following error before and after. axis keeps only runs that tuned it."""
+        """Past runs, newest first: id, axes, speed gain ceiling, status, following error before and after. axis keeps only runs that tuned it."""
         return await use("list_runs", limit, axis)
 
     @server.tool(annotations=read)
@@ -112,11 +112,11 @@ def build(client: AppClient) -> Any:
 
     @server.tool(annotations=record)
     async def propose_retune(
-        axis: str, run_id: str, profile: Optional[Literal["conservative", "balanced", "aggressive"]] = None,
+        axis: str, run_id: str,
         limits: Optional[Dict[str, float]] = None,
     ) -> Dict[str, Any]:
         """Put a re-tune on the app's Tune screen. It does not start: the person at the machine reads it, ticks and presses Start there. The limits come from the marks on the run; limits may only make them tighter. Expires after 10 minutes, one at a time."""
-        return await use("propose_retune", axis, run_id, profile, limits)
+        return await use("propose_retune", axis, run_id, limits)
 
     @server.tool(annotations=record)
     async def propose_restore(axis: str, backup_id: str) -> Dict[str, Any]:

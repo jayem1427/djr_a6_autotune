@@ -54,7 +54,7 @@ from .contracts import (
 )
 from .drives import DriveProfile, match_slave
 from .drives.base import AXIS_UNIT
-from .engine.config import PROFILES, OneClickConfig, OptionError, config_for_axis, estimate_campaign_seconds
+from .engine.config import OptionError, config_for_axis, estimate_campaign_seconds, settings_for
 from .engine.io import StandaloneTuneIO, wait_play
 from . import fastcapture, feedback
 from .alarms import DriveAlarms, fault_words, stop_slave
@@ -102,6 +102,11 @@ LIMIT_ESCAPE_DISTANCE = 5.0  # axis units a creep jog may travel with the switch
 # Command travel per 20 ms window below which the stall detector does not judge
 # an axis (axis units). 0.005 is 0.25 units/s.
 STALL_MIN_MOVE = 0.005
+
+
+def speed_ceiling(req: TuneRequest) -> float:
+    """The speed gain ceiling a request runs with, Hz."""
+    return float(settings_for(req.options)["speed_gain_max_hz"])
 
 
 class ServiceError(RuntimeError):
@@ -2537,7 +2542,6 @@ class AutotuneService:
         folder; the result names the folder in ``files``.
         """
         from .compare import run_compare  # noqa: PLC0415
-        from .engine.config import PROFILES  # noqa: PLC0415
 
         self._no_gang(axis, "Compare")
         with self._lock:
@@ -2573,9 +2577,9 @@ class AutotuneService:
                 saved["ok"] = False
                 self._log("error", f"{axis}  compare  captures NOT saved  {exc}")
 
-        # The conservative profile's rest-noise numbers: a set that would be
-        # refused by the careful tune cannot win a Compare either.
-        quiet = PROFILES["conservative"]
+        # The tuner's own rest-noise numbers: a set that a tune would refuse
+        # cannot win a Compare either.
+        quiet = settings_for()
         self._log("info", line(axis, "compare", "start", *(c["label"] for c in cands)))
         try:
             result = run_compare(
@@ -2621,13 +2625,13 @@ class AutotuneService:
             self._no_tune()
             self._no_readout()
             for c in cands:
-                self._check_tunable(TuneRequest(axes=[axis], profile=c["profile"],
+                self._check_tunable(TuneRequest(axes=[axis],
                                                 options={**c["options"], "algorithm": c["algorithm"]}))
             self._h2h_owner = threading.get_ident()
             self._h2h_cancel.clear()
 
         def tune(c: Dict[str, Any]) -> Dict[str, Any]:
-            run_id = self.start_tune(TuneRequest(axes=[axis], profile=c["profile"],
+            run_id = self.start_tune(TuneRequest(axes=[axis],
                                                  options={**c["options"], "algorithm": c["algorithm"]}))
             while not self.wait_tune(1.0):
                 pass
@@ -2878,7 +2882,7 @@ class AutotuneService:
         options = dict(self._engine_overrides)
         options.update(req.options or {})
         options.pop("algorithm", None)  # chosen in _make_engine, not an engine setting
-        return config_for_axis(axis, req.profile, req.dry_run, options)
+        return config_for_axis(axis, req.dry_run, options)
 
     def algorithms(self) -> List[Dict[str, str]]:
         from .engine.algorithms import available  # noqa: PLC0415
@@ -2909,8 +2913,6 @@ class AutotuneService:
             raise BadRequest("no axes selected")
         if len(set(req.axes)) != len(req.axes):
             raise ServiceError("an axis is listed twice")
-        if req.profile not in PROFILES:
-            raise ServiceError(f"unknown profile {req.profile!r}")
         if req.mode not in ("sequential", "simultaneous", "interpolation"):
             raise ServiceError(f"unknown mode {req.mode!r}")
         if req.mode == "interpolation":
@@ -3099,7 +3101,7 @@ class AutotuneService:
             "started": datetime.now().isoformat(timespec="seconds"),
             "axes": list(req.axes),
             "mode": req.mode,
-            "profile": req.profile,
+            "speed_ceiling_hz": speed_ceiling(req),
             "dry_run": not matching,
             "request": asdict(req),
             "machine": self._setup.name,
@@ -3228,7 +3230,6 @@ class AutotuneService:
         state.thread.start()
         return run_id
 
-    PROFILE_ORDER = ("conservative", "balanced", "aggressive")  # tightest first
     RETUNE_KEYS = tuple(opt for opt, _l, _u in feedback.LADDERS.values()) + (
         "rest_noise_max_ratio", "rest_noise_floor_pct", "rest_noise_max_pct",
     )
@@ -3242,12 +3243,11 @@ class AutotuneService:
     def _check_retune_tightens(self, req: TuneRequest) -> None:
         """A re-tune (``parent_run``) may only tighten what its parent ran with.
 
-        The profile may not be looser than the parent run's. Each feedback
-        limit (feedback.LADDERS caps, the rest-noise ratio and floor) must be a
-        finite positive number no higher than the tighter of: the chosen
-        profile, the parent's profile, and the value the parent itself ran
-        with. Lower is tighter for every one of them. The server checks the
-        profile part too; this is the check that holds for every caller.
+        Each feedback limit (feedback.LADDERS caps, the rest-noise ratio and
+        floor) must be a finite positive number no higher than what the parent
+        ran with: the defaults, the old profile a run before 2026-12-27 names,
+        and its own options. Lower is tighter for every one of them. This is
+        the check that holds for every caller.
         """
         try:
             with open(os.path.join(self.paths.runs_dir, req.parent_run, "run.json"), "r", encoding="utf-8") as fh:
@@ -3255,19 +3255,9 @@ class AutotuneService:
         except (OSError, ValueError) as exc:
             raise BadRequest(f"re-tune: cannot read run {req.parent_run} ({exc})") from None
         parent_req = parent.get("request") if isinstance(parent.get("request"), dict) else {}
-        parent_profile = str(parent.get("profile") or parent_req.get("profile") or "")
-        if parent_profile not in PROFILES:
-            parent_profile = "conservative"  # unknown: assume the tightest
-        order = self.PROFILE_ORDER
-        if req.profile in order and order.index(req.profile) > order.index(parent_profile):
-            raise BadRequest(
-                f"re-tune: profile {req.profile} is looser than the parent run's ({parent_profile}). "
-                "A re-tune from feedback can only tighten."
-            )
-        defaults = {f.name: f.default for f in dataclasses.fields(OneClickConfig)}
-        mine = {**defaults, **PROFILES.get(req.profile, {})}
-        theirs = {**defaults, **PROFILES.get(parent_profile, {})}
+        legacy = str(parent.get("profile") or parent_req.get("profile") or "")
         ran = parent_req.get("options") if isinstance(parent_req.get("options"), dict) else {}
+        theirs = settings_for(ran, legacy)
         options = dict(req.options or {})
         # Any other option must be what the parent ran with: a re-tune changes
         # only the feedback limits, and only downwards.
@@ -3279,12 +3269,12 @@ class AutotuneService:
                     f"re-tune: option {key} can not be changed from the parent run. "
                     "A re-tune from feedback changes only the feedback limits."
                 )
-        # A key left out keeps the parent's value, never the profile default.
+        # A key left out keeps the parent's value, never the default.
         for key, value in ran.items():
             options.setdefault(key, value)
         req.options = options
         for key in self.RETUNE_KEYS:
-            caps = [float(c) for c in (mine.get(key), theirs.get(key), ran.get(key))
+            caps = [float(c) for c in (theirs.get(key), ran.get(key))
                     if isinstance(c, (int, float)) and not isinstance(c, bool)
                     and math.isfinite(float(c)) and c > 0]
             if key not in options:
@@ -3438,7 +3428,7 @@ class AutotuneService:
             "started": started,
             "axes": list(req.axes),
             "mode": req.mode,
-            "profile": req.profile,
+            "speed_ceiling_hz": speed_ceiling(req),
             "dry_run": req.dry_run,
             "request": asdict(req),
             "machine": self._setup.name,
@@ -3578,7 +3568,7 @@ class AutotuneService:
             "",
             f"- status: **{record['status']}**",
             f"- machine: {record['machine']} on `{record['interface']}`",
-            f"- mode: {record['request']['mode']}, profile: {record['request']['profile']}",
+            f"- mode: {record['request']['mode']}, speed gain ceiling: {record.get('speed_ceiling_hz', '')} Hz",
             f"- started: {record['started']}, finished: {record.get('finished', '')}",
             "",
         ]
@@ -3655,8 +3645,11 @@ class AutotuneService:
                 continue
             data.setdefault("run_id", name)
             request = data.get("request") or {}
-            for key in ("axes", "mode", "profile", "dry_run"):
+            for key in ("axes", "mode", "dry_run"):
                 data.setdefault(key, request.get(key))
+            legacy = data.get("profile") or request.get("profile") or ""
+            if not data.get("speed_ceiling_hz"):  # runs before 2026-12-27 name a profile
+                data["speed_ceiling_hz"] = settings_for(request.get("options"), legacy)["speed_gain_max_hz"]
             data["axis_status"] = {
                 a: s.get("status") for a, s in (data.get("summary") or {}).items()
             }

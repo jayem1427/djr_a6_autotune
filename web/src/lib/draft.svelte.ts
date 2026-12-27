@@ -30,7 +30,8 @@ class TuneConfig {
   axes = $state<string[]>(storedAxes());
   rememberAxes() { try { localStorage.setItem('a6.tuneAxes', JSON.stringify(this.axes)); } catch { /* private mode */ } }
   mode = $state<TuneRequest['mode']>('sequential');
-  profile = $state<TuneRequest['profile']>('conservative');
+  /** Speed gain ceiling, Hz. Empty: the engine's 120 Hz. */
+  ceiling = $state<number | null>(null);
   dryRun = $state(false);
   margin = $state<number | null>(null);
   repeats = $state<number | null>(null);
@@ -45,16 +46,17 @@ class TuneConfig {
     // Circle (two axes interpolating): measures, and with `match` also brings
     // the two lags together (lowers gains on the leading axis only).
     if (this.mode === 'interpolation') {
-      return { axes: [...this.axes], mode: this.mode, profile: this.profile, dry_run: !this.match, options: this.match ? { match: true } : {} };
+      return { axes: [...this.axes], mode: this.mode, dry_run: !this.match, options: this.match ? { match: true } : {} };
     }
     const options: Record<string, any> = {};
+    if (this.ceiling && this.ceiling > 0) options.speed_gain_max_hz = this.ceiling;
     if (this.margin) options.margin = this.margin;
     if (this.repeats) options.repeats = this.repeats;
     if (this.msMax) options.ms_max = this.msMax;
     if (this.noNotch) options.no_notch = true;
     if (this.noFf) options.no_ff = true;
     if (this.algorithm) options.algorithm = this.algorithm;
-    return { axes: [...this.axes], mode: this.mode, profile: this.profile, dry_run: this.dryRun, options };
+    return { axes: [...this.axes], mode: this.mode, dry_run: this.dryRun, options };
   }
 }
 export const tuneCfg = new TuneConfig();

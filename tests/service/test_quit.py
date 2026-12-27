@@ -23,7 +23,7 @@ def test_quit_switches_everything_off_and_disconnects(harness):
 def test_quit_during_a_run_ends_it_first(harness):
     h = harness().connect()
     h.svc.arm("X")
-    h.svc.start_tune(TuneRequest(axes=["X"], profile="conservative"))
+    h.svc.start_tune(TuneRequest(axes=["X"]))
     for _ in range(400):
         if h.svc.status()["tune"]["running"]:
             break

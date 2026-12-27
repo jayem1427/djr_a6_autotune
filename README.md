@@ -73,12 +73,12 @@ stop at the first one that fails. Send back the run folder and the event log
    switch still stops it; Start stays off while an axis sits outside its window.
 5. **STOP with an axis armed and one not.** **Pass:** every drive that was
    on goes off (Z keeps holding).
-6. **Tune A, then X, conservative** (stage 8; conservative is now the
-   default). The at-the-machine tick is now checked by the server too.
+6. **Tune A, then X, at the default 120 Hz speed gain ceiling** (stage 8;
+   the three profiles are gone, every setting is the old Conservative one). The at-the-machine tick is now checked by the server too.
    Stop one run half-way. **Pass:** gains on Drive parameters match the
    backup taken before the run, including the position gain.
 7. **Mark a step as Ringing** on a run that rang (or one you heard), then
-   **Re-tune below step N**. **Pass:** the profile is locked, the new run
+   **Re-tune below step N**. **Pass:** the ceiling field is off, the new run
    stays under that step's gain, and its rest noise stays under the limit
    shown.
 8. **Compare and Engines on Y** (stage 9). **Pass:** a set that rings is no
@@ -124,7 +124,7 @@ To see real tuning runs instead of simulated ones, run
 | ![Gantry](docs/screenshots/03h-gantry-join-1366.png) | **Gantry (two drives, one axis).** Push the beam by hand with the drives off: the two drives that turn together are offered as one axis, with the direction measured from the push. One dialog to check it and join. From then on both drives arm, jog, tune and stop together with the same gains, and the bus stops if the two ends drift apart by more than the racking limit (live bar on Tune). Untested on a real gantry. |
 | ![Jog](docs/screenshots/04-jog-1366.png) | **Jog.** Arm an axis where it stands (that spot becomes zero for the session, there is no homing) and nudge it to check direction and scale before anything automatic runs. |
 | ![Limits](docs/screenshots/05-limits-1366.png) | **Limits.** Live view of every drive input and end stop, with a log of each edge. Useful on its own when wiring a machine. |
-| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **2. Tune.** The app does not assume where the machine is. Pick an axis in the list, **Arm** it, and hold **−** / **+** (or the arrow keys) to walk it to a spot with room both ways: the jog is not limited by the tuning window, so an axis parked at LinuxCNC's home or against an end stop walks off it in one go. **Set zero here** drops the tuning window where the axis stands (the two numbers beside it set its size, and **here** measures each side from the machine). Then the run column on the right: profile (Conservative is the default), the moves, the at-the-machine tick, Start. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. |
+| ![Tune](docs/screenshots/08-tune-setup-1366.png) | **2. Tune.** The app does not assume where the machine is. Pick an axis in the list, **Arm** it, and hold **−** / **+** (or the arrow keys) to walk it to a spot with room both ways: the jog is not limited by the tuning window, so an axis parked at LinuxCNC's home or against an end stop walks off it in one go. **Set zero here** drops the tuning window where the axis stands (the two numbers beside it set its size, and **here** measures each side from the machine). Then the run column on the right: the ceilings line (speed gain ≤ 120 Hz unless raised under *Advanced*), the moves, the at-the-machine tick, Start. Several axes run one after another, or in lockstep so that a gain change on X that makes Y ring is caught. A dry run only measures. |
 | ![Tune finished](docs/screenshots/11-tune-finished-1366.png) | The result in one line per axis (following error 2.1 → 0.67 µm RMS), with **Restore previous gains** to put the old gains back. Every gain and measurement, before and after, is one click below. |
 | ![Compare](docs/screenshots/14-compare-result-1366.png) | **Compare.** A/B testing for a machine that is already tuned: the same test move on up to four saved gain sets (your current tune, a tune run's result, a preset from the LinuxCNC tuning tab), back to back in both orders, scored side by side. The drive ends as it started; **Write to drive** writes the winner. [docs/COMPARE.md](docs/COMPARE.md) |
 | ![Engine compare](docs/screenshots/16-engines-result-1366.png) | **Engine against engine.** Each tuning engine tunes the axis from the same start, then all results are judged on the same moves. Plus a simulator bench (`python3 -m djr_a6_autotune.bench`) that runs every engine on eight simulated machines. [docs/ENGINES.md](docs/ENGINES.md) |
@@ -187,7 +187,7 @@ branch, and the discussion is in
   it is too loud ([docs/ALGORITHM.md](docs/ALGORITHM.md#rest-noise-the-tuners-ear)),
   but the limits are a first guess from one mill. On X (2026-12-10) the gate
   never had to fire, and a faint ring could still be heard on every set,
-  including the hand-made tune. Use the **conservative** profile, listen to
+  including the hand-made tune. Keep the default 120 Hz speed gain ceiling, listen to
   the axis after every run, and press Restore previous gains if it whines or rings.
 - **The `ladder_measured_inertia` engine is gone from the app.** On the mill
   it fitted an impossible inertia (-49 %), wrote 0 % to the drive, and the
@@ -218,11 +218,11 @@ branch, and the discussion is in
 - X from the drive's own rigidity level 15 (40 Hz, 64 rad/s, 19.9 ms, torque
   filter 320 Hz, both feedforwards off): **282 to 0.70 µm RMS** in 2 min 40 s,
   conservative. The tuner switched speed feedforward on, raised the torque
-  filter with the speed gain (to 720 Hz) and stopped at the profile's caps
+  filter with the speed gain (to 720 Hz) and stopped at the conservative ceilings
   (120 Hz, 250 rad/s, 3 ms). Two fixes made this possible: the first cycle of
   each measurement is no longer scored, and the torque filter follows the
   speed gain ([docs/ALGORITHM.md](docs/ALGORITHM.md)).
-- Not yet from factory: Y, Z, the balanced profile, a second machine.
+- Not yet from factory: Y, Z, a raised ceiling, a second machine.
 
 **Not run on real hardware yet**
 

@@ -48,8 +48,8 @@ skipped with the reason in the journal.
    at most 2π × speed gain / 4" assume a correct ratio. The engines that
    use them (`ladder_yaskawa_limits`, `ladder_vendor_integral`,
    `ladder_critical_integral`, `ladder_notch_limit`) apply them to the label.
-3. **Heavy loads tune soft.** The tuner stops at 120 Hz (conservative) or
-   200 Hz (balanced) on the label. On a load six times the rotor, 120 Hz is
+3. **Heavy loads tune soft.** The tuner stops at its 120 Hz speed gain
+   ceiling on the label, unless the ceiling is raised. On a load six times the rotor, 120 Hz is
    really 34 Hz.
 4. **Torque feedforward tops out at 200 %.** That covers loads up to three
    times the rotor.

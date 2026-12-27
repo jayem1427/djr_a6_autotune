@@ -75,8 +75,9 @@ def test_jog_refusals_are_unchanged(harness):
         h.svc.jog("X", 0.1)  # stop latched and the drive is off
 
 
-def test_default_profile_is_conservative():
-    assert TuneRequest(axes=["X"]).profile == "conservative"
+def test_default_is_the_conservative_ceiling():
+    from djr_a6_autotune.service import speed_ceiling
+    assert speed_ceiling(TuneRequest(axes=["X"])) == 120.0
 
 
 # ----------------------------------------------------------------- connect

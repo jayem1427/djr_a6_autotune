@@ -59,7 +59,7 @@ def test_a_vertical_axis_keeps_holding(harness):
 def test_stop_ends_a_run_with_the_drives_already_off(harness):
     h = harness().connect()
     h.svc.arm("X")
-    h.svc.start_tune(TuneRequest(axes=["X"], profile="conservative"))
+    h.svc.start_tune(TuneRequest(axes=["X"]))
     for _ in range(400):
         if h.svc.status()["tune"]["running"]:
             break

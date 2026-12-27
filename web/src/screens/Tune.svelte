@@ -15,11 +15,12 @@
 
   const _props: { arg?: string } = $props();
 
-  const PROFILES = [
-    { id: 'conservative', name: 'Conservative', speed: 120, pos: 250, step: 1.15, margin: 0.5, db: '6 dB' },
-    { id: 'balanced', name: 'Balanced', speed: 200, pos: 400, step: 1.25, margin: 0.55, db: '5 dB' },
-    { id: 'aggressive', name: 'Aggressive', speed: 400, pos: 800, step: 1.4, margin: 0.65, db: '3.7 dB' },
-  ] as const;
+  // One speed gain ceiling replaced the three profiles (engine/config.py
+  // follow_ceiling): the position gain and torque filter ceilings follow it.
+  const CEILING_HZ = 120;
+  const POS_PER_HZ = 250 / 120;
+  const FILTER_PER_HZ = 1000 / 120;
+  const ceiling = $derived(cfg.ceiling && cfg.ceiling > 0 ? cfg.ceiling : CEILING_HZ);
 
   const STEPS: [string, string][] = [
     ['Preflight', 'Drive mode and stroke check. Backup of every parameter.'],
@@ -82,10 +83,10 @@
   // choice changes and after every run.
   let agreedFor = '';
   $effect(() => {
-    const key = `${cfg.axes.join(',')}|${cfg.mode}|${cfg.profile}|${cfg.dryRun}|${live.tune?.runId ?? ''}|${live.stopLatched}|${rt?.runId ?? ''}|${prop?.id ?? ''}`;
+    const key = `${cfg.axes.join(',')}|${cfg.mode}|${cfg.ceiling}|${cfg.dryRun}|${live.tune?.runId ?? ''}|${live.stopLatched}|${rt?.runId ?? ''}|${prop?.id ?? ''}`;
     if (key !== agreedFor) { agreedFor = key; atMachine = false; startError = ''; }
   });
-  // A re-tune asked for on a finished run: its axis and profile are chosen
+  // A re-tune asked for on a finished run: its axis is chosen
   // here, its limits are listed, and Start works as it always does.
   // One asked for over MCP comes the same way, and is started by its id: what
   // runs is what the server holds, not what this page has.
@@ -93,15 +94,15 @@
   const rt = $derived(retune.pending ?? (prop?.kind === 'retune' && prop.limits && prop.run_id
     ? { runId: prop.run_id, axis: prop.axis, limits: prop.limits } : null));
   const rtProp = $derived(!retune.pending && prop?.kind === 'retune' ? prop : null);
-  // The limits were worked out against the parent run's profile: keep it.
+  // The limits were worked out against the parent run's ceiling: the
+  // ceiling field is not used for a re-tune.
   const rtAxis = $derived(!!rt && cfg.axes.length === 1 && cfg.axes[0] === rt.axis);
-  const rtOn = $derived(rtAxis && !!rt && cfg.profile === rt.limits.profile);
+  const rtOn = $derived(rtAxis && !!rt);
   let rtSeen: unknown = null;
   $effect(() => {
     if (!rt || rt === rtSeen || !live.connected || !live.axis(rt.axis)) return;
     rtSeen = rt;
     cfg.axes = [rt.axis];
-    cfg.profile = rt.limits.profile;
     if (rtProp) cfg.dryRun = false;
   });
   const propOn = $derived(!!rtProp && rtOn);
@@ -267,7 +268,10 @@
       if (propOn && rtProp) await api.acceptProposal(rtProp.id, atMachine);
       else {
         const req = cfg.request();
-        if (rt && rtOn) { req.options = { ...req.options, ...rt.limits.options }; req.parent_run = rt.runId; }
+        if (rt && rtOn) {
+          const { speed_gain_max_hz: _ceiling, ...rest } = req.options;
+          req.options = { ...rest, ...rt.limits.options }; req.parent_run = rt.runId;
+        }
         await api.tune(req, atMachine);
       }
       if (rtOn) retune.pending = null;
@@ -343,7 +347,7 @@
         <div><dt>Elapsed</dt><dd class="num">{duration(elapsed)}</dd></div>
         {#if running && run.estimate}<div><dt>Estimate</dt><dd class="num">{duration(run.estimate)}</dd></div>{/if}
         {#if run.request && runContour}<div><dt>Mode</dt><dd>{runMatch ? 'circle, match lags' : 'circle, measure only'}</dd></div>
-        {:else if run.request}<div><dt>Profile</dt><dd>{run.request.profile}{run.request.dry_run ? ', dry run' : ''}</dd></div>{/if}
+        {:else if run.request}<div><dt>Speed gain ceiling</dt><dd class="num">{run.request.options?.speed_gain_max_hz ?? CEILING_HZ} Hz{run.request.dry_run ? ', dry run' : ''}</dd></div>{/if}
       </dl>
       {#if running}
         <button class="cancel" onclick={cancel} disabled={cancelling}>
@@ -469,8 +473,6 @@
                 {#each rt.limits.warnings ?? [] as w}<li><strong>{w}</strong></li>{/each}
                 {#if rt.limits.preview}<li>{rt.limits.preview.text}</li>{/if}
               </ul>
-            {:else if rtAxis}
-              <p>Limits apply to the {rt.limits.profile} profile only. Not used with the selected profile.</p>
             {:else}
               <p>Limits apply to {rt.axis} alone. Not used with the selected axes.</p>
             {/if}
@@ -513,16 +515,12 @@
             : 'Creep passes, then circles and diagonals at three feeds. Contour error and lag per axis. Nothing written.'}</p>
         {:else}
           <div class="prof">
-            <div class="seg wide" role="radiogroup" aria-label="Profile">
-              {#each PROFILES as p}
-                <label title="Stability margin {p.margin} ({p.db}), caps {p.speed} Hz / {p.pos} rad/s">
-                  <input type="radio" name="profile" value={p.id} bind:group={cfg.profile} disabled={rtAxis && rt?.limits.profile !== p.id} />{p.name}
-                </label>
-              {/each}
-            </div>
-            {#each PROFILES.filter((p) => p.id === cfg.profile) as p}
-              <p class="small muted num">margin {p.margin} ({p.db}) · speed gain ≤ {p.speed} Hz · position gain ≤ {p.pos} rad/s</p>
-            {/each}
+            {#if rtOn}
+              <p class="small muted num">Ceilings from run {rt?.runId}</p>
+            {:else}
+              <p class="small muted num" title="Position gain and torque filter ceilings follow the speed gain ceiling. Margin 0.5 (6 dB) below the first gain that rings.">speed gain ≤ {ceiling} Hz · position gain ≤ {Math.round(ceiling * POS_PER_HZ)} rad/s · torque filter ≤ {Math.round(ceiling * FILTER_PER_HZ)} Hz</p>
+              {#if ceiling > CEILING_HZ}<p class="small warn">Above {CEILING_HZ} Hz: listen for ringing after the run.</p>{/if}
+            {/if}
           </div>
           <label class="check"><input type="checkbox" bind:checked={cfg.dryRun} disabled={propOn} /> Dry run: measure only, nothing written</label>
           {#if !propOn}
@@ -537,7 +535,8 @@
               <p class="small muted">{(algos.find((a) => a.id === cfg.algorithm) ?? algos[0]).summary}</p>
             {/if}
             <div class="advgrid">
-              <label class="field"><span>Margin</span><input class="input num" type="number" step="0.05" min="0.2" max="0.9" bind:value={cfg.margin} placeholder="profile" /></label>
+              <label class="field" title="Highest speed gain the run may reach. Position gain and torque filter ceilings follow it."><span>Speed gain ceiling, Hz</span><input class="input num" type="number" step="10" min="20" max="2000" bind:value={cfg.ceiling} placeholder={String(CEILING_HZ)} disabled={rtOn} /></label>
+              <label class="field"><span>Margin</span><input class="input num" type="number" step="0.05" min="0.2" max="0.9" bind:value={cfg.margin} placeholder="0.5" /></label>
               <label class="field"><span>Baseline repeats</span><input class="input num" type="number" min="1" max="10" bind:value={cfg.repeats} placeholder="3" /></label>
               <label class="field"><span>Ms limit</span><input class="input num" type="number" step="0.1" min="1.1" max="5" bind:value={cfg.msMax} placeholder="report only" /></label>
               <label class="check"><input type="checkbox" bind:checked={cfg.noNotch} /> No notch</label>
@@ -648,6 +647,8 @@
   .seg.wide { display: flex; }
   .seg.wide > * { flex: 1; justify-content: center; text-align: center; }
   .prof { display: grid; gap: 6px; }
+  .prof p { margin: 0; }
+  .prof .warn { color: var(--amber); }
   .plan { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--rule); }
   .blocker { color: var(--ink-2); font-size: 16px; }
   .ready ul { margin: 0; padding-left: 18px; display: grid; gap: 3px; color: var(--ink-2); font-size: 15px; }

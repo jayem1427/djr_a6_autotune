@@ -80,7 +80,7 @@
               <tr class="pick" aria-selected={selectedId === r.run_id} onclick={() => (location.hash = `#/runs/${encodeURIComponent(r.run_id)}`)}>
                 <td>
                   <a class="num when" href="#/runs/{encodeURIComponent(r.run_id)}">{dateTime(r.started)}</a>
-                  <div class="small muted">{r.profile ?? ''}{r.mode === 'simultaneous' ? ', together' : r.mode === 'interpolation' ? (r.request?.options?.match ? ', circle match' : ', circle') : ''}{r.parent_run ? ', re-tune' : ''}</div>
+                  <div class="small muted">{r.speed_ceiling_hz ? `≤ ${r.speed_ceiling_hz} Hz` : ''}{r.mode === 'simultaneous' ? ', together' : r.mode === 'interpolation' ? (r.request?.options?.match ? ', circle match' : ', circle') : ''}{r.parent_run ? ', re-tune' : ''}</div>
                 </td>
                 <td class="ax">{(r.axes ?? []).join(' ')}</td>
                 <td><span class="tag {statusClass(r.status)}">{STATUS_TEXT[r.status ?? ''] ?? r.status ?? 'unknown'}</span></td>
@@ -102,7 +102,7 @@
             <h2>Run <span class="num rid">{detail.run_id}</span></h2>
             <span class="tag {statusClass(detail.status)}">{STATUS_TEXT[detail.status ?? ''] ?? detail.status}</span>
             <span class="muted small">
-              {dateTime(detail.started)}{detail.machine ? `, ${detail.machine}` : ''}{detail.profile ? `, ${detail.profile} profile` : ''}{detail.mode === 'simultaneous' ? ', axes together' : detail.mode === 'interpolation' ? (detail.request?.options?.match ? ', circle, match lags' : ', circle, measure only') : ''}
+              {dateTime(detail.started)}{detail.machine ? `, ${detail.machine}` : ''}{detail.speed_ceiling_hz ? `, speed gain ≤ ${detail.speed_ceiling_hz} Hz` : ''}{detail.mode === 'simultaneous' ? ', axes together' : detail.mode === 'interpolation' ? (detail.request?.options?.match ? ', circle, match lags' : ', circle, measure only') : ''}
             </span>
           </div>
           {#if detail.proposed_by === 'mcp'}<p class="chain">Source: MCP proposal</p>{/if}

@@ -114,7 +114,7 @@ export interface Mark {
 }
 /** The limits the marks on one axis lead to. options goes into a tune request as it is. */
 export interface FeedbackLimits {
-  run_id: string; axis: string; profile: TuneRequest['profile']; options: Record<string, number>;
+  run_id: string; axis: string; speed_ceiling_hz?: number; options: Record<string, number>;
   reasons: { option: string; value: number; step: number; text: string }[];
   notes: string[]; warnings?: string[]; blind: boolean;
   noise_limit_pct: number | null; baseline_noise_pct: number | null;
@@ -143,13 +143,13 @@ export interface AxisSummary {
 
 export interface TuneRequest {
   axes: string[]; mode: 'sequential' | 'simultaneous' | 'interpolation';
-  profile: 'conservative' | 'balanced' | 'aggressive'; dry_run: boolean; options: Record<string, any>;
+  dry_run: boolean; options: Record<string, any>; // options.speed_gain_max_hz: speed gain ceiling
   parent_run?: string; // the run whose marks set this run's limits
 }
 
 export interface RunSummary {
   run_id: string; started?: string; finished?: string; status?: string; axes?: string[];
-  mode?: string; profile?: string; dry_run?: boolean; summary?: Record<string, AxisSummary>;
+  mode?: string; speed_ceiling_hz?: number; profile?: string; dry_run?: boolean; summary?: Record<string, AxisSummary>;
   request?: TuneRequest; machine?: string; parent_run?: string; proposed_by?: string;
 }
 export interface RunDetail extends RunSummary {
@@ -224,7 +224,7 @@ export interface CompareResult {
 
 /** One engine in a head to head (djr_a6_autotune/headtohead.py). */
 export interface Contender {
-  algorithm: string; profile: string; options: Record<string, unknown>; label: string;
+  algorithm: string; options: Record<string, unknown>; label: string;
   status: string; message: string; run_id: string; backup_id: string;
 }
 export interface HeadToHeadResult {

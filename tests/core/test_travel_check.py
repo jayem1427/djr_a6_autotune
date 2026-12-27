@@ -31,7 +31,7 @@ def _engine(bus, dry_run=False, wall_at=None, **options):
     axis = AxisSetup(name="X", slave=0)
     opts = {"settle_hold_s": 0.05}
     opts.update(options)
-    cfg, ignored = config_for_axis(axis, "balanced", dry_run, opts)
+    cfg, ignored = config_for_axis(axis, dry_run, opts)
     assert not ignored
     origin = next(a.cmd_counts for a in bus.snapshot().axes if a.position == 0)
     if wall_at is not None:

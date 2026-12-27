@@ -163,4 +163,4 @@ more than vendor + product (return 0 for "not mine", a higher score wins).
    backup.
 4. Run a **dry run** first (in the app: Tune, tick Dry run): it measures
    the baseline and writes nothing.
-5. Then tune with the `conservative` profile and a short stroke.
+5. Then tune at the default speed gain ceiling (120 Hz) with a short stroke.

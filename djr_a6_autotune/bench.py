@@ -43,7 +43,7 @@ import numpy as np
 
 from .contracts import AxisSetup, PdoEntry, SlaveConfig
 from .drives import a6ec
-from .engine import OneClickTuner, StandaloneTuneIO, config_for_axis
+from .engine import SPEED_CEILING_HZ, OneClickTuner, StandaloneTuneIO, config_for_axis
 from .engine.algorithms import available, factory_for
 
 JUDGE_REPEATS = 3
@@ -162,7 +162,7 @@ class Judge:
 
     def __init__(self, machine: _Machine) -> None:
         self.m = machine
-        cfg, _ = config_for_axis(machine.axis, "balanced", True, {"settle_hold_s": 0.0})
+        cfg, _ = config_for_axis(machine.axis, True, {"settle_hold_s": 0.0})
         self.cfg = cfg
         self.io = machine.io(cfg)
         self.engine = OneClickTuner(cfg, self.io)
@@ -253,18 +253,19 @@ class Judge:
 GAIN_KEYS = ("speed_gain_hz", "pos_gain_rad_s", "integral_ms", "speed_ff_pct", "notch_freq_hz", "inertia_ratio_pct")
 
 
-def run_one(plant: Plant, algorithm: str, profile: str = "balanced",
+def run_one(plant: Plant, algorithm: str, ceiling_hz: float = SPEED_CEILING_HZ,
             probes: bool = True) -> Dict[str, Any]:
     """Tune one plant with one engine, then judge the result."""
     machine = _Machine(plant)
     try:
         judge = Judge(machine)
-        cfg, _ = config_for_axis(machine.axis, profile, False, {"settle_hold_s": 0.0, **SIM_MOTOR})
+        cfg, _ = config_for_axis(machine.axis, False,
+                                 {"settle_hold_s": 0.0, "speed_gain_max_hz": float(ceiling_hz), **SIM_MOTOR})
         engine = factory_for(algorithm, bench=True)(cfg, machine.io(cfg))
         t0 = time.monotonic()
         result = engine.run()
         row: Dict[str, Any] = {
-            "plant": plant.name, "algorithm": algorithm, "profile": profile,
+            "plant": plant.name, "algorithm": algorithm, "speed_ceiling_hz": float(ceiling_hz),
             "status": result.status, "reason": result.reason,
             "moves": result.measurements, "seconds": round(time.monotonic() - t0, 1),
             "claimed_pct": result.improvement_pct,
@@ -297,14 +298,14 @@ def winner(rows: List[Dict[str, Any]], key: str) -> Tuple[Optional[str], str]:
     return a["algorithm"], (f"{pct:.0f} % lower score" if clear else "no clear winner")
 
 
-def run_bench(algorithms: Sequence[str], plants: Sequence[Plant], profile: str = "balanced",
+def run_bench(algorithms: Sequence[str], plants: Sequence[Plant], ceiling_hz: float = SPEED_CEILING_HZ,
               probes: bool = True, log=print) -> Dict[str, Any]:
     rows: List[Dict[str, Any]] = []
     for plant in plants:
         for algo in algorithms:
             log(f"  {plant.name:<14} {algo} ...")
             try:
-                rows.append(run_one(plant, algo, profile, probes))
+                rows.append(run_one(plant, algo, ceiling_hz, probes))
             except Exception as exc:  # noqa: BLE001 - one bad pairing must not end the bench
                 rows.append({"plant": plant.name, "algorithm": algo, "error": f"{type(exc).__name__}: {exc}"})
     verdicts = []
@@ -316,7 +317,7 @@ def run_bench(algorithms: Sequence[str], plants: Sequence[Plant], profile: str =
         w_out, why_out = winner(mine, "held_out")
         verdicts.append({"plant": plant.name, "in_sample": w_in, "in_sample_why": why_in,
                          "held_out": w_out, "held_out_why": why_out})
-    return {"profile": profile, "algorithms": list(algorithms),
+    return {"speed_ceiling_hz": float(ceiling_hz), "algorithms": list(algorithms),
             "plants": [{"name": p.name, "about": p.about} for p in plants],
             "rows": rows, "verdicts": verdicts}
 
@@ -373,7 +374,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("algorithms", nargs="*", help=f"engines to run (default: all). Known: {', '.join(known)}")
     ap.add_argument("--plants", default="", help="comma-separated plant names (default: all). "
                     + ", ".join(p.name for p in PLANTS))
-    ap.add_argument("--profile", default="balanced")
+    ap.add_argument("--ceiling", type=float, default=SPEED_CEILING_HZ,
+                    help=f"speed gain ceiling, Hz (default {SPEED_CEILING_HZ:g})")
     ap.add_argument("--no-probes", action="store_true", help="skip rest, margin and heavier-load probes")
     ap.add_argument("--out", default="", help="write the full report as JSON here")
     ap.add_argument("--list", action="store_true", help="list engines and plants, then exit")
@@ -401,8 +403,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except Exception as exc:  # noqa: BLE001
         print(f"the bench needs the C core's simulator: {exc} (run core/build.sh)", file=sys.stderr)
         return 2
-    print(f"{len(algos)} engines x {len(names)} plants, profile {args.profile}", file=sys.stderr)
-    report = run_bench(algos, [by_name[n] for n in names], args.profile, not args.no_probes,
+    print(f"{len(algos)} engines x {len(names)} plants, speed gain ceiling {args.ceiling:g} Hz", file=sys.stderr)
+    report = run_bench(algos, [by_name[n] for n in names], args.ceiling, not args.no_probes,
                        log=lambda s: print(s, file=sys.stderr))
     print(to_markdown(report))
     if args.out:

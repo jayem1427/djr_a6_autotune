@@ -8,6 +8,19 @@ version is set in `djr_a6_autotune/__init__.py`.
 Changes on `mill-test` since `main`. Tested in the simulator and the drive
 emulator only.
 
+### Changed
+
+- **One speed gain ceiling instead of three profiles** (2026-12-27).
+  Conservative, Balanced and Aggressive ran the same algorithm with ten
+  different numbers; only the ceilings and the rest-noise gate mattered on
+  the mill. Every setting is now the old Conservative value. The one choice
+  left is the speed gain ceiling (120 Hz; Tune > Advanced, `--ceiling`, or
+  `options.speed_gain_max_hz`); the position gain and torque filter
+  ceilings follow it. Raising it does not loosen the step size, margin or
+  rest-noise gate. A tune request with `profile` is refused. Saved runs that
+  name a profile still read back with its numbers
+  ([docs/ALGORITHM.md](docs/ALGORITHM.md#one-setting-the-speed-gain-ceiling)).
+
 ### Added
 
 - **Circle mode** (issue #10, 2026-12-26): the two-axis path check is now

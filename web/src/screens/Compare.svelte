@@ -307,7 +307,7 @@
               <header>
                 <span class="letter">{String.fromCharCode(65 + i)}</span>
                 <div class="who">
-                  <strong>{c.label}</strong>{#if contenderOf(c)}<span class="small muted">{contenderOf(c)?.profile}, {STATUS_TEXT[contenderOf(c)?.status ?? ''] ?? contenderOf(c)?.status}</span>{/if}
+                  <strong>{c.label}</strong>{#if contenderOf(c)}<span class="small muted">{STATUS_TEXT[contenderOf(c)?.status ?? ''] ?? contenderOf(c)?.status}</span>{/if}
                   <span>
                     {#if isOnDrive(c)}<span class="tag info">on the drive</span>{/if}
                     {#if res.clear && res.winner === c.id}<span class="tag ok">lowest score</span>{/if}

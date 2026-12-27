@@ -3,7 +3,7 @@ the Lemontart ``a6_auto_tune`` engine), its IO over a MotionBus, and the
 lockstep coordinator for tuning several axes at once."""
 
 from .config import (
-    PROFILES,
+    SPEED_CEILING_HZ,
     OneClickConfig,
     StimulusSpec,
     config_for_axis,
@@ -20,7 +20,7 @@ from .tuner import (
 )
 
 __all__ = [
-    "PROFILES",
+    "SPEED_CEILING_HZ",
     "Measurement",
     "OneClickCancelled",
     "OneClickConfig",

@@ -26,7 +26,7 @@ def svc(tmp_path):
 
 def test_retune_below_the_marked_step_on_the_simulated_drive(svc):
     svc.arm("X")
-    first = svc.start_tune(TuneRequest(axes=["X"], profile="balanced"))
+    first = svc.start_tune(TuneRequest(axes=["X"]))
     assert svc.wait_tune(300.0)
     run = svc.get_run(first)
     assert run["status"] == "improved", run.get("error")
@@ -52,7 +52,7 @@ def test_retune_below_the_marked_step_on_the_simulated_drive(svc):
     svc.restore_backup("X", run["summary"]["X"]["backup_before"])
     assert svc.feedback_limits(first, "X")["warnings"] == []
     second = svc.start_tune(
-        TuneRequest(axes=["X"], profile="balanced", options=limits["options"], parent_run=first)
+        TuneRequest(axes=["X"], options=limits["options"], parent_run=first)
     )
     assert svc.wait_tune(300.0)
     child = svc.get_run(second)
@@ -88,7 +88,7 @@ def test_a_mark_during_the_run_steps_back_and_holds(svc):
     svc.subscribe(on_event)
     logs = []
     svc.subscribe(lambda ev: logs.append(ev["message"]) if ev.get("type") == "log" else None)
-    rid = svc.start_tune(TuneRequest(axes=["X"], profile="balanced"))
+    rid = svc.start_tune(TuneRequest(axes=["X"]))
     assert svc.wait_tune(300.0)
     run = svc.get_run(rid)
     assert marked and run["status"] in ("improved", "margin_limited"), run.get("error")

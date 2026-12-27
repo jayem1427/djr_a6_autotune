@@ -51,7 +51,7 @@ def test_stop_in_each_phase_leaves_the_old_gains(svc, phase):
     svc.arm("X")
     hit = threading.Event()
     svc.subscribe(lambda e: hit.set() if e.get("type") == "tune.progress" and e.get("phase") == phase else None)
-    run_id = svc.start_tune(TuneRequest(axes=["X"], profile="conservative"))
+    run_id = svc.start_tune(TuneRequest(axes=["X"]))
     assert hit.wait(60.0), f"never reached {phase}"
     svc.stop()
     run = _finish(svc, run_id)
@@ -84,7 +84,7 @@ def test_stop_while_the_drive_is_off_for_a_write(svc, index, nth):
                 t.join(10.0)
 
     bus.sdo_write = sdo_write
-    run_id = svc.start_tune(TuneRequest(axes=["X"], profile="conservative"))
+    run_id = svc.start_tune(TuneRequest(axes=["X"]))
     run = _finish(svc, run_id)
     bus.sdo_write = real_write
     assert stopper, "the run never wrote a gain"

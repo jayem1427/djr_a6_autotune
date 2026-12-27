@@ -37,7 +37,7 @@ shape the MCP tools return).
 | `marks add RUN AXIS STEP [--kind ringing] [--severity slight] [--note TEXT]` | mark a step of a **finished** run | changes the run's `feedback.json` |
 | `marks rm RUN AXIS STEP` | remove a mark | changes the run's `feedback.json` |
 | `limits RUN [--axis X]` | the limits the marks give for a re-tune, with reasons | none |
-| `propose retune AXIS RUN [--profile P] [--ceiling KEY=VALUE]` | put a re-tune on the Tune screen | none until a person starts it |
+| `propose retune AXIS RUN [--ceiling KEY=VALUE]` | put a re-tune on the Tune screen | none until a person starts it |
 | `propose restore AXIS BACKUP` | put a restore on the Tune screen | none until a person accepts it |
 | `proposal ID` | `pending`, `accepted` (with the new run id), `refused` or `expired` | none |
 | `stop` | the STOP key: ramps the axes down, switches the drives off, latches | **stops motion** |

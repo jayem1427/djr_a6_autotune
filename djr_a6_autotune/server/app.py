@@ -256,13 +256,16 @@ def setup_from_dict(data: Any) -> MachineSetup:
 
 
 def tune_request_from_dict(data: Any) -> TuneRequest:
+    if isinstance(data, dict) and "profile" in data:
+        raise BadRequest(
+            "tune request: profiles were removed. Raise the speed gain ceiling with "
+            "options.speed_gain_max_hz (default 120 Hz) instead"
+        )
     req, _ = _build(TuneRequest, data, "tune request")
     if not isinstance(req.axes, list) or not all(isinstance(a, str) for a in req.axes):
         raise BadRequest("tune request: axes must be a list of axis names")
     if req.mode not in ("sequential", "simultaneous", "interpolation"):
         raise BadRequest("tune request: mode must be sequential, simultaneous or interpolation")
-    if req.profile not in ("conservative", "balanced", "aggressive"):
-        raise BadRequest("tune request: profile must be conservative, balanced or aggressive")
     req.dry_run = bool(req.dry_run)
     if not isinstance(req.options, dict):
         raise BadRequest("tune request: options must be an object")
@@ -933,31 +936,30 @@ def _strip_at_machine(body: Any) -> Any:
 
 
 def check_retune_tightens(req: TuneRequest) -> None:
-    """A re-tune (parent_run set) may only tighten the profile's limits.
+    """A re-tune (parent_run set) may only tighten.
 
-    The feedback options (feedback.LADDERS caps plus the rest-noise ratio and
-    floor) must each be a positive number no higher than the profile's own
-    value. Lower is tighter for every one of them; 0 would switch the
-    rest-noise gate off, so it is refused too.
+    The feedback options (feedback.LADDERS caps plus the rest-noise ratio,
+    floor and cap) must each be a positive number: 0 would switch a ceiling
+    or the rest-noise gate off. The rest-noise ratio and floor may not be
+    above the defaults (the gate is fixed). The service compares each limit
+    with what the parent run ran with (Service._check_retune_tightens).
     """
     if not req.parent_run:
         return
-    from ..engine.config import OneClickConfig, PROFILES  # noqa: PLC0415
+    from ..engine.config import OneClickConfig  # noqa: PLC0415
     from ..feedback import LADDERS  # noqa: PLC0415
 
     keys = [opt for opt, _label, _unit in LADDERS.values()] + ["rest_noise_max_ratio", "rest_noise_floor_pct", "rest_noise_max_pct"]
     defaults = {f.name: f.default for f in dataclasses.fields(OneClickConfig)}
-    profile = {**defaults, **PROFILES.get(req.profile, {})}
     for key in keys:
         if key not in (req.options or {}):
             continue
         value = req.options[key]
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
             raise BadRequest(f"re-tune: {key} must be a positive number")
-        cap = profile.get(key)
-        if isinstance(cap, (int, float)) and cap > 0 and value > cap + 1e-9:
+        if key in ("rest_noise_max_ratio", "rest_noise_floor_pct") and value > defaults[key] + 1e-9:
             raise BadRequest(
-                f"re-tune: {key} = {value:g} is looser than the {req.profile} profile ({cap:g}). "
+                f"re-tune: {key} = {value:g} is looser than the default ({defaults[key]:g}). "
                 "A re-tune can only tighten."
             )
 

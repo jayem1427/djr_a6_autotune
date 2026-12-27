@@ -571,7 +571,7 @@ def test_head_to_head_tunes_each_engine_from_the_same_start(harness):
     start = h.svc.read_params("X")["params"]
     out = h.svc.head_to_head("X", [
         {"algorithm": "ladder"},
-        {"algorithm": "ladder", "profile": "conservative", "label": "careful"},
+        {"algorithm": "ladder", "label": "careful"},
     ], repeats=1)
     assert not out["error"], out["error"]
     assert [c["label"] for c in out["contenders"]] == ["ladder", "careful"]

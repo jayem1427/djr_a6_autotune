@@ -53,7 +53,6 @@ SPECTRUM_PEAKS = 8
 RUNS_MAX = 100
 KINDS = ("ringing", "hiss", "whine", "rough", "fine")
 SEVERITIES = ("slight", "bad")
-PROFILES = ("conservative", "balanced", "aggressive")
 
 
 class AppError(Exception):
@@ -147,7 +146,7 @@ def _side(side: Any) -> Dict[str, Any]:
 
 
 def run_head(run: Dict[str, Any]) -> Dict[str, Any]:
-    out = {k: run.get(k) for k in ("run_id", "started", "status", "axes", "mode", "profile", "dry_run")}
+    out = {k: run.get(k) for k in ("run_id", "started", "status", "axes", "mode", "speed_ceiling_hz", "dry_run")}
     if run.get("parent_run"):
         out["parent_run"] = run["parent_run"]
     result = {}
@@ -282,11 +281,9 @@ class Tools:
         query = {k: v for k, v in (("backup", backup_id), ("run", run_id), ("step", step)) if v not in ("", None)}
         return self._ask("GET", "/api/axes/{axis}/preview", axis=axis, query=query)
 
-    def propose_retune(self, axis: str, run_id: str, profile: Optional[str] = None,
+    def propose_retune(self, axis: str, run_id: str,
                        limits: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
         body: Dict[str, Any] = {"kind": "retune", "axis": axis, "run_id": run_id}
-        if profile:
-            body["profile"] = profile
         if limits:
             body["limits"] = limits
         return self._ask("POST", "/api/proposals", body=body)

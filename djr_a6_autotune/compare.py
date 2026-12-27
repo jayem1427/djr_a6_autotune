@@ -12,7 +12,7 @@ rang audibly, because it had the lowest following error. So every candidate's
 torque noise at standstill is measured too (it is in each test move's dwells),
 and a set much noisier than the start cannot win: the same rule as the
 tuner's rest-noise gate, ``max(ratio x the start's noise, floor)``, with the
-conservative profile's numbers unless the caller gives others.
+tuner's default numbers unless the caller gives others.
 
 The bar is set by the quietest set measured, the start included, not by the
 set on the drive alone: right after a tune the set on the drive is often the

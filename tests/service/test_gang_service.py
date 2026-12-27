@@ -231,7 +231,7 @@ def test_compare_head_to_head_rigidity_and_simultaneous_refuse_a_gang(svc):
 
 
 def _tune(svc, **kw):
-    run_id = svc.start_tune(TuneRequest(axes=["X"], profile="conservative", **kw))
+    run_id = svc.start_tune(TuneRequest(axes=["X"], **kw))
     assert svc.wait_tune(300.0)
     return svc.get_run(run_id)
 
@@ -339,7 +339,7 @@ def test_racking_gate_refuses_a_step_that_pulls_the_sides_apart(svc):
     from djr_a6_autotune.engine.tuner import OneClickTuner
 
     setup, rt_ = svc._axis("X"), svc._rt["X"]
-    cfg, _ = svc._engine_config(setup, TuneRequest(axes=["X"], profile="conservative"))
+    cfg, _ = svc._engine_config(setup, TuneRequest(axes=["X"]))
     engine = OneClickTuner(cfg, svc._io(setup, rt_, cfg))
     t = np.arange(2000) / 1000.0
     samples = 1e-4 * np.sin(2 * np.pi * 3 * t)
@@ -370,7 +370,7 @@ def test_a_stopped_run_puts_each_drive_back_on_its_own_starting_gains(svc):
     wr16(svc._bus, 1, *SPEED_GAIN, 250)
     hit = threading.Event()
     svc.subscribe(lambda e: hit.set() if e.get("type") == "tune.progress" and e.get("phase") == "speed" else None)
-    run_id = svc.start_tune(TuneRequest(axes=["X"], profile="conservative"))
+    run_id = svc.start_tune(TuneRequest(axes=["X"]))
     assert hit.wait(120.0)
     svc.stop()
     assert svc.wait_tune(120.0)

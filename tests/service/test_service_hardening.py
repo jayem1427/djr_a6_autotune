@@ -215,12 +215,12 @@ def test_options_must_be_known_finite_and_in_range():
         {"live_writes": "yes"},
         {"sweep_speed_gains_hz": [50.0, float("nan")]},
         {"sweep_speed_gains_hz": "abc"},
-        {"profile": "aggressive"},
+        {"profile": "aggressive"},  # profiles were removed
         {"no_ff": "true"},
     ):
         with pytest.raises(OptionError):
-            config_for_axis(axis, "balanced", options=bad)
-    cfg, ignored = config_for_axis(axis, "balanced", options={"margin_ratio": 0.4, "live_writes": 1})
+            config_for_axis(axis, options=bad)
+    cfg, ignored = config_for_axis(axis, options={"margin_ratio": 0.4, "live_writes": 1})
     assert cfg.margin_ratio == 0.4 and cfg.live_writes is True and ignored == []
     assert validate_option("max_steps_per_phase", 4.0) == 4
 
@@ -230,7 +230,7 @@ def test_every_default_is_inside_its_own_bounds():
         if f.name in config_mod._RESERVED:
             continue
         validate_option(f.name, f.default)
-    for profile in config_mod.PROFILES.values():
+    for profile in config_mod.LEGACY_PROFILES.values():
         for key, value in profile.items():
             validate_option(key, value)
 
@@ -243,7 +243,7 @@ def test_a_bad_option_is_a_bad_request_and_starts_nothing(harness):
     assert not h.svc._tune.running
 
 
-def _parent(h, profile="conservative", options=None, run_id="20260101_000000_X"):
+def _parent(h, profile="", options=None, run_id="20260101_000000_X"):
     folder = os.path.join(h.svc.paths.runs_dir, run_id)
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, "run.json"), "w", encoding="utf-8") as fh:
@@ -256,9 +256,8 @@ def _parent(h, profile="conservative", options=None, run_id="20260101_000000_X")
 def test_retune_in_the_service_only_tightens(harness):
     h = harness().connect()
     h.svc.arm("X")
-    parent = _parent(h, "conservative", {"speed_gain_max_hz": 80.0})
+    parent = _parent(h, "", {"speed_gain_max_hz": 80.0})
     for req, match in (
-        (TuneRequest(axes=["X"], profile="balanced", parent_run=parent), "looser than the parent"),
         (TuneRequest(axes=["X"], parent_run=parent, options={"speed_gain_max_hz": 100.0}), "looser"),
         (TuneRequest(axes=["X"], parent_run=parent, options={"speed_gain_max_hz": float("nan")}), "finite|positive"),
         (TuneRequest(axes=["X"], parent_run=parent, options={"rest_noise_max_ratio": 0}), "positive|outside"),
@@ -274,7 +273,7 @@ def test_retune_with_tighter_limits_is_accepted(harness):
     h = harness().connect()
     parent = _parent(h, "balanced", {"speed_gain_max_hz": 80.0})
     h.svc._check_retune_tightens(
-        TuneRequest(axes=["X"], profile="conservative", parent_run=parent,
+        TuneRequest(axes=["X"], parent_run=parent,
                     options={"speed_gain_max_hz": 70.0, "rest_noise_max_ratio": 2.0})
     )
     for value in (float("nan"), float("inf"), 0, -1, True):
@@ -294,9 +293,8 @@ def _retune_check(tmp_path, parent_options, options):
     (tmp_path / "r1" / "run.json").write_text(json.dumps(
         {"profile": "conservative", "request": {"profile": "conservative", "options": parent_options}}))
     fake = types.SimpleNamespace(paths=types.SimpleNamespace(runs_dir=str(tmp_path)),
-                                 PROFILE_ORDER=AutotuneService.PROFILE_ORDER,
                                  RETUNE_KEYS=AutotuneService.RETUNE_KEYS)
-    req = TuneRequest(axes=["X"], profile="conservative", parent_run="r1", options=options)
+    req = TuneRequest(axes=["X"], parent_run="r1", options=options)
     AutotuneService._check_retune_tightens(fake, req)
     return req
 

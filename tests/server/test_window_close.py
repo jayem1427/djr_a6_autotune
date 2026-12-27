@@ -55,7 +55,7 @@ def test_a_tuning_run_outlives_the_last_window():
             seen = []
             h.service.subscribe(lambda e: seen.append(e) if e.get("type") == "log" else None)
             ws = await _window(h, "a")
-            await h.post("/api/tune", {"axes": ["X"], "profile": "conservative"})
+            await h.post("/api/tune", {"axes": ["X"]})
             await ws.close()
             await h.wait_status(lambda s: any("run continues" in e["message"] for e in seen))
             assert (await h.get("/api/status"))["tune"]["running"]

@@ -35,7 +35,7 @@ def test_every_command_in_text_and_json(capsys):
             assert "not connected" in (await _cli(capsys, "status", *p)).out
 
             await h.connect(arm=["X"])
-            rid = (await h.post("/api/tune", {"axes": ["X"], "profile": "balanced"}))["run_id"]
+            rid = (await h.post("/api/tune", {"axes": ["X"], "options": {"speed_gain_max_hz": 200.0}}))["run_id"]
             await h.wait_status(lambda s: not s["tune"]["running"], timeout=20)
 
             text = (await _cli(capsys, "status", *p)).out
@@ -49,7 +49,7 @@ def test_every_command_in_text_and_json(capsys):
             # the same shape MCP returns: one shared client
             same = await asyncio.to_thread(Tools(AppClient(h.client.port, client="mcp")).get_run, rid)
             assert full == same
-            assert {"run_id", "started", "status", "axes", "mode", "profile", "dry_run", "result",
+            assert {"run_id", "started", "status", "axes", "mode", "speed_ceiling_hz", "dry_run", "result",
                     "before_after", "steps"} <= set(full)
             assert {"axis", "step", "label", "verdict", "gains", "error_rms", "error_peak", "rest_noise_pct"} <= set(full["steps"][0])
             text = (await _cli(capsys, "runs", "show", rid, *p)).out

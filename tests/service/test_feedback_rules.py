@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from djr_a6_autotune import feedback
+from djr_a6_autotune.engine.config import LEGACY_PROFILES, OneClickConfig, settings_for
 from djr_a6_autotune.feedback import FeedbackError, limits_from_feedback
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "feedback"
@@ -65,14 +66,14 @@ def test_bad_backs_off_by_the_profile_margin(balanced):
 
 def test_limits_only_tighten(balanced, conservative):
     for run in (balanced, conservative):
-        caps = feedback.PROFILES[run["profile"]]
+        caps = settings_for(run["request"].get("options"), run["profile"])  # old runs name a profile
         for m in run["measurements"]:
             r = limits_from_feedback(run, [mark(m["step"])])
             for option, value in r["options"].items():
                 if option == "rest_noise_max_pct":
                     assert value > 0  # the tuner takes the lower of it and the profile's limit
                     continue
-                allowed = caps.get(option, getattr(feedback.OneClickConfig, option))
+                allowed = caps[option]
                 assert value <= allowed, (m["label"], option)
 
 
@@ -82,7 +83,7 @@ def test_mark_on_the_position_ladder(balanced):
     assert r["options"]["pos_gain_max_rad_s"] == 223.9
     # 0.8 x 2.93 % is looser than balanced's 1.5 % floor: sent anyway, the tuner keeps the lower one
     assert r["options"]["rest_noise_max_pct"] == pytest.approx(0.8 * 2.93, abs=0.02)
-    assert any("profile limit was 1.50 %" in t for t in r["notes"])
+    assert any("run limit was 1.50 %" in t for t in r["notes"])
     assert r["preview"]["label"] == "pos_223.9rads"
 
 
@@ -162,16 +163,16 @@ def test_a_tighter_option_of_the_run_itself_is_respected(balanced):
     run = copy.deepcopy(balanced)
     run["request"]["options"] = {"speed_gain_max_hz": 120.0}
     r = limits_from_feedback(run, [mark(12)])  # 143 Hz is above what that run was allowed
-    # Still sent, at the run's own cap: the next run may use another profile.
+    # Still sent, at the run's own cap: the next run may use another ceiling.
     assert r["options"]["speed_gain_max_hz"] == 120.0
-    assert any("profile limit is 120" in t for t in r["notes"])
+    assert any("run limit is 120" in t for t in r["notes"])
 
 
 def test_the_noise_limit_does_not_move_with_the_next_baseline(balanced):
     from djr_a6_autotune.engine.tuner import OneClickTuner
 
     r = limits_from_feedback(balanced, [mark(12)])
-    cfg = feedback.OneClickConfig(axis="Y", **{**feedback.PROFILES["balanced"], **r["options"]})
+    cfg = OneClickConfig(axis="Y", **{**LEGACY_PROFILES["balanced"], **r["options"]})
     engine = OneClickTuner.__new__(OneClickTuner)
     engine.cfg = cfg
     for next_base in (0.1, 0.255, 0.6):

@@ -81,7 +81,7 @@ Compare screen, **Tuning engines**. Pick the axis, tick up to
 three engines, press **Run engine compare**. For each engine:
 
 1. the gains from the start are written back,
-2. a full normal tune runs with that engine (balanced profile), with every
+2. a full normal tune runs with that engine (default settings), with every
    safety check a normal tune has, and shows up in History as its own run,
 3. what the engine left on the drive is saved as a backup under its name.
 
@@ -94,7 +94,7 @@ plus the judging moves. The record is saved in
 `~/.local/share/djr_a6_autotune/head_to_head/`.
 
 API: `POST /api/head_to_head` with
-`{axis, repeats, contenders: [{algorithm, profile?, options?, label?}]}`;
+`{axis, repeats, contenders: [{algorithm, options?, label?}]}`;
 progress comes as `h2h.progress` events, the tunes as normal `tune.*`
 events. The answer has the contenders (status, run id, backup id), the
 Compare result and the winner.
@@ -183,8 +183,8 @@ anything else is logged and skipped.
 - Engine compare on the machine has no held-out move and no robustness probes
   yet: only the axis' normal test move.
 - A score cannot hear. Listen to the winner before keeping it.
-- Each engine is judged on one profile (balanced) unless the API is asked
-  for another.
+- Each engine is judged at the default settings (120 Hz speed gain ceiling)
+  unless its `options` say otherwise.
 - The simulator has noise, so one engine on one plant can end differently
   from run to run (the plain ladder on *wrong-inertia* scored 8 µm in one
   run and 59 µm in another). Run the bench more than once before trusting a

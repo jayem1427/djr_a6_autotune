@@ -40,7 +40,7 @@ keep what you have. A candidate that rang or tripped the following-error
 limit cannot win.
 
 **A set much noisier at rest than the quietest set cannot win.** The limit is
-the tuner's rest-noise gate with the conservative numbers: max(3 × the
+the tuner's rest-noise gate with the same numbers: max(3 × the
 quietest noise, 0.9 %), and never above 1.5 % (a first guess from one mill).
 The quietest is taken over the start and every candidate. The start alone is
 not enough: right after a tune the set on the drive is often the one that
@@ -82,7 +82,7 @@ there. Nothing else on the screen writes gains.
 
 1. Scan for drives, fill in Machine (or import your INI), arm the axis mid-travel.
 2. Compare: *Save copy* of what is on the drive as *My current tune*.
-3. Tune that axis, with whichever profile or algorithm you want to try.
+3. Tune that axis, with whichever ceiling or algorithm you want to try.
 4. On the finished run press **Compare with previous**, then **Run
    compare**.
 5. Keep the winner. If there is no clear winner, keep your own.
@@ -121,7 +121,7 @@ simulator bench and first findings: [ENGINES.md](ENGINES.md).
 | POST | `/api/axes/{axis}/backups/import` | `{path}`: read tuning-tab presets in as backups |
 | GET | `/api/axes/{axis}/backups/{id}/preset` | a backup as a tuning-tab preset |
 | POST | `/api/compare` | `{axis, candidates: [backup id or "current"], repeats}` -> candidates with mean metrics, scatter, last trace, `winner`, `clear`, `reason` |
-| POST | `/api/head_to_head` | `{axis, repeats, contenders: [{algorithm, profile?, options?, label?}]}`: tune with each engine from the same start, then compare (see [ENGINES.md](ENGINES.md)) |
+| POST | `/api/head_to_head` | `{axis, repeats, contenders: [{algorithm, options?, label?}]}`: tune with each engine from the same start, then compare (see [ENGINES.md](ENGINES.md)) |
 | GET | `/api/algorithms` | `[{id, name, summary}]` |
 | WS | `compare.progress` | `{axis, message, step, of}` while a comparison runs |
 | WS | `h2h.progress` | `{axis, message, step, of}` while a head to head runs |

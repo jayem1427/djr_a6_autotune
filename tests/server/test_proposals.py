@@ -10,10 +10,10 @@ from server_harness import Harness, run
 MCP = {"X-DJR-Client": "mcp"}
 
 
-async def _marked(h, profile="balanced"):
+async def _marked(h):
     """A finished run on X with its last raised speed step marked."""
     await h.connect(arm=["X"])
-    rid = (await h.post("/api/tune", {"axes": ["X"], "profile": profile}))["run_id"]
+    rid = (await h.post("/api/tune", {"axes": ["X"], "options": {"speed_gain_max_hz": 200.0}}))["run_id"]
     await h.wait_status(lambda s: not s["tune"]["running"], timeout=20)
     ms = (await h.get(f"/api/runs/{rid}"))["measurements"]
     step = [m["step"] for i, m in enumerate(ms) if i and m["gains"]["speed_gain_hz"] > ms[i - 1]["gains"]["speed_gain_hz"]][-1]
@@ -77,7 +77,7 @@ def test_a_proposal_can_only_tighten():
                 await _propose(h, {**base, **bad}, expect=404 if bad == {"run_id": "nope"} else 400)
             await _propose(h, {"kind": "jog", "axis": "X"}, expect=400)
             assert (await h.get("/api/proposals"))["proposal"] is None
-            p = await _propose(h, {**base, "profile": "conservative", "limits": {"speed_gain_max_hz": cap * 0.8}})
+            p = await _propose(h, {**base, "limits": {"speed_gain_max_hz": cap * 0.8}})
             assert p["limits"]["options"]["speed_gain_max_hz"] == pytest.approx(min(cap * 0.8, 120))
             assert (await _propose(h, base, expect=409))["error"].startswith("a proposal is already pending")
             assert (await h.post(f"/api/proposals/{p['id']}/refuse"))["status"] == "refused"
@@ -190,7 +190,7 @@ def test_a_run_in_progress_is_marked_only_from_the_page():
     async def go():
         async with Harness(step_s=0.05) as h:
             await h.connect(arm=["X"])
-            rid = (await h.post("/api/tune", {"axes": ["X"], "profile": "balanced"}))["run_id"]
+            rid = (await h.post("/api/tune", {"axes": ["X"], "options": {"speed_gain_max_hz": 200.0}}))["run_id"]
             step = None
             for _ in range(400):
                 resp = await h.client.get(f"/api/runs/{rid}")

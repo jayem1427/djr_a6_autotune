@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from djr_a6_autotune.engine.config import PROFILES, OneClickConfig
+from djr_a6_autotune.engine.config import LEGACY_PROFILES, OneClickConfig
 from djr_a6_autotune.engine.tracking import rest_torque_noise, second_cycle_start
 
 FS = 1000.0
@@ -73,8 +73,11 @@ def test_rest_noise_looks_only_at_standstill():
     assert rest_torque_noise(np.linspace(0, 8, 400), np.zeros(400), FS) is None  # never stands still
 
 
-def test_profiles_carry_a_rest_noise_gate():
-    assert OneClickConfig(axis="X").rest_noise_max_ratio > 0
-    c = PROFILES["conservative"]
-    assert c["rest_noise_max_ratio"] < OneClickConfig(axis="X").rest_noise_max_ratio
-    assert c["rest_noise_floor_pct"] < OneClickConfig(axis="X").rest_noise_floor_pct
+def test_the_rest_noise_gate_is_the_old_conservative_one():
+    c = OneClickConfig(axis="X")
+    assert c.rest_noise_max_ratio > 0
+    old = LEGACY_PROFILES["conservative"]
+    assert (c.rest_noise_max_ratio, c.rest_noise_floor_pct) == (old["rest_noise_max_ratio"], old["rest_noise_floor_pct"])
+    # raising the ceiling does not loosen the gate
+    raised = OneClickConfig.for_axis("X", speed_gain_max_hz=400.0)
+    assert (raised.rest_noise_max_ratio, raised.rest_noise_floor_pct) == (3.0, 0.9)

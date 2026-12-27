@@ -11,7 +11,7 @@ from djr_a6_autotune.bus.fake import FakePlant
 from djr_a6_autotune.contracts import AxisSetup
 from djr_a6_autotune.drives.generic_cia402 import PROFILE as GENERIC
 from djr_a6_autotune.engine import OneClickTuner, config_for_axis, estimate_campaign_seconds
-from djr_a6_autotune.engine.config import PROFILES
+from djr_a6_autotune.engine.config import LEGACY_PROFILES, settings_for
 
 FE_COUNTS = 6554  # 0.5 mm: the fake drive's production 0x6065
 
@@ -208,16 +208,27 @@ def test_direction_and_scale_do_not_change_the_result(rig):
     assert r.bus.snapshot().axes[0].cmd_counts == pytest.approx(0, abs=1)
 
 
-def test_profiles_and_options():
+def test_defaults_are_the_old_conservative_profile_and_options():
     axis = AxisSetup("X", 0)
-    cons, _ = config_for_axis(axis, "conservative")
-    aggr, _ = config_for_axis(axis, "aggressive")
-    assert cons.margin_ratio < aggr.margin_ratio and cons.speed_gain_max_hz < aggr.speed_gain_max_hz
-    assert set(PROFILES) == {"conservative", "balanced", "aggressive"}
+    cfg, _ = config_for_axis(axis)
+    for key, value in LEGACY_PROFILES["conservative"].items():
+        assert getattr(cfg, key) == pytest.approx(value), key
     with pytest.raises(ValueError, match="unknown tuning option"):
-        config_for_axis(axis, "balanced", options={"margin_ratio": 0.4, "nonsense": 1})
-    cfg, ignored = config_for_axis(axis, "balanced", options={"margin_ratio": 0.4})
+        config_for_axis(axis, options={"margin_ratio": 0.4, "nonsense": 1})
+    cfg, ignored = config_for_axis(axis, options={"margin_ratio": 0.4})
     assert cfg.margin_ratio == 0.4 and ignored == []
     assert estimate_campaign_seconds(cfg) > 30
-    with pytest.raises(ValueError):
-        config_for_axis(axis, "reckless")
+
+
+def test_the_position_and_filter_ceilings_follow_the_speed_ceiling():
+    axis = AxisSetup("X", 0)
+    cfg, _ = config_for_axis(axis, options={"speed_gain_max_hz": 240.0})
+    assert (cfg.speed_gain_max_hz, cfg.pos_gain_max_rad_s, cfg.torque_filter_max_hz) == pytest.approx((240, 500, 2000))
+    assert (cfg.speed_step_ratio, cfg.margin_ratio, cfg.integral_min_ms) == (1.15, 0.5, 3.0)  # these do not follow
+    low, _ = config_for_axis(axis, options={"speed_gain_max_hz": 60.0})
+    assert (low.pos_gain_max_rad_s, low.torque_filter_max_hz) == pytest.approx((125, 500))
+    own, _ = config_for_axis(axis, options={"speed_gain_max_hz": 240.0, "pos_gain_max_rad_s": 300.0})
+    assert own.pos_gain_max_rad_s == 300.0  # given explicitly: kept
+    # a saved run that names an old profile reads back as it ran
+    assert settings_for({}, "balanced")["speed_gain_max_hz"] == 200.0
+    assert settings_for({"speed_gain_max_hz": 90.0}, "aggressive")["pos_gain_max_rad_s"] == pytest.approx(187.5)
