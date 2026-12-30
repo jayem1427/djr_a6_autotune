@@ -1,0 +1,632 @@
+{
+  "run_id": "20261230_051304_XY",
+  "started": "2026-12-30T05:13:04",
+  "axes": [
+    "X",
+    "Y"
+  ],
+  "mode": "interpolation",
+  "speed_ceiling_hz": 120.0,
+  "dry_run": false,
+  "request": {
+    "axes": [
+      "X",
+      "Y"
+    ],
+    "mode": "interpolation",
+    "dry_run": false,
+    "options": {
+      "match": true
+    },
+    "parent_run": "",
+    "proposed_by": ""
+  },
+  "machine": "Untitled machine",
+  "interface": "eno1",
+  "backend": "rt",
+  "parent_run": "",
+  "status": "no_change",
+  "finished": "2026-12-30T05:14:03",
+  "error": "",
+  "summary": {
+    "X+Y": {
+      "status": "no_change",
+      "contour": {
+        "axes": [
+          "X",
+          "Y"
+        ],
+        "contour_peak": 0.007569967113291831,
+        "contour_rms": 0.0025977088892021115,
+        "tau": [
+          0.0027491281376242904,
+          0.002748643395829037
+        ],
+        "ahead": "",
+        "feeds": [
+          {
+            "feed": 14.982584773301806,
+            "feed_factor": 0.5,
+            "diagonal_shift": 5.54995668886903e-06,
+            "predicted_shift": 5.54995668888078e-06,
+            "circle_feed": 14.99863487174744,
+            "circle_peak": 0.0026897524921816185,
+            "circle_rms": 0.00046935837802137984,
+            "radius_error_mean": 0.00025337231685715935,
+            "reversal_peak": 0.0022518852397200384,
+            "lag_ellipse": 3.348970424330082e-05,
+            "geometry_ellipse": 0.0001769942078066045
+          },
+          {
+            "feed": 29.995419550841227,
+            "feed_factor": 1.0,
+            "diagonal_shift": 8.664370312064325e-06,
+            "predicted_shift": 8.664370312055324e-06,
+            "circle_feed": 29.994845007834957,
+            "circle_peak": 0.00454308925939273,
+            "circle_rms": 0.0010494457999317163,
+            "radius_error_mean": 0.0007956774130852809,
+            "reversal_peak": 0.0032516716175951636,
+            "lag_ellipse": 8.34034642356896e-05,
+            "geometry_ellipse": 0.00047890888659313723
+          },
+          {
+            "feed": 44.02074004919358,
+            "feed_factor": 2.0,
+            "diagonal_shift": 2.322759651267017e-05,
+            "predicted_shift": 2.097976459220564e-05,
+            "circle_feed": 53.971888921425986,
+            "circle_peak": 0.007569967113291831,
+            "circle_rms": 0.0025977088892021115,
+            "radius_error_mean": 0.002268665111119807,
+            "reversal_peak": 0.003658924717755865,
+            "lag_ellipse": 0.00021432945302782882,
+            "geometry_ellipse": 0.0012446536438700927
+          }
+        ],
+        "linearity": {
+          "slope_s": 4.459592929718159e-07,
+          "worst_dev": 4.712365783221813e-06,
+          "proportional": true
+        },
+        "summary": [
+          "Contour error 7.6 \u00b5m peak, 2.6 \u00b5m RMS.",
+          "Lag mismatch 0 ms (X and Y 2.75 ms).",
+          "Diagonal at 44 mm/s: shift 0.0 \u00b5m, 0.0 \u00b5m predicted from the lag mismatch.",
+          "Diagonal error proportional to feed: lag mismatch.",
+          "Circle at 54 mm/s: ellipse 0.2 \u00b5m from lag mismatch (changes with direction), 1.2 \u00b5m from scale or geometry (does not).",
+          "Mean radius error +2.3 \u00b5m, reversal spike 3.7 \u00b5m.",
+          "Measured at the motor encoders: backlash, screw error, squareness and frame flex are not included. Not a ballbar test."
+        ]
+      },
+      "match": {
+        "status": "already_matched",
+        "before": {
+          "tau": [
+            0.0027483064119222067,
+            0.0027484971661795423
+          ],
+          "circle_rms": 0.0010647323478227358
+        },
+        "after": {
+          "tau": [
+            0.0027483064119222067,
+            0.0027484971661795423
+          ],
+          "circle_rms": 0.0010647323478227358
+        },
+        "changes": {},
+        "trials": [],
+        "noise": {
+          "tau_s": 2e-05,
+          "circle_rms": 0.0005
+        }
+      },
+      "after": null,
+      "backups": {},
+      "reason": "Lags already matched. Nothing written."
+    }
+  },
+  "coupling": [],
+  "plan": {
+    "axes": [
+      "X",
+      "Y"
+    ],
+    "unit": "mm",
+    "stroke": 8.0,
+    "radius": 4.0,
+    "feed": 30.0,
+    "feed_factors": [
+      1.0,
+      0.5,
+      2.0
+    ],
+    "dt": 0.001,
+    "box": {
+      "X": [
+        -0.0001,
+        8.0
+      ],
+      "Y": [
+        -5.6569,
+        5.6569
+      ]
+    },
+    "notes": [
+      "diagonal +45: feed 60 \u2192 44 mm/s, move length or axis limits.",
+      "diagonal -45: feed 60 \u2192 44 mm/s, move length or axis limits.",
+      "circle ccw: feed 60 \u2192 54 mm/s, move length or axis limits.",
+      "circle cw: feed 60 \u2192 54 mm/s, move length or axis limits."
+    ],
+    "duration_s": 35.935,
+    "moves": [
+      {
+        "kind": "diagonal",
+        "name": "diagonal +45 creep",
+        "feed": 5.996998681771397,
+        "feed_requested": 6.0,
+        "lowered": false,
+        "stroke": 8.0,
+        "angle_deg": 45.0,
+        "direction": [
+          0.7071067811865475,
+          0.7071067811865475
+        ],
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "windows": [],
+        "n": 3131,
+        "duration_s": 3.1310000000000002,
+        "size_requested": 8.0,
+        "shrunk": false,
+        "creep": true,
+        "feed_factor": null
+      },
+      {
+        "kind": "diagonal",
+        "name": "diagonal -45 creep",
+        "feed": 5.996998681771397,
+        "feed_requested": 6.0,
+        "lowered": false,
+        "stroke": 8.0,
+        "angle_deg": -45.0,
+        "direction": [
+          0.7071067811865475,
+          -0.7071067811865475
+        ],
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "windows": [],
+        "n": 3131,
+        "duration_s": 3.1310000000000002,
+        "size_requested": 8.0,
+        "shrunk": false,
+        "creep": true,
+        "feed_factor": null
+      },
+      {
+        "kind": "circle",
+        "name": "circle ccw creep",
+        "feed": 5.999678774724241,
+        "feed_requested": 6.0,
+        "lowered": false,
+        "radius": 4.0,
+        "clockwise": false,
+        "centre": [
+          4.0,
+          0.0
+        ],
+        "centre_axis": 0,
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "turns": 1,
+        "scored_turns": 0,
+        "windows": [],
+        "n": 4221,
+        "duration_s": 4.221,
+        "size_requested": 4.0,
+        "shrunk": false,
+        "creep": true,
+        "feed_factor": null
+      },
+      {
+        "kind": "diagonal",
+        "name": "diagonal +45",
+        "feed": 29.995419550841227,
+        "feed_requested": 30.0,
+        "lowered": false,
+        "stroke": 8.0,
+        "angle_deg": 45.0,
+        "direction": [
+          0.7071067811865475,
+          0.7071067811865475
+        ],
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "windows": [
+          [
+            101,
+            266
+          ],
+          [
+            637,
+            802
+          ]
+        ],
+        "n": 1073,
+        "duration_s": 1.073,
+        "size_requested": 8.0,
+        "shrunk": false,
+        "creep": false,
+        "feed_factor": 1.0
+      },
+      {
+        "kind": "diagonal",
+        "name": "diagonal -45",
+        "feed": 29.995419550841227,
+        "feed_requested": 30.0,
+        "lowered": false,
+        "stroke": 8.0,
+        "angle_deg": -45.0,
+        "direction": [
+          0.7071067811865475,
+          -0.7071067811865475
+        ],
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "windows": [
+          [
+            101,
+            266
+          ],
+          [
+            637,
+            802
+          ]
+        ],
+        "n": 1073,
+        "duration_s": 1.073,
+        "size_requested": 8.0,
+        "shrunk": false,
+        "creep": false,
+        "feed_factor": 1.0
+      },
+      {
+        "kind": "circle",
+        "name": "circle ccw",
+        "feed": 29.994845007834957,
+        "feed_requested": 30.0,
+        "lowered": false,
+        "radius": 4.0,
+        "clockwise": false,
+        "centre": [
+          4.0,
+          0.0
+        ],
+        "centre_axis": 0,
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "turns": 3,
+        "scored_turns": 2,
+        "windows": [
+          [
+            245,
+            1920
+          ]
+        ],
+        "n": 2584,
+        "duration_s": 2.584,
+        "size_requested": 4.0,
+        "shrunk": false,
+        "creep": false,
+        "feed_factor": 1.0
+      },
+      {
+        "kind": "circle",
+        "name": "circle cw",
+        "feed": 29.994845007834957,
+        "feed_requested": 30.0,
+        "lowered": false,
+        "radius": 4.0,
+        "clockwise": true,
+        "centre": [
+          4.0,
+          0.0
+        ],
+        "centre_axis": 0,
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "turns": 3,
+        "scored_turns": 2,
+        "windows": [
+          [
+            245,
+            1920
+          ]
+        ],
+        "n": 2584,
+        "duration_s": 2.584,
+        "size_requested": 4.0,
+        "shrunk": false,
+        "creep": false,
+        "feed_factor": 1.0
+      },
+      {
+        "kind": "diagonal",
+        "name": "diagonal +45",
+        "feed": 14.982584773301806,
+        "feed_requested": 15.0,
+        "lowered": false,
+        "stroke": 8.0,
+        "angle_deg": 45.0,
+        "direction": [
+          0.7071067811865475,
+          0.7071067811865475
+        ],
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "windows": [
+          [
+            81,
+            533
+          ],
+          [
+            864,
+            1316
+          ]
+        ],
+        "n": 1567,
+        "duration_s": 1.567,
+        "size_requested": 8.0,
+        "shrunk": false,
+        "creep": false,
+        "feed_factor": 0.5
+      },
+      {
+        "kind": "diagonal",
+        "name": "diagonal -45",
+        "feed": 14.982584773301806,
+        "feed_requested": 15.0,
+        "lowered": false,
+        "stroke": 8.0,
+        "angle_deg": -45.0,
+        "direction": [
+          0.7071067811865475,
+          -0.7071067811865475
+        ],
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "windows": [
+          [
+            81,
+            533
+          ],
+          [
+            864,
+            1316
+          ]
+        ],
+        "n": 1567,
+        "duration_s": 1.567,
+        "size_requested": 8.0,
+        "shrunk": false,
+        "creep": false,
+        "feed_factor": 0.5
+      },
+      {
+        "kind": "circle",
+        "name": "circle ccw",
+        "feed": 14.99863487174744,
+        "feed_requested": 15.0,
+        "lowered": false,
+        "radius": 4.0,
+        "clockwise": false,
+        "centre": [
+          4.0,
+          0.0
+        ],
+        "centre_axis": 0,
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "turns": 3,
+        "scored_turns": 2,
+        "windows": [
+          [
+            444,
+            3795
+          ]
+        ],
+        "n": 5077,
+        "duration_s": 5.077,
+        "size_requested": 4.0,
+        "shrunk": false,
+        "creep": false,
+        "feed_factor": 0.5
+      },
+      {
+        "kind": "circle",
+        "name": "circle cw",
+        "feed": 14.99863487174744,
+        "feed_requested": 15.0,
+        "lowered": false,
+        "radius": 4.0,
+        "clockwise": true,
+        "centre": [
+          4.0,
+          0.0
+        ],
+        "centre_axis": 0,
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "turns": 3,
+        "scored_turns": 2,
+        "windows": [
+          [
+            444,
+            3795
+          ]
+        ],
+        "n": 5077,
+        "duration_s": 5.077,
+        "size_requested": 4.0,
+        "shrunk": false,
+        "creep": false,
+        "feed_factor": 0.5
+      },
+      {
+        "kind": "diagonal",
+        "name": "diagonal +45",
+        "feed": 44.02074004919358,
+        "feed_requested": 60.0,
+        "lowered": true,
+        "stroke": 8.0,
+        "angle_deg": 45.0,
+        "direction": [
+          0.7071067811865475,
+          0.7071067811865475
+        ],
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "windows": [
+          [
+            109,
+            181
+          ],
+          [
+            575,
+            647
+          ]
+        ],
+        "n": 933,
+        "duration_s": 0.933,
+        "size_requested": 8.0,
+        "shrunk": false,
+        "creep": false,
+        "feed_factor": 2.0
+      },
+      {
+        "kind": "diagonal",
+        "name": "diagonal -45",
+        "feed": 44.02074004919358,
+        "feed_requested": 60.0,
+        "lowered": true,
+        "stroke": 8.0,
+        "angle_deg": -45.0,
+        "direction": [
+          0.7071067811865475,
+          -0.7071067811865475
+        ],
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "windows": [
+          [
+            109,
+            181
+          ],
+          [
+            575,
+            647
+          ]
+        ],
+        "n": 933,
+        "duration_s": 0.933,
+        "size_requested": 8.0,
+        "shrunk": false,
+        "creep": false,
+        "feed_factor": 2.0
+      },
+      {
+        "kind": "circle",
+        "name": "circle ccw",
+        "feed": 53.971888921425986,
+        "feed_requested": 60.0,
+        "lowered": true,
+        "radius": 4.0,
+        "clockwise": false,
+        "centre": [
+          4.0,
+          0.0
+        ],
+        "centre_axis": 0,
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "turns": 3,
+        "scored_turns": 2,
+        "windows": [
+          [
+            164,
+            1095
+          ]
+        ],
+        "n": 1492,
+        "duration_s": 1.492,
+        "size_requested": 4.0,
+        "shrunk": false,
+        "creep": false,
+        "feed_factor": 2.0
+      },
+      {
+        "kind": "circle",
+        "name": "circle cw",
+        "feed": 53.971888921425986,
+        "feed_requested": 60.0,
+        "lowered": true,
+        "radius": 4.0,
+        "clockwise": true,
+        "centre": [
+          4.0,
+          0.0
+        ],
+        "centre_axis": 0,
+        "signs": [
+          1.0,
+          1.0
+        ],
+        "turns": 3,
+        "scored_turns": 2,
+        "windows": [
+          [
+            164,
+            1095
+          ]
+        ],
+        "n": 1492,
+        "duration_s": 1.492,
+        "size_requested": 4.0,
+        "shrunk": false,
+        "creep": false,
+        "feed_factor": 2.0
+      }
+    ],
+    "scored_moves": 12
+  }
+}

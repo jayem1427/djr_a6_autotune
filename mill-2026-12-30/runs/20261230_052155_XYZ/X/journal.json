@@ -1,0 +1,638 @@
+{
+ "axis": "X",
+ "engine": "3.0",
+ "events": [
+  {
+   "t": 0.0,
+   "phase": "setup",
+   "kind": "config",
+   "message": "campaign configuration",
+   "data": {
+    "config": {
+     "axis": "X",
+     "stimulus": {
+      "axis": "X",
+      "stroke": 8.0,
+      "feed": 1800.0,
+      "cycles": 3,
+      "dwell_s": 0.25,
+      "settle_s": 0.5,
+      "unit": "mm"
+     },
+     "dry_run": true,
+     "speed_step_ratio": 1.15,
+     "speed_gain_max_hz": 120.0,
+     "speed_vs_filter_cap": 0.25,
+     "torque_filter_max_hz": 1000.0000000000001,
+     "torque_filter_ratio": 6.0,
+     "pos_step_ratio": 1.2,
+     "pos_to_speed_ratio": 2.0,
+     "pos_gain_max_rad_s": 250.00000000000003,
+     "integral_step_ratio": 0.7,
+     "integral_min_ms": 3.0,
+     "integral_floor_k": 0.0,
+     "max_steps_per_phase": 6,
+     "max_stall_steps": 2,
+     "backoff_ratio": 0.75,
+     "rescue_max_steps": 3,
+     "margin_ratio": 0.5,
+     "baseline_repeats": 3,
+     "baseline_warmup": 1,
+     "score_skip_first_cycle": true,
+     "rest_noise_max_ratio": 3.0,
+     "rest_noise_floor_pct": 0.9,
+     "rest_noise_max_pct": 0.0,
+     "racking_gate_ratio": 0.5,
+     "racking_gate_floor": 0.002,
+     "ladder_steps_limit": 20,
+     "noise_k": 2.0,
+     "max_noise_threshold_pct": 15.0,
+     "torque_guard_pct": 250.0,
+     "torque_guard_drive_ratio": 0.8,
+     "ms_max": 0.0,
+     "frf_nperseg": 256,
+     "ff_enabled": true,
+     "ff_step_ratio": 1.15,
+     "ff_min_pct": 50.0,
+     "ff_max_pct": 200.0,
+     "ff_improve_min_pct": 3.0,
+     "speed_ff_enabled": true,
+     "speed_ff_switch_on": true,
+     "speed_ff_step_pct": 25.0,
+     "speed_ff_max_pct": 100.0,
+     "speed_ff_overshoot_max": 0.003,
+     "speed_ff_first_pass_overshoot": 0.25,
+     "speed_ff_improve_min_pct": 3.0,
+     "speed_ff_filter_tune": true,
+     "speed_ff_filter_step_ratio": 2.0,
+     "speed_ff_filter_min_hz": 100.0,
+     "speed_ff_filter_max_hz": 1250.0,
+     "lag_feed_ratio": 0.6,
+     "sweep_enabled": true,
+     "sweep_feed": 0.0,
+     "sweep_ferr": 0.0,
+     "verify_offsets": [],
+     "rest_capture_s": 1.0,
+     "rest_torque_rms_max_pct": 5.0,
+     "rest_ferr_rms_max": 0.002,
+     "live_writes": false,
+     "settle_ferr": 0.02,
+     "settle_hold_s": 0.3,
+     "settle_timeout_s": 5.0,
+     "ferr_window_tuning": 1.0,
+     "improvement_min_pct": 4.0,
+     "integral_improve_min_pct": 0.5,
+     "integral_peak_guard_pct": 10.0,
+     "integral_skip_improved_pct": 0.0,
+     "keep_best_min_improve_pct": 1.0,
+     "verify_hf_margin": 0.12,
+     "hf_fail": 0.35,
+     "ring_fail": 0.85,
+     "min_prominence_ratio": 4.0,
+     "min_resonance_amplitude": 0.001,
+     "resonance_vs_rms": 0.1,
+     "gate_min_hz_factor": 6.0,
+     "gate_min_hz_floor": 25.0,
+     "gate_min_hz_cap": 120.0,
+     "min_meaningful_rms": 0.0005,
+     "ferr_abort_ratio": 0.8,
+     "ferr_abort_fallback": 0.8,
+     "ferr_abort_max": 5.0,
+     "allow_notch": true,
+     "notch_width_pct": 5.0,
+     "notch_depth_pct": 10.0,
+     "notch_min_hz": 40.0,
+     "notch_max_hz": 500.0,
+     "notch_speed_ratio": 0.0,
+     "sweep_speed_gains_hz": [
+      50.0,
+      65.0,
+      80.0,
+      100.0
+     ],
+     "motor_rated_torque_nm": 0.0,
+     "motor_rotor_inertia_kgm2": 0.0,
+     "encoder_counts_per_rev": 131072.0,
+     "inertia_change_min_pct": 10.0,
+     "save_presets": true
+    }
+   }
+  },
+  {
+   "t": 0.019,
+   "phase": "preflight",
+   "kind": "machine",
+   "message": "drive ready",
+   "data": {
+    "position": 0.0,
+    "min_limit": -10.0,
+    "max_limit": 10.0,
+    "opmode": null,
+    "vertical": false,
+    "enabled": true
+   }
+  },
+  {
+   "t": 0.027,
+   "phase": "preflight",
+   "kind": "info",
+   "message": "0x6072 torque limit 80 %  guard 64 %"
+  },
+  {
+   "t": 0.032,
+   "phase": "preflight",
+   "kind": "stimulus",
+   "message": "test move +8 mm  F1800  3 cycles",
+   "data": {
+    "direction": 1.0,
+    "spec": "3x 0<->8 mm @ F1800 (~3.6s per measurement)"
+   }
+  },
+  {
+   "t": 0.084,
+   "phase": "baseline",
+   "kind": "params",
+   "message": "baseline snapshot (15 keys)",
+   "data": {
+    "values": {
+     "following_error": 0.500030517578125,
+     "inertia_ratio_pct": 100.0,
+     "integral_ms": 3.0,
+     "manual_mode": 0.0,
+     "notch_depth_pct": 100.0,
+     "notch_freq_hz": 8000.0,
+     "notch_width_pct": 0.0,
+     "pos_gain_rad_s": 360.0,
+     "speed_ff_filter_hz": 1250.0,
+     "speed_ff_pct": 100.0,
+     "speed_ff_source": 1.0,
+     "speed_gain_hz": 150.0,
+     "torque_ff_pct": 120.0,
+     "torque_ff_source": 1.0,
+     "torque_filter_hz": 600.0
+    },
+    "abort_ferr": 0.4000244140625
+   }
+  },
+  {
+   "t": 0.233,
+   "phase": "baseline",
+   "kind": "backup",
+   "message": "backup saved  20261230_052156_pre_one_click"
+  },
+  {
+   "t": 6.324,
+   "phase": "sweep",
+   "kind": "ok",
+   "message": "passed  +8 mm  F180  out trq +7.3 % mean 15.7 % peak  back trq -7.4 % mean 17.8 % peak",
+   "data": {
+    "feed": 180.0,
+    "ferr_limit": 0.05,
+    "legs": {
+     "out": {
+      "torque_mean_pct": 7.308229868747784,
+      "torque_peak_pct": 15.700000000000001,
+      "ferr_peak": 0.001068115234375
+     },
+     "back": {
+      "torque_mean_pct": -7.425753813409011,
+      "torque_peak_pct": 17.8,
+      "ferr_peak": 0.0009918212890625
+     }
+    }
+   }
+  },
+  {
+   "t": 21.689,
+   "phase": "measure",
+   "kind": "measurement",
+   "message": "warmup_1: peak 1.9 \u00b5m, RMS 0.48 \u00b5m, score 2.9, torque 21 %, strongest at 383.5 Hz, lag +0.0 \u00b5m, overshoot 1.1 \u00b5m, rest noise 0.90 %, stable",
+   "data": {
+    "meta": {
+     "aborted": false,
+     "abort_reason": "",
+     "tripped_ferr": null,
+     "position_drift": null,
+     "fs_hz": 1000.0000000001102,
+     "machine_fault": false,
+     "capture_error": null,
+     "capture": "bus"
+    },
+    "csv": "~/.local/share/djr_a6_autotune/runs/20261230_052155_XYZ/X/02_warmup_1.csv",
+    "gains": {
+     "speed_gain_hz": 150.0,
+     "pos_gain_rad_s": 360.0,
+     "integral_ms": 3.0,
+     "notch_freq_hz": 8000.0,
+     "notch_width_pct": 0.0,
+     "notch_depth_pct": 100.0,
+     "torque_ff_pct": 120.0,
+     "speed_ff_pct": 100.0,
+     "speed_ff_filter_hz": 1250.0,
+     "speed_ff_source": 1.0,
+     "manual_mode": 0.0,
+     "inertia_ratio_pct": 100.0,
+     "torque_filter_hz": 600.0
+    },
+    "fft": {
+     "n_samples": 3997,
+     "peak_abs": 0.00213623046875,
+     "rms": 0.0004960350667100009,
+     "hf_energy_ratio": 0.15664620066145576,
+     "ring_score": 0.6774590375244637,
+     "gate_stable": false,
+     "gate_reason": "peak at 383.5 Hz",
+     "peaks": [
+      {
+       "freq_hz": 383.5376532399722,
+       "magnitude": 7.59626429937116e-05,
+       "prominence": 19.65254022775282
+      },
+      {
+       "freq_hz": 381.7863397548582,
+       "magnitude": 7.004962897668174e-05,
+       "prominence": 18.12276531133021
+      },
+      {
+       "freq_hz": 385.28896672508625,
+       "magnitude": 6.426157482429721e-05,
+       "prominence": 16.62531916428705
+      },
+      {
+       "freq_hz": 375.2814610958632,
+       "magnitude": 5.073409928349737e-05,
+       "prominence": 13.125582362507798
+      },
+      {
+       "freq_hz": 379.03427570682186,
+       "magnitude": 4.83159638584003e-05,
+       "prominence": 12.49997875203563
+      }
+     ],
+     "rest_noise_pct": 0.8951005962442428,
+     "tracking": {
+      "v_cruise": 29.967385587571474,
+      "cruise_lag": 2.0546974542314915e-05,
+      "move_rms": 0.0007111341471006477,
+      "move_peak": 0.0019073486328125,
+      "move_score": 0.0033296169270137952,
+      "overshoot": 0.001068115234375,
+      "legs": 4,
+      "lag_per_speed": 2.0550195206556106e-06,
+      "loop_rms": 0.0004792048378688375,
+      "loop_peak": 0.0019239571304631071,
+      "loop_score": 0.0028823668062007823
+     },
+     "scored_from_sample": 1192,
+     "gate_min_hz": 25.0,
+     "fs_hz": 1000.0000000001102,
+     "sensitivity": "Ms 0.02 @ 23 Hz (GM>=inf dB, PM>=180 deg; 4 coherent bins)",
+     "ms": 0.017737479223987027
+    }
+   }
+  },
+  {
+   "t": 21.7,
+   "phase": "baseline",
+   "kind": "warmup",
+   "message": "warm-up move (not scored): warmup_1: peak 1.9 \u00b5m, RMS 0.48 \u00b5m, score 2.9, torque 21 %, strongest at 383.5 Hz, lag +0.0 \u00b5m, overshoot 1.1 \u00b5m, rest noise 0.90 %, stable"
+  },
+  {
+   "t": 25.795,
+   "phase": "measure",
+   "kind": "measurement",
+   "message": "baseline_1: peak 2.0 \u00b5m, RMS 0.48 \u00b5m, score 2.9, torque 21 %, strongest at 381.8 Hz, lag +0.0 \u00b5m, overshoot 1.0 \u00b5m, rest noise 0.87 %, stable",
+   "data": {
+    "meta": {
+     "aborted": false,
+     "abort_reason": "",
+     "tripped_ferr": null,
+     "position_drift": null,
+     "fs_hz": 1000.0000000001102,
+     "machine_fault": false,
+     "capture_error": null,
+     "capture": "bus"
+    },
+    "csv": "~/.local/share/djr_a6_autotune/runs/20261230_052155_XYZ/X/03_baseline_1.csv",
+    "gains": {
+     "speed_gain_hz": 150.0,
+     "pos_gain_rad_s": 360.0,
+     "integral_ms": 3.0,
+     "notch_freq_hz": 8000.0,
+     "notch_width_pct": 0.0,
+     "notch_depth_pct": 100.0,
+     "torque_ff_pct": 120.0,
+     "speed_ff_pct": 100.0,
+     "speed_ff_filter_hz": 1250.0,
+     "speed_ff_source": 1.0,
+     "manual_mode": 0.0,
+     "inertia_ratio_pct": 100.0,
+     "torque_filter_hz": 600.0
+    },
+    "fft": {
+     "n_samples": 3997,
+     "peak_abs": 0.001983642578125,
+     "rms": 0.0004948225473077126,
+     "hf_energy_ratio": 0.17098631414446477,
+     "ring_score": 0.7009743118455558,
+     "gate_stable": false,
+     "gate_reason": "peak at 381.8 Hz",
+     "peaks": [
+      {
+       "freq_hz": 381.7863397548582,
+       "magnitude": 8.557529138863198e-05,
+       "prominence": 21.986920171826455
+      },
+      {
+       "freq_hz": 383.5376532399722,
+       "magnitude": 8.088970229700625e-05,
+       "prominence": 20.783048450867977
+      },
+      {
+       "freq_hz": 377.2829622217078,
+       "magnitude": 6.735480519842286e-05,
+       "prominence": 17.305517761676878
+      },
+      {
+       "freq_hz": 375.5316487365938,
+       "magnitude": 5.964517951059275e-05,
+       "prominence": 15.324678178167126
+      },
+      {
+       "freq_hz": 379.03427570682186,
+       "magnitude": 5.7044677493294855e-05,
+       "prominence": 14.656529354678598
+      }
+     ],
+     "rest_noise_pct": 0.8732351319934815,
+     "tracking": {
+      "v_cruise": 29.967385587571474,
+      "cruise_lag": 2.0792555911346565e-05,
+      "move_rms": 0.0007150220242206376,
+      "move_peak": 0.001983642578125,
+      "move_score": 0.0034136866265662754,
+      "overshoot": 0.0009918212890625,
+      "legs": 4,
+      "lag_per_speed": 2.0615480009991085e-06,
+      "loop_rms": 0.00048156937358879304,
+      "loop_peak": 0.0020042080186247774,
+      "loop_score": 0.0029673467658023634
+     },
+     "scored_from_sample": 1192,
+     "gate_min_hz": 25.0,
+     "fs_hz": 1000.0000000001102,
+     "sensitivity": "Ms 0.02 @ 23 Hz (GM>=inf dB, PM>=180 deg; 4 coherent bins)",
+     "ms": 0.018494321009516066
+    }
+   }
+  },
+  {
+   "t": 29.888,
+   "phase": "measure",
+   "kind": "measurement",
+   "message": "baseline_2: peak 1.9 \u00b5m, RMS 0.48 \u00b5m, score 2.9, torque 21 %, strongest at 383.5 Hz, lag +0.0 \u00b5m, overshoot 1.0 \u00b5m, rest noise 0.83 %, stable",
+   "data": {
+    "meta": {
+     "aborted": false,
+     "abort_reason": "",
+     "tripped_ferr": null,
+     "position_drift": null,
+     "fs_hz": 1000.0000000001102,
+     "machine_fault": false,
+     "capture_error": null,
+     "capture": "bus"
+    },
+    "csv": "~/.local/share/djr_a6_autotune/runs/20261230_052155_XYZ/X/04_baseline_2.csv",
+    "gains": {
+     "speed_gain_hz": 150.0,
+     "pos_gain_rad_s": 360.0,
+     "integral_ms": 3.0,
+     "notch_freq_hz": 8000.0,
+     "notch_width_pct": 0.0,
+     "notch_depth_pct": 100.0,
+     "torque_ff_pct": 120.0,
+     "speed_ff_pct": 100.0,
+     "speed_ff_filter_hz": 1250.0,
+     "speed_ff_source": 1.0,
+     "manual_mode": 0.0,
+     "inertia_ratio_pct": 100.0,
+     "torque_filter_hz": 600.0
+    },
+    "fft": {
+     "n_samples": 3997,
+     "peak_abs": 0.001983642578125,
+     "rms": 0.0004935731199288228,
+     "hf_energy_ratio": 0.1661942741213348,
+     "ring_score": 0.6974321176721541,
+     "gate_stable": false,
+     "gate_reason": "peak at 383.5 Hz",
+     "peaks": [
+      {
+       "freq_hz": 383.5376532399722,
+       "magnitude": 8.620775097268884e-05,
+       "prominence": 22.06981481683401
+      },
+      {
+       "freq_hz": 385.03877908435567,
+       "magnitude": 6.626430089158221e-05,
+       "prominence": 16.964145719420273
+      },
+      {
+       "freq_hz": 380.78558919193586,
+       "magnitude": 6.309545342451071e-05,
+       "prominence": 16.152897589269912
+      },
+      {
+       "freq_hz": 379.03427570682186,
+       "magnitude": 6.121428198164952e-05,
+       "prominence": 15.671303940042066
+      },
+      {
+       "freq_hz": 378.03352514389957,
+       "magnitude": 5.547355504750907e-05,
+       "prominence": 14.201635854272963
+      }
+     ],
+     "rest_noise_pct": 0.8324539067941046,
+     "tracking": {
+      "v_cruise": 29.967385587571474,
+      "cruise_lag": 2.0546974542314915e-05,
+      "move_rms": 0.0007125515894787312,
+      "move_peak": 0.0019073486328125,
+      "move_score": 0.003332451811769962,
+      "overshoot": 0.0009918212890625,
+      "legs": 4,
+      "lag_per_speed": 2.0310127880268593e-06,
+      "loop_rms": 0.0004796884413269423,
+      "loop_peak": 0.00189270550205081,
+      "loop_score": 0.0028520823847046945
+     },
+     "scored_from_sample": 1192,
+     "gate_min_hz": 25.0,
+     "fs_hz": 1000.0000000001102,
+     "sensitivity": "Ms 0.02 @ 23 Hz (GM>=inf dB, PM>=180 deg; 4 coherent bins)",
+     "ms": 0.01834726528819291
+    }
+   }
+  },
+  {
+   "t": 33.982,
+   "phase": "measure",
+   "kind": "measurement",
+   "message": "baseline_3: peak 2.0 \u00b5m, RMS 0.48 \u00b5m, score 2.9, torque 21 %, strongest at 381.5 Hz, lag +0.0 \u00b5m, overshoot 0.9 \u00b5m, rest noise 0.93 %, stable",
+   "data": {
+    "meta": {
+     "aborted": false,
+     "abort_reason": "",
+     "tripped_ferr": null,
+     "position_drift": null,
+     "fs_hz": 1000.0000000001102,
+     "machine_fault": false,
+     "capture_error": null,
+     "capture": "bus"
+    },
+    "csv": "~/.local/share/djr_a6_autotune/runs/20261230_052155_XYZ/X/05_baseline_3.csv",
+    "gains": {
+     "speed_gain_hz": 150.0,
+     "pos_gain_rad_s": 360.0,
+     "integral_ms": 3.0,
+     "notch_freq_hz": 8000.0,
+     "notch_width_pct": 0.0,
+     "notch_depth_pct": 100.0,
+     "torque_ff_pct": 120.0,
+     "speed_ff_pct": 100.0,
+     "speed_ff_filter_hz": 1250.0,
+     "speed_ff_source": 1.0,
+     "manual_mode": 0.0,
+     "inertia_ratio_pct": 100.0,
+     "torque_filter_hz": 600.0
+    },
+    "fft": {
+     "n_samples": 3997,
+     "peak_abs": 0.001983642578125,
+     "rms": 0.0004906464057620103,
+     "hf_energy_ratio": 0.1566909667828171,
+     "ring_score": 0.6729568330673169,
+     "gate_stable": false,
+     "gate_reason": "peak at 381.5 Hz",
+     "peaks": [
+      {
+       "freq_hz": 381.5361521141276,
+       "magnitude": 7.469158221378614e-05,
+       "prominence": 19.380955473622254
+      },
+      {
+       "freq_hz": 379.78483862901356,
+       "magnitude": 6.855648870443353e-05,
+       "prominence": 17.789022746973906
+      },
+      {
+       "freq_hz": 383.2874655992416,
+       "magnitude": 6.519747815253751e-05,
+       "prominence": 16.9174274210724
+      },
+      {
+       "freq_hz": 375.5316487365938,
+       "magnitude": 5.6553881657607746e-05,
+       "prominence": 14.674588886460784
+      },
+      {
+       "freq_hz": 384.28821616216396,
+       "magnitude": 5.188126011299423e-05,
+       "prominence": 13.462138066473633
+      }
+     ],
+     "rest_noise_pct": 0.9306747279992145,
+     "tracking": {
+      "v_cruise": 29.967385587571474,
+      "cruise_lag": 2.2757206863599786e-05,
+      "move_rms": 0.000707029708768464,
+      "move_peak": 0.001983642578125,
+      "move_score": 0.0033977019956619283,
+      "overshoot": 0.00091552734375,
+      "legs": 4,
+      "lag_per_speed": 2.1629740524541543e-06,
+      "loop_rms": 0.0004769416404991205,
+      "loop_peak": 0.001968048037277722,
+      "loop_score": 0.0029219313182759633
+     },
+     "scored_from_sample": 1192,
+     "gate_min_hz": 25.0,
+     "fs_hz": 1000.0000000001102,
+     "sensitivity": "Ms 0.02 @ 23 Hz (GM>=inf dB, PM>=180 deg; 4 coherent bins)",
+     "ms": 0.018578940801359287
+    }
+   }
+  },
+  {
+   "t": 33.996,
+   "phase": "baseline",
+   "kind": "noise",
+   "message": "score 2.94  spread 2.7 %  n 3  improvement limit 5.4 %",
+   "data": {
+    "scores": [
+     0.0029496645761442164,
+     0.0028695350512060332,
+     0.0029407300068406725
+    ],
+    "spread_pct": 2.724817468852541,
+    "improve_pct": 5.449634937705082
+   }
+  },
+  {
+   "t": 34.002,
+   "phase": "baseline",
+   "kind": "rest-noise",
+   "message": "torque noise at rest 0.87 %  limit 2.62 %",
+   "data": {
+    "rest_noise_pct": 0.8732351319934815,
+    "limit_pct": 2.6197053959804446
+   }
+  },
+  {
+   "t": 34.008,
+   "phase": "finalize",
+   "kind": "result",
+   "message": "dry run  dry run, baseline only, nothing written",
+   "data": {
+    "reason": "dry run, baseline only, nothing written",
+    "baseline_score": 0.0029407300068406725,
+    "final_score": 0.0029407300068406725,
+    "improvement_pct": null,
+    "baseline_values": {
+     "speed_gain_hz": 150.0,
+     "pos_gain_rad_s": 360.0,
+     "integral_ms": 3.0,
+     "notch_freq_hz": 8000.0,
+     "notch_width_pct": 0.0,
+     "notch_depth_pct": 100.0,
+     "torque_ff_pct": 120.0,
+     "speed_ff_pct": 100.0,
+     "speed_ff_filter_hz": 1250.0,
+     "speed_ff_source": 1.0,
+     "manual_mode": 0.0,
+     "inertia_ratio_pct": 100.0,
+     "torque_filter_hz": 600.0
+    },
+    "final_values": {
+     "speed_gain_hz": 150.0,
+     "pos_gain_rad_s": 360.0,
+     "integral_ms": 3.0,
+     "notch_freq_hz": 8000.0,
+     "notch_width_pct": 0.0,
+     "notch_depth_pct": 100.0,
+     "torque_ff_pct": 120.0,
+     "speed_ff_pct": 100.0,
+     "speed_ff_filter_hz": 1250.0,
+     "speed_ff_source": 1.0,
+     "manual_mode": 0.0,
+     "inertia_ratio_pct": 100.0,
+     "torque_filter_hz": 600.0
+    },
+    "measurements": 4,
+    "notch_applied": false,
+    "preset": null
+   }
+  }
+ ]
+}
