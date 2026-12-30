@@ -8,8 +8,25 @@ version is set in `djr_a6_autotune/__init__.py`.
 Changes on `mill-test` since `main`. Tested in the simulator and the drive
 emulator only.
 
+### Fixed
+
+- **A simulator setup no longer reaches the real machine** (2026-12-30). Two
+  drives joined in the gantry simulator were saved as the real machine's
+  setup. The real machine (`setup.json`), the standard simulator
+  (`setup_sim.json`) and the gantry simulator (`setup_gantry.json`) now each
+  keep their own. `GET /api/setup?interface=` reads the one for an interface.
+  A real setup that was already changed this way is not repaired: press
+  **Split** and save.
+
 ### Changed
 
+- **Split** is on the row of a gantry axis, not only under More (2026-12-30).
+- **Pages scale to the window** (2026-12-30), down to 65 %; below that they
+  scroll. The top bar and STOP keep their size.
+- **Take bus** is now **Connect to drives**, and **Release bus to LinuxCNC** is
+  **Hand drives back to LinuxCNC** (2026-12-30).
+- **The two simulators say what they are** (2026-12-30): Standard machine (one
+  motor per axis) and Gantry machine (two motors on one beam).
 - **One speed gain ceiling instead of three profiles** (2026-12-27).
   Conservative, Balanced and Aggressive ran the same algorithm with ten
   different numbers; only the ceilings and the rest-noise gate mattered on

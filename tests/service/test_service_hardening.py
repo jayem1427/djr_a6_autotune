@@ -164,7 +164,7 @@ def test_stop_leaves_a_vertical_axis_holding_even_when_not_armed(harness):
 
 
 def _saved(h):
-    with open(h.svc.paths.setup_file, "r", encoding="utf-8") as fh:
+    with open(h.svc._setup_file("sim://a6x4"), "r", encoding="utf-8") as fh:
         return json.load(fh)
 
 

@@ -120,7 +120,7 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | GET | /api/status | state event payload |
 | GET | /api/bus | who holds the EtherCAT port on a PC that also runs LinuxCNC: `{supported, relevant, installed, holder: linuxcnc/master/free/app, setup_hint}` |
 | POST | /api/bus/take, /api/bus/give | stop / start LinuxCNC's EtherCAT master through the handover helper (docs/PERMISSIONS.md). `take` is refused while LinuxCNC runs |
-| GET/PUT | /api/setup | `MachineSetup` (PUT returns `{setup, warnings}`) |
+| GET/PUT | /api/setup | `MachineSetup` (GET takes `?interface=`, the setup saved for it; PUT returns `{setup, warnings}`) |
 | POST | /api/import/linuxcnc | `{ini_path}` -> `MachineSetup` |
 | POST | /api/axes/{axis}/rigidity | Step the drive's rigidity level with the drive disabled, read back what it sets, restore. See docs/RIGIDITY.md |
 | GET | /api/drive_cycles | minimum cycle and sync types of every slave (0x1C32 / 0x1C33): `[{slave, label, min_cycle_us, output_min_us, input_min_us, sync_types, input_sync_types}]`. Reads only |

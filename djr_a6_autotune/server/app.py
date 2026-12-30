@@ -608,7 +608,7 @@ async def connect(request):
             # Only the port: the saved setup is used on it.
             if not isinstance(body["interface"], str) or not body["interface"]:
                 raise BadRequest("interface must be the name of a network interface")
-            saved = await _call(request, svc.get_setup)
+            saved = await _setup_for(request, body["interface"])
             setup = dataclasses.replace(saved, interface=body["interface"])
         elif not isinstance(body.get("axes"), list):
             # A partial body once replaced the saved setup with an empty machine.
@@ -693,7 +693,17 @@ async def status(request):
     return _json(await _call(request, _svc(request).status))
 
 
+async def _setup_for(request, interface):
+    """The saved setup of ``interface``: the simulators keep their own."""
+    svc = _svc(request)
+    fn = getattr(svc, "setup_for", None)  # the demo services keep one setup
+    return await (_call(request, fn, interface) if fn else _call(request, svc.get_setup))
+
+
 async def get_setup(request):
+    interface = request.query.get("interface")
+    if interface:
+        return _json(await _setup_for(request, interface))
     return _json(await _call(request, _svc(request).get_setup))
 
 

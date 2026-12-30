@@ -21,7 +21,7 @@
   const bus = $derived(live.status?.bus);
   const connectedHere = $derived(live.connected && live.status?.interface === selected);
   // A machine that has been set up before goes straight on to Tune.
-  const setUp = $derived(progress.setupSaved || (!!live.setup?.source && live.setup.source !== 'manual'));
+  const setUp = $derived(progress.setupSaved(live.status?.interface) || (!!live.setup?.source && live.setup.source !== 'manual'));
 
   // On a PC that also runs LinuxCNC: who has the EtherCAT port right now.
   let handover = $state<BusHandover | null>(null);
@@ -157,8 +157,9 @@
   async function connect() {
     working = true; connectError = '';
     try {
-      const base: MachineSetup = live.setup ? JSON.parse(JSON.stringify(live.setup))
-        : { name: 'Untitled machine', interface: '', cycle_us: 1000, axes: [], source: 'manual' };
+      // The setup saved for this interface. The simulators keep their own, so
+      // nothing set up in one is carried to the real machine.
+      const base: MachineSetup = await api.getSetup(selected);
       base.interface = selected;
       if (slaves) {
         const have = new Set(drives.map((d) => d.position));
@@ -215,10 +216,10 @@
         {#if handover?.installed}
           <div class="row center">
             <button class="btn primary big" onclick={takeBus} disabled={!!handing || scanning}>
-              {handing === 'take' ? 'Taking bus…' : 'Take bus'}
+              {handing === 'take' ? 'Connecting to drives…' : 'Connect to drives'}
             </button>
           </div>
-          <p class="small muted">Stops LinuxCNC's EtherCAT master. No motion. Release the bus here before starting LinuxCNC.</p>
+          <p class="small muted">Stops LinuxCNC's connection to the drives. No motion. Hand the drives back here before starting LinuxCNC.</p>
         {:else}
           <p class="note warn left">{handover?.setup_hint} To stop the master in a terminal: <span class="num">sudo systemctl stop ethercat</span></p>
         {/if}
@@ -234,15 +235,28 @@
       {#if givenBack && handover?.holder !== 'free'}
         <p class="note ok left">Bus released to LinuxCNC's EtherCAT master. Home all axes in LinuxCNC: positions are not valid until homed.</p>
       {/if}
-      {#if sim && real.length}
-        <button class="link" onclick={() => useSim()} disabled={scanning}>Open simulator</button>
-      {/if}
-      {#if gantrySim}
-        <button class="link" onclick={() => useSim(gantrySim.name)} disabled={scanning}>Open gantry simulator</button>
+      {#if sim}
+        <section class="sims" aria-label="Simulator">
+          <h2>Simulator <span class="muted">no hardware, own saved setup</span></h2>
+          <div class="simrow">
+            <button class="simkey" onclick={() => useSim()} disabled={scanning}>
+              <svg viewBox="0 0 96 40" aria-hidden="true"><path d="M10 20 H86" /><rect x="40" y="11" width="22" height="18" /><rect class="m" x="2" y="13" width="14" height="14" /></svg>
+              <strong>Standard machine</strong>
+              <span>One motor per axis. 4 axes.</span>
+            </button>
+            {#if gantrySim}
+              <button class="simkey" onclick={() => useSim(gantrySim.name)} disabled={scanning}>
+                <svg viewBox="0 0 96 40" aria-hidden="true"><path d="M10 7 H86 M10 33 H86" /><rect x="44" y="3" width="12" height="34" /><rect class="m" x="2" y="1" width="12" height="12" /><rect class="m" x="2" y="27" width="12" height="12" /></svg>
+                <strong>Gantry machine</strong>
+                <span>Two motors, one beam. Joined into one axis on the next page.</span>
+              </button>
+            {/if}
+          </div>
+        </section>
       {/if}
       {#if shared && handover?.holder === 'free' && handover?.installed}
         <button class="link" onclick={giveBus} disabled={!!handing || scanning}>
-          {handing === 'give' ? 'Releasing bus…' : 'Release bus to LinuxCNC'}
+          {handing === 'give' ? 'Handing back…' : 'Hand drives back to LinuxCNC'}
         </button>
       {/if}
 
@@ -316,8 +330,8 @@
       {#if live.connected}
         {#if shared && handover?.installed && !live.status?.sim}
           <button class="btn" onclick={giveBus} disabled={working || live.tuning || !!handing || live.axes.some((a) => a.armed)}
-            title={live.axes.some((a) => a.armed) ? 'Disarm all axes to release the bus' : "Disconnects and starts LinuxCNC's EtherCAT master"}>
-            {handing === 'give' ? 'Releasing bus…' : 'Release bus to LinuxCNC'}
+            title={live.axes.some((a) => a.armed) ? 'Disarm all axes first' : "Disconnects and starts LinuxCNC's EtherCAT master"}>
+            {handing === 'give' ? 'Handing back…' : 'Hand drives back to LinuxCNC'}
           </button>
         {/if}
         <button class="btn" onclick={disconnect} disabled={working || live.tuning} title="Switches every drive off and closes the interface">Disconnect</button>
@@ -329,7 +343,7 @@
         {/if}
       {:else}
         {#if shared && handover?.installed && handover?.holder === 'free' && !interfaces.find((i) => i.name === selected)?.is_sim}
-          <button class="btn" onclick={giveBus} disabled={working || !!handing}>{handing === 'give' ? 'Releasing bus…' : 'Release bus to LinuxCNC'}</button>
+          <button class="btn" onclick={giveBus} disabled={working || !!handing}>{handing === 'give' ? 'Handing back…' : 'Hand drives back to LinuxCNC'}</button>
         {/if}
         <button class="btn" onclick={startOver} disabled={working}>New scan</button>
         <button class="btn primary big" onclick={connect} disabled={working || !selected || (slaves !== null && !drives.length)}>
@@ -415,6 +429,20 @@
   .art rect:first-child { fill: var(--ink); }
   .art text { fill: #fff; stroke: none; font: 600 15px var(--sans); }
   .center { justify-content: center; }
+  .sims { width: 100%; margin-top: 10px; border-top: 1px solid var(--rule); padding-top: 12px; }
+  .sims h2 { margin-bottom: 8px; }
+  .sims h2 span { font-weight: 400; font-size: 14.5px; margin-left: 6px; }
+  .simrow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .simkey {
+    display: grid; justify-items: center; align-content: start; gap: 3px; padding: 12px 14px; cursor: pointer; font: inherit; color: var(--ink);
+    border: 1px solid var(--edge); border-radius: var(--r); background: var(--well);
+  }
+  .simkey:hover:not(:disabled) { background: #fff; border-color: var(--ink-3); }
+  .simkey:disabled { opacity: 0.5; cursor: default; }
+  .simkey svg { width: 96px; height: 40px; fill: var(--well); stroke: var(--ink-2); stroke-width: 1.5; margin-bottom: 4px; }
+  .simkey svg .m { fill: var(--blue); stroke: var(--blue-deep); }
+  .simkey strong { font-size: 17px; font-weight: 600; }
+  .simkey span { font-size: 14.5px; color: var(--ink-2); line-height: 1.3; }
   .left { text-align: left; width: 100%; }
   .link { border: 0; background: none; padding: 2px 4px; color: var(--blue); cursor: pointer; font: inherit; font-size: 16px; text-decoration: underline; text-underline-offset: 3px; }
   .link:disabled { opacity: 0.5; cursor: default; }

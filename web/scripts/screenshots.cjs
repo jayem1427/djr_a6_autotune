@@ -104,7 +104,7 @@ async function main() {
       // 2. The simulator, connected
       await click('Disconnect');
       await click('New scan');
-      await click('Open simulator');
+      await click(/Standard machine/);
       await page.getByRole('heading', { name: 'Machine' }).waitFor();
       await sleep(600);
 
@@ -345,7 +345,7 @@ async function appPass(browser, base, vp) {
   const page = await ctx.newPage();
   if (ONLY && !'17-fast-capture'.includes(ONLY)) return ctx.close();
   await page.goto(base + '/');
-  await page.getByRole('button', { name: /Open simulator|Scan for drives/ }).last().click();
+  await page.getByRole('button', { name: /Standard machine|Scan for drives/ }).last().click();
   await page.waitForURL(/#\/(setup|tune)/);
   await page.goto(`${base}/#/params`);
   await page.locator('summary', { hasText: 'Developer tools' }).click();

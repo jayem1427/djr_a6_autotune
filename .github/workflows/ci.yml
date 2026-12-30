@@ -95,7 +95,7 @@ jobs:
         run: |
           id -nG | tr ' ' '\n' | grep -qx djr-a6-autotune && { echo "the shell already has the group: the test proves nothing"; exit 1; }
           djr_a6_autotune check | tee check.txt
-          grep -q '\[  ok\] Open the EtherCAT port' check.txt
+          grep -q '\[  ok\] EtherCAT port access' check.txt
           grep -q '\[  ok\] Real-time priority' check.txt
           grep -q '\[  ok\] Locked memory' check.txt
           grep -q '(package install)' check.txt

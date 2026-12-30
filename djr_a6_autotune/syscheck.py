@@ -170,7 +170,7 @@ def _linux_items(
     if handover.igh_configured():
         if handover.installed():
             out.append(_item("handover", "Bus handover helper", "ok",
-                             "Installed. Take bus and Release bus available in the app."))
+                             "Installed. Connect to drives and Hand drives back to LinuxCNC available in the app."))
         else:
             out.append(
                 _item(
@@ -183,7 +183,7 @@ def _linux_items(
     if found:
         out.append(
             _item("bus", "EtherCAT port", "warn",
-                  "In use: " + "; ".join(found) + ". Close LinuxCNC, then Take bus.")
+                  "In use: " + "; ".join(found) + ". Close LinuxCNC, then Connect to drives.")
         )
     else:
         out.append(_item("bus", "EtherCAT port", "ok", "No other EtherCAT master is running."))

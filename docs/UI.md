@@ -35,6 +35,11 @@ is active.
 with the yellow edge of an E-stop station. A latched stop puts a red band with
 a hazard edge across the whole window and it stays until cleared.
 
+**Every page fits the window.** A page taller than the room under the top bar
+is scaled down just enough (`web/src/lib/fit.ts`), to 65 % at the least; below
+that it scrolls. The top bar, readouts and STOP are never scaled. Nothing is
+rescaled while the pointer is down, so a held jog button does not move.
+
 **The log is a record, not a story.** One line per event, in the same field
 order every time, two spaces between fields:
 
@@ -64,8 +69,8 @@ the `scope` event, 100 Hz on real drives, on the readout's zero.
 **Written like an instrument.** Every word in the app follows these rules:
 
 - Labels are nouns: *Travel limits*, *Following error*, *Speed gain ceiling*. Buttons are a
-  verb and an object: *Scan for drives*, *Write to drive*, *Release bus to
-  LinuxCNC*.
+  verb and an object: *Scan for drives*, *Write to drive*, *Hand drives back
+  to LinuxCNC*.
 - Status is state, value, unit: "4 drives connected", "2.1 → 0.67 µm RMS".
 - No "you", "we" or "I", no questions, no reassurance, no advice and no praise.
   A number stands where "better" would.

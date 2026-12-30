@@ -64,7 +64,7 @@ def at_normal_cycle(svc):
     assert st["fast_capture"] is None
     assert not any(a["enabled"] or a["armed"] for a in st["axes"])
     assert svc.get_setup().cycle_us == 1000
-    with open(svc.paths.setup_file, encoding="utf-8") as fh:
+    with open(svc._setup_file(svc.get_setup().interface), encoding="utf-8") as fh:
         assert json.load(fh)["cycle_us"] == 1000
     return st
 

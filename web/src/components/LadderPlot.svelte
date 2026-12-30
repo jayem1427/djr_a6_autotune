@@ -101,7 +101,9 @@
   function click(e: MouseEvent) {
     if (!onpick) return;
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const x = e.clientX - r.left, y = e.clientY - r.top;
+    // The page may be scaled to fit the window (lib/fit.ts).
+    const k = r.width / (e.currentTarget as HTMLElement).offsetWidth || 1;
+    const x = (e.clientX - r.left) / k, y = (e.clientY - r.top) / k;
     let best: Measurement | null = null, d = 24;
     for (const p of hit) { const dd = Math.hypot(p.x - x, p.y - y); if (dd < d) { d = dd; best = p.m; } }
     if (best) onpick(best);

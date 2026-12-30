@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { fitPage } from './lib/fit';
   import { live } from './lib/live.svelte';
   import { alarmGroups, jitterLevel, num, stopReason, trim } from './lib/fmt';
   import { progress } from './lib/draft.svelte';
@@ -31,7 +32,7 @@
   const STEPS = ROUTES.filter((r) => r.step);
   const TOOLS = ROUTES.filter((r) => !r.step);
   const done = (id: string) =>
-    id === 'setup' ? live.connected && progress.setupSaved : id === 'tune' ? !!live.tuneDone : false;
+    id === 'setup' ? live.connected && progress.setupSaved(live.status?.interface) : id === 'tune' ? !!live.tuneDone : false;
 
   const parse = () => {
     let [id, arg] = location.hash.replace(/^#\/?/, '').split('/');
@@ -248,7 +249,7 @@
     </div>
   {/if}
 
-  <main>
+  <main use:fitPage>
     {#key route.id}
       <View arg={route.arg} />
     {/key}
@@ -270,7 +271,7 @@
     <p class="note warn">A vertical axis is powered. It is switched off too: make sure it cannot drop.</p>
   {/if}
   {#if canRelease}
-    <label class="check"><input type="checkbox" bind:checked={releaseBus} disabled={quitting} /> Give the bus back to LinuxCNC (starts its EtherCAT master, so LinuxCNC can run again)</label>
+    <label class="check"><input type="checkbox" bind:checked={releaseBus} disabled={quitting} /> Hand drives back to LinuxCNC, so it can run again</label>
   {/if}
   {#if quitError}<p class="note error">{quitError}</p>{/if}
   {#snippet footer()}

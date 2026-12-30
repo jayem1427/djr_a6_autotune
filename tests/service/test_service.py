@@ -451,7 +451,13 @@ def test_setup_round_trip_and_persistence(tmp_path):
     warnings = a.put_setup(setup)
     assert any("no limit inputs" in w for w in warnings)
     b = AutotuneService(bus_factory=lambda: FakeBus(), home=home)
-    assert b.get_setup() == setup
+    assert b.setup_for(setup.interface) == setup
+    # a simulator's setup has its own file; the real machine's goes to setup.json
+    assert os.path.isfile(os.path.join(home, "config", "setup_sim.json"))
+    assert not os.path.exists(os.path.join(home, "config", "setup.json"))
+    setup.interface = "eth0"
+    b.put_setup(setup)
+    assert AutotuneService(bus_factory=lambda: FakeBus(), home=home).get_setup() == setup
     assert os.path.isfile(os.path.join(home, "config", "setup.json"))
 
 

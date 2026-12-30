@@ -62,10 +62,10 @@ One EtherCAT master per network port. The app refuses to scan or connect
 while `/dev/EtherCAT0` exists or a `linuxcnc` / `rtapi_app` process is
 running, and says so.
 
-- To use the app: close LinuxCNC, then press **Take bus** on the Connect
+- To use the app: close LinuxCNC, then press **Connect to drives** on the Connect
   screen.
-- To go back: press **Release bus to LinuxCNC**, start LinuxCNC, home.
-- Closing the app does **not** give the bus back. Until you press Give (or
+- To go back: press **Hand drives back to LinuxCNC**, start LinuxCNC, home.
+- Closing the app does **not** give the bus back. Until you press it (or
   run `djr_a6_autotune bus give`), LinuxCNC will not start. A reboot gives it
   back by itself when the `ethercat` service is enabled at boot (the usual
   setup): nothing Take changes survives a restart.

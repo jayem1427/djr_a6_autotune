@@ -41,7 +41,7 @@ DJR A6 Autotune is its own EtherCAT master. It never shares the port with LinuxC
 
 1. Close LinuxCNC.
 2. Stop the IgH master. With the handover helper installed (`INSTALL.md`,
-   step 4.3) this is one command, or the **Take bus** button in the app:
+   step 4.3) this is one command, or the **Connect to drives** button in the app:
 
    ```sh
    djr_a6_autotune bus take
@@ -395,10 +395,10 @@ second drive. Three ways in:
 - A LinuxCNC config with two joints on one letter imports as a gantry.
 
 The axis row then shows the second drive as a chip next to the drive number.
-More, Second drive (gantry) holds the same settings and **Split into two
-axes**. A push is only an offer: nothing is joined until Join and Save.
+**Split** on the row makes them two axes again; Save applies it. More, Second
+drive (gantry) holds the settings. A push is only an offer: nothing is joined until Join and Save.
 
-To try it with no hardware: **Open gantry simulator** on the scan screen, then
+To try it with no hardware: **Simulator, Gantry machine** on the scan screen, then
 the hand push row under the table (drives 0 and 1 share a beam).
 
 **Plumbing test on the mill (X and Y as a pretend gantry).** X and Y are not
@@ -448,7 +448,7 @@ direction twists the beam on the first move.
 
 ## Giving the bus back to LinuxCNC
 
-Press **Release bus to LinuxCNC** on the Machine screen, or:
+Press **Hand drives back to LinuxCNC** on the Machine screen, or:
 
 ```sh
 djr_a6_autotune bus give

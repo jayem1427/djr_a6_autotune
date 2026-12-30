@@ -74,10 +74,25 @@ export function blankAxis(name: string, slave: number) {
   };
 }
 
+/** Which saved setup an interface uses; mirrors setup_family in service.py. */
+export const setupFamily = (iface = '') => (!iface.startsWith('sim://') ? 'real' : iface.startsWith('sim://gantry') ? 'gantry' : 'sim');
+
 /** What the first-time path has got through, remembered across visits. */
 class Progress {
-  setupSaved = $state(localStorage.getItem('a6.setupSaved') === '1');
-  markSetupSaved() { this.setupSaved = true; try { localStorage.setItem('a6.setupSaved', '1'); } catch { /* private mode */ } }
+  // Per saved setup: a setup saved in a simulator says nothing about the real machine.
+  #done = $state<string[]>(this.#read());
+  #read(): string[] {
+    try {
+      const v = localStorage.getItem('a6.setupSaved') ?? '';
+      return v === '1' ? ['real'] : v ? v.split(',') : [];
+    } catch { return []; }
+  }
+  setupSaved(iface?: string) { return this.#done.includes(setupFamily(iface)); }
+  markSetupSaved(iface?: string) {
+    if (this.setupSaved(iface)) return;
+    this.#done = [...this.#done, setupFamily(iface)];
+    try { localStorage.setItem('a6.setupSaved', this.#done.join(',')); } catch { /* private mode */ }
+  }
 }
 export const progress = new Progress();
 

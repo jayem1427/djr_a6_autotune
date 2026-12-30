@@ -84,7 +84,7 @@ def test_default_is_the_conservative_ceiling():
 
 
 def _saved(h):
-    with open(h.svc.paths.setup_file, "r", encoding="utf-8") as fh:
+    with open(h.svc._setup_file("sim://a6x4"), "r", encoding="utf-8") as fh:
         return json.load(fh)
 
 

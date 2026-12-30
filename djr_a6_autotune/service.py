@@ -151,6 +151,15 @@ class Paths:
         return os.path.join(self.data_dir, "state")
 
 
+def setup_family(interface: str) -> str:
+    """Which saved setup an interface uses. The real machine, the standard
+    simulator and the gantry simulator each keep their own, so two drives
+    joined in the simulator are never joined on the real machine."""
+    if not interface.startswith(SIM_PREFIX):
+        return "real"
+    return "gantry" if interface.startswith(SIM_PREFIX + "gantry") else "sim"
+
+
 def default_paths(home: Optional[str] = None, sim: bool = False) -> Paths:
     """Where DJR A6 Autotune keeps its files.
 
@@ -398,7 +407,7 @@ def coexistence_error(conflicts: Sequence[str]) -> str:
         "DJR A6 Autotune cannot share the network card with LinuxCNC's EtherCAT master "
         "(one master per card). Found: "
         + "; ".join(conflicts)
-        + ". Close LinuxCNC, then \"Take bus\" on the Connect screen "
+        + ". Close LinuxCNC, then \"Connect to drives\" on the Connect screen "
         "(or run `djr_a6_autotune bus take`). Without the handover helper, stop the "
         "master in a terminal: `sudo systemctl stop ethercat`, and start it again "
         "with `sudo systemctl start ethercat` before starting LinuxCNC. "
@@ -766,7 +775,7 @@ class AutotuneService:
                 name = data["interface"]
                 if not isinstance(name, str) or not name:
                     raise BadRequest("interface must be the name of a network interface")
-                setup = dataclasses.replace(self._setup, interface=name)
+                setup = dataclasses.replace(self.setup_for(name), interface=name)
             else:
                 setup = setup_from_dict(self._merge_saved(data))
         new_setup: Optional[MachineSetup] = None
@@ -875,7 +884,7 @@ class AutotuneService:
             if new_setup is not None:
                 self._setup = new_setup
                 try:
-                    _write_json(self.paths.setup_file, setup_to_dict(new_setup))
+                    _write_json(self._setup_file(new_setup.interface), setup_to_dict(new_setup))
                 except Exception as exc:  # noqa: BLE001 - connected; the setup is in use either way
                     self._log("error", f"setup  NOT saved  {exc}")
             self._ifname = interface
@@ -910,10 +919,11 @@ class AutotuneService:
         """A connect body with axes: each axis is laid over the saved axis of
         the same name, so a field it leaves out keeps the saved value instead
         of a default. An axis the saved setup lacks must give the safety
-        fields."""
-        top = {k: v for k, v in setup_to_dict(self._setup).items() if k != "axes"}
+        fields. The saved setup is the one of the interface being opened."""
+        base_setup = self.setup_for(str(data.get("interface") or self._setup.interface))
+        top = {k: v for k, v in setup_to_dict(base_setup).items() if k != "axes"}
         out = {**top, **data}
-        saved = {a.name: asdict(a) for a in self._setup.axes}
+        saved = {a.name: asdict(a) for a in base_setup.axes}
         axes = []
         for raw in data.get("axes") or []:
             if not isinstance(raw, dict):
@@ -1357,9 +1367,30 @@ class AutotuneService:
 
     # ----------------------------------------------------------------- setup
 
-    def _load_setup(self) -> MachineSetup:
+    def _setup_file(self, interface: str) -> str:
+        """Where the setup of this interface is saved (see setup_family)."""
+        family = setup_family(interface)
+        # setup.json is the real machine's; in a --sim session (own folder), the simulator's.
+        if not interface or family == ("sim" if self._force_sim else "real"):
+            return self.paths.setup_file
+        return os.path.join(self.paths.config_dir, f"setup_{family}.json")
+
+    def setup_for(self, interface: str) -> MachineSetup:
+        """The saved setup to use on ``interface``: the present one when it is
+        of the same family, else that family's own file, else an empty one."""
+        family = setup_family(interface)
+        present = self._setup
+        # Axes that name no interface yet (put there before any connect) fit any.
+        if setup_family(present.interface) == family or (present.axes and not present.interface):
+            return present
+        saved = self._load_setup(self._setup_file(interface))
+        if saved.axes and setup_family(saved.interface) == family:
+            return saved
+        return MachineSetup(interface=interface)
+
+    def _load_setup(self, path: Optional[str] = None) -> MachineSetup:
         try:
-            with open(self.paths.setup_file, "r", encoding="utf-8") as fh:
+            with open(path or self.paths.setup_file, "r", encoding="utf-8") as fh:
                 return setup_from_dict(json.load(fh))
         except FileNotFoundError:
             return MachineSetup()
@@ -1393,7 +1424,7 @@ class AutotuneService:
                         "drive assignment or limit inputs"
                     )
             self._setup = setup
-            _write_json(self.paths.setup_file, setup_to_dict(setup))
+            _write_json(self._setup_file(setup.interface), setup_to_dict(setup))
         return warnings
 
     def linuxcnc_configs(self) -> List[Dict[str, str]]:
@@ -1979,7 +2010,7 @@ class AutotuneService:
                     a.travel_neg, a.travel_pos = neg, pos
             warnings = validate_setup(setup)
             self._setup = setup
-            _write_json(self.paths.setup_file, setup_to_dict(setup))
+            _write_json(self._setup_file(setup.interface), setup_to_dict(setup))
             new = self._axis(axis)
             if self._connected and self._bus is not None and rt is not None:
                 self._restore_soft_window(new, rt, self._bus)

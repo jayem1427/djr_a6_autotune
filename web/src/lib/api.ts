@@ -51,7 +51,8 @@ export const api = {
   busHandover: () => call<BusHandover>('GET', '/api/bus'),
   busTake: () => call<{ interface: string; handover: BusHandover }>('POST', '/api/bus/take'),
   busGive: () => call<{ handover: BusHandover }>('POST', '/api/bus/give'),
-  getSetup: () => call<MachineSetup>('GET', '/api/setup'),
+  /** With an interface: the setup saved for it. The simulators keep their own. */
+  getSetup: (iface?: string) => call<MachineSetup>('GET', '/api/setup' + (iface ? `?interface=${encodeURIComponent(iface)}` : '')),
   putSetup: (s: MachineSetup) => call<{ setup: MachineSetup; warnings: string[] }>('PUT', '/api/setup', s),
   importLinuxcnc: (ini_path: string) => call<MachineSetup>('POST', '/api/import/linuxcnc', { ini_path }),
   linuxcncConfigs: () => call<IniCandidate[]>('GET', '/api/import/linuxcnc/configs'),

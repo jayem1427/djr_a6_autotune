@@ -91,8 +91,8 @@ print_steps() {
   if [ -e /etc/ethercat.conf ] || [ -e /dev/EtherCAT0 ] || command -v ethercat >/dev/null 2>&1; then
     local helper=/usr/local/sbin/djr_a6_autotune-bus rule=/etc/sudoers.d/djr_a6_autotune-bus
     if [ -x "$helper" ] && [ -e "$rule" ] && cmp -s "$here/djr_a6_autotune-bus" "$helper"; then
-      note "[done] bus handover helper installed: the app's \"Take the bus\" and"
-      note "       \"Give back to LinuxCNC\" buttons work without a terminal"
+      note "[done] bus handover helper installed: the app's \"Connect to drives\" and"
+      note "       \"Hand drives back to LinuxCNC\" buttons work without a terminal"
     else
       note "$n. This PC has the IgH EtherCAT master (LinuxCNC). Only one master can own the"
       note "   port. Install the handover helper once, and the app stops and starts the"

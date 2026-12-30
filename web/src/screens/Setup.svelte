@@ -168,7 +168,7 @@
     sd.load(out.setup);
     sd.warnings = out.warnings;
     sd.error = '';
-    progress.markSetupSaved();
+    progress.markSetupSaved(live.status?.interface);
     sd.savedNote = note + (out.warnings.length ? ` ${out.warnings.length} ${out.warnings.length === 1 ? 'warning' : 'warnings'}.` : '');
     live.loadSetup();
   }
@@ -347,15 +347,18 @@
     dismissed = [...dismissed, `${Math.min(lead, second)}-${Math.max(lead, second)}`];
     joinOpen = false;
   }
-  function splitGang() {
-    if (!draft || !axis || !follower) return;
-    const f = follower;
+  function splitGang(i: number) {
+    const ax = draft?.axes[i];
+    const f = ax?.followers?.[0];
+    if (!draft || !ax || !f) return;
     const used = new Set(draft.axes.map((a) => a.name));
     const nb: AxisSetup = blankAxis(AXIS_NAMES.find((n) => !used.has(n)) ?? `J${draft.axes.length}`, f.slave);
-    nb.unit = axis.unit; nb.counts_per_unit = axis.counts_per_unit;
+    nb.unit = ax.unit; nb.counts_per_unit = ax.counts_per_unit; nb.vertical = ax.vertical;
     nb.limit_inputs = f.limit_inputs.map((l) => ({ ...l }));
-    axis.followers = [];
-    draft.axes.splice(sd.selected + 1, 0, nb);
+    ax.followers = [];
+    draft.axes.splice(i + 1, 0, nb);
+    sd.selected = i;
+    expanded = -1;
   }
   // Simulator only: turn a motor by hand.
   let pushSlave = $state(0);
@@ -375,7 +378,7 @@
 <div class="page machine">
   <div class="page-head">
     <h1>Machine</h1>
-    <span class="bus-line num">{live.status?.interface}{#if live.status?.replay}, replay{:else if live.status?.sim}, simulator{/if}</span>
+    <span class="bus-line" class:num={!live.status?.sim}>{#if live.status?.sim && !live.status?.replay}{live.status.interface?.startsWith('sim://gantry') ? 'Simulator, gantry machine' : 'Simulator, standard machine'}{:else}{live.status?.interface}{#if live.status?.replay}, replay{/if}{/if}</span>
     <span class="spacer"></span>
     {#if sd.dirty}
       <span class="tag warn">{needsReconnect ? 'Unsaved, reconnect required' : 'Unsaved'}</span>
@@ -386,7 +389,7 @@
     {/if}
     <button class="btn quiet" onclick={() => { importError = ''; importOpen = true; }}>Import LinuxCNC INI</button>
     {#if sd.dirty}<button class="btn" onclick={discard} disabled={saving}>Discard</button>{/if}
-    {#if !sd.dirty && progress.setupSaved}
+    {#if !sd.dirty && progress.setupSaved(live.status?.interface)}
       <a class="btn primary big" href="#/tune">Next: Tune</a>
     {:else}
       <button class="btn primary big" onclick={(e) => save(e, true)} disabled={!draft || saving}>{saving ? 'Saving…' : 'Save and open Tune'}</button>
@@ -446,6 +449,7 @@
           <span role="cell" class="with-unit scale"><input class="input num" type="number" step="any" min="0" bind:value={a.counts_per_unit} aria-label="Encoder counts per {a.unit === 'mm' ? 'mm' : 'degree'}" /><span class="unit">counts/{ua}</span></span>
           <span role="cell" class="vert"><input type="checkbox" bind:checked={a.vertical} aria-label="Vertical axis {a.name}" /></span>
           <span role="cell" class="end">
+            {#if a.followers?.length}<button class="btn sm" onclick={() => splitGang(i)} title="Drive {a.slave} and drive {a.followers[0].slave} become two separate axes">Split</button>{/if}
             <button class="btn sm more-btn" aria-expanded={expanded === i} onclick={() => toggle(i)}>
               More{#if w.length}<span class="tag warn">{w.length}</span>{/if}
             </button>
@@ -587,7 +591,7 @@
                     <p class="small muted">{follower.limit_inputs.length} limit switch{follower.limit_inputs.length > 1 ? 'es' : ''} on drive {follower.slave}, imported. Each stops the whole axis.</p>
                   {/if}
                   <p class="small muted">Both drives are armed, jogged, tuned and stopped together, with the same gains. Squaring is done by LinuxCNC's homing.</p>
-                  <div><button class="btn sm quiet" onclick={splitGang}>Split into two axes</button></div>
+                  <div><button class="btn sm quiet" onclick={() => splitGang(sd.selected)}>Split into two axes</button></div>
                   <p class="note warn">Verify the direction with a 0.1 mm jog before faster moves. A wrong direction twists the beam.</p>
                 {:else}
                   <p class="small muted">Gantry with one motor at each end of the beam.</p>
@@ -613,8 +617,8 @@
       <span class="spacer"></span>
       {#if canGive}
         <button class="btn sm" onclick={giveBus} disabled={!!busWorking || live.tuning || live.axes.some((x) => x.armed)}
-          title={live.axes.some((x) => x.armed) ? 'Disarm all axes to release the bus' : "Disconnects and starts LinuxCNC's EtherCAT master"}>
-          {busWorking === 'give' ? 'Releasing bus…' : 'Release bus to LinuxCNC'}
+          title={live.axes.some((x) => x.armed) ? 'Disarm all axes first' : "Disconnects and starts LinuxCNC's EtherCAT master"}>
+          {busWorking === 'give' ? 'Handing back…' : 'Hand drives back to LinuxCNC'}
         </button>
       {/if}
       <button class="btn sm" onclick={disconnect} disabled={!!busWorking || live.tuning} title="Switches every drive off and closes the interface">Disconnect</button>
@@ -795,7 +799,7 @@
   .seg button { flex: 1; padding: 0 6px; }
   .vert { justify-self: center; }
   .vert input { width: 20px; height: 20px; margin: 0; accent-color: var(--blue); cursor: pointer; }
-  .end { display: flex; justify-content: flex-end; }
+  .end { display: flex; justify-content: flex-end; gap: 6px; }
   .more-btn { width: 92px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
   .more-btn .tag { height: 18px; padding: 0 5px; }
   .row-note { margin: 6px 0 6px 6px; }
