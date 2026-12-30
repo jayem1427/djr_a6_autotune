@@ -26,7 +26,7 @@ from djr_a6_autotune.service import (
     validate_setup,
 )
 
-from conftest import two_axis_setup
+from service_harness import two_axis_setup
 
 CPU = 13107.2
 

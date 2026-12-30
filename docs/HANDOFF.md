@@ -140,9 +140,9 @@ Small things with no issue:
   `djr_a6_autotune/server/static` is **committed**: rebuild and commit it with
   every UI change (old `assets/index-*.js|css` are replaced by new names).
 - Tests: `core/build.sh`, then pytest. Run `tests/core`, `tests/engine`,
-  `tests/service`, `tests/server`, `tests/packaging` as separate pytest calls
-  (one call for service + server fails on a conftest import). About 4 minutes
-  in parallel. Quirks: #24.
+  `tests/service`, `tests/server`, `tests/packaging` as separate pytest calls,
+  or in one call (the conftest clash of #24 is fixed). About 4 minutes
+  in parallel.
 - No hardware: `djr_a6_autotune serve --sim` (own data folder), or the
   simulators on the scan screen. `python3 -m djr_a6_autotune.server.replay`
   replays recorded mill runs.

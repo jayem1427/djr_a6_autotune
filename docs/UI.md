@@ -268,6 +268,11 @@ pictures come from" says exactly what is real in each.
   does this while a drive is armed or a run is going; with nothing enabled it
   keeps its normal job of closing a dialog. If the server does not confirm the
   stop, a red band says so and tells the user to use the machine's E-stop.
+  The stop's log line names where it came from, as its second field:
+  `stop  STOP key  motion halted  drives off and disarmed` (also `Esc key`,
+  `Quit`, `CLI`, `MCP`, `disconnect`, and `page, no source` for a page loaded
+  before sources existed). The page sends `{"source": "button"}` or
+  `{"source": "esc"}`; the stop reason the core latches is "user stop" either way.
 - **Ganged axis out of square.** The core refuses to switch a racked pair
   on. With both drives off, Jog shows "Racked" and a **Set as square** key
   (`POST /api/axes/{axis}/rebase_gang`). Square the axis by hand first: the

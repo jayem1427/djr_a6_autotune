@@ -70,7 +70,8 @@ export const api = {
   /** Tuning window each way from the zero. Saved with the setup; the zero stays. */
   setWindow: (a: string, travel_neg: number, travel_pos: number) =>
     call<{ warnings: string[] }>('POST', `${ax(a)}/window`, { travel_neg, travel_pos }),
-  stop: () => call('POST', '/api/stop'),
+  /** source: what the person used, named in the stop's log line (issue #25). */
+  stop: (source: 'button' | 'esc') => call('POST', '/api/stop', { source }),
   quit: (release_bus: boolean) =>
     call<{ ok: boolean; exiting: boolean; released: boolean; bus_error: string }>('POST', '/api/quit', { release_bus }),
   clearStop: () => call('POST', '/api/clear_stop'),

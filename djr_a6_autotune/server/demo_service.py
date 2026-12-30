@@ -32,7 +32,7 @@ from .. import feedback
 from ..contracts import JOG_RANGE, AxisSetup, Event, LimitInput, MachineSetup, TuneRequest
 from ..drives.a6ec import PROFILE as A6EC
 from ..engine.config import OptionError, settings_for, validate_option
-from ..runlog import RunLog, contour_line, line, param_ref, write_line
+from ..runlog import RunLog, contour_line, line, param_ref, stop_source, write_line
 
 # ---------------------------------------------------------------------------
 # Static demo data
@@ -781,7 +781,7 @@ class DemoService:
         """As service.quit: stop, everything off, disconnect. No bus to give back."""
         was = bool(self._connected)
         if was:
-            self.stop()
+            self.stop("quit")
             self.disconnect()
         return {"released": False, "bus_error": "", "was_connected": was}
 
@@ -789,10 +789,11 @@ class DemoService:
         if self._tune["running"]:
             self._log("warn", "window  last one closed  the run continues")
 
-    def stop(self) -> None:
-        self._latch_stop("user stop")
+    def stop(self, source: str = "") -> None:
+        """As service.stop: ``source`` is named in the log line only."""
+        self._latch_stop("user stop", stop_source(source))
 
-    def _latch_stop(self, reason: str) -> None:
+    def _latch_stop(self, reason: str, who: str = "") -> None:
         with self._lock:
             already = self._stop_latched
             self._stop_latched = True
@@ -806,7 +807,7 @@ class DemoService:
         self._cancel.set()
         if not already:
             self._emit({"type": "stop", "reason": reason, "t": self._now()})
-            self._log("warn", line("stop", "latched", reason, "drives off"))
+            self._log("warn", line("stop", who, "latched", reason, "drives off"))
 
     def clear_stop(self) -> None:
         self.clear_latch()

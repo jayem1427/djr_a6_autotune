@@ -17,6 +17,22 @@ emulator only.
   keep their own. `GET /api/setup?interface=` reads the one for an interface.
   A real setup that was already changed this way is not repaired: press
   **Split** and save.
+- **A stop's log line says where it came from** (issue #25, 2026-12-30):
+  `stop  Esc key  motion halted  drives off and disarmed`. Sources: STOP key,
+  Esc key, Quit, CLI, MCP, disconnect, and "page, no source" for a page loaded
+  before this change. The page sends `{"source": "button"|"esc"}` with
+  `POST /api/stop`; the CLI and MCP are named by their `X-DJR-Client` header,
+  so their separate "CLI  stop" line is gone. A stop asked for while not
+  connected is logged too, and every `POST /api/stop` also goes to stderr
+  ("stop requested: Esc key"), which outlives the page. The latched reason is
+  still "user stop".
+- **Tests no longer depend on the PC** (issue #24, 2026-12-30): the CLI test
+  ignores an installed app on port 8765; the emulator tests look for another
+  EtherCAT master in an empty pretend `/sys` and give the clock lock 20 s; a
+  gang test waits for the play to reach the core instead of sleeping 0.1 s,
+  and no longer compares a switched-off drive's dithering position exactly;
+  the core-refuses half of the IgH test is skipped on a `--sim-only` build;
+  `pytest tests/service tests/server` works in one call.
 
 ### Changed
 

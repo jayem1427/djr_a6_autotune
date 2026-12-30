@@ -72,3 +72,19 @@ def test_stop_ends_a_run_with_the_drives_already_off(harness):
         time.sleep(0.01)
     assert not h.svc.status()["tune"]["running"]
     assert not h.axis("X")["enabled"] and not h.axis("X")["armed"]
+
+
+def test_the_stop_line_names_its_source_and_the_reason_stays_user_stop(harness):
+    """Issue #25: a stop nobody remembers pressing must be traceable."""
+    h = harness().connect()
+    h.svc.arm("X")
+    h.svc.stop("esc")
+    lines = [e["message"] for e in h.of("log") if e["message"].startswith("stop  ")]
+    assert lines == ["stop  Esc key  motion halted  drives off and disarmed"], lines
+    assert h.svc.status()["bus"]["stop_reason"] == "user stop"
+    h.svc.quit()  # quit stops first, and says so
+    lines = [e["message"] for e in h.of("log") if e["message"].startswith("stop  ")]
+    assert lines[-1] == "stop  Quit  motion halted  drives off and disarmed", lines
+    h.svc.stop("button")  # not connected any more: still on record
+    lines = [e["message"] for e in h.of("log") if e["message"].startswith("stop  ")]
+    assert lines[-1] == "stop  STOP key  not connected  nothing to stop", lines

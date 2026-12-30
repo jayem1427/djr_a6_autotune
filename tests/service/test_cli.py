@@ -35,6 +35,10 @@ def fast_cli(tmp_path, monkeypatch):
             )
 
     monkeypatch.setattr(cli, "AutotuneService", Fast)
+    # An installed copy of the app may be serving on 8765 on this PC; the CLI
+    # would see it and refuse to scan. A test that wants that case patches it
+    # back in (issue #24).
+    monkeypatch.setattr(cli, "_already_running", lambda host, port: "")
     return buses
 
 

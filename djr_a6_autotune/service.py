@@ -64,7 +64,7 @@ from .engine.simultaneous import Member, SimultaneousCoordinator
 from .engine.tracking import rest_torque_noise
 from .engine.trajectory import scurve_move
 from .engine.tuner import Measurement, OneClickResult, OneClickTuner
-from .runlog import RunLog, contour_line, line, param_ref, write_line
+from .runlog import RunLog, contour_line, line, param_ref, stop_source, write_line
 
 SIM_PREFIX = "sim://"
 BusFactory = Callable[[], MotionBus]
@@ -739,7 +739,7 @@ class AutotuneService:
         """
         out: Dict[str, Any] = {"released": False, "bus_error": "", "was_connected": bool(self._connected)}
         if self._connected:
-            self.stop()
+            self.stop("quit")
             deadline = time.monotonic() + QUIT_WAIT_S
             while time.monotonic() < deadline:
                 thread = self._tune.thread
@@ -945,7 +945,7 @@ class AutotuneService:
 
     def disconnect(self) -> None:
         if self._fast.owner and self._fast.owner != threading.get_ident():
-            self.stop()
+            self.stop("disconnect")
             self._fast.idle.wait(timeout=60.0)  # it puts the bus back at the normal cycle first
         self.cancel_tune()
         thread = self._tune.thread
@@ -2071,8 +2071,12 @@ class AutotuneService:
             time.sleep(0.005)
         return False
 
-    def stop(self) -> None:
+    def stop(self, source: str = "") -> None:
         """The Stop button (and Esc): halt every axis, then switch the drives off.
+
+        ``source`` says where the stop came from (``button``, ``esc``,
+        ``quit``, ``cli``, ``mcp``, ...: runlog.STOP_SOURCES). It goes into the
+        stop's log line only; the latched stop reason stays "user stop".
 
         1. Every moving axis ramps down at its own deceleration (the core does
            this in the cyclic thread, within one cycle of this call) and the
@@ -2090,6 +2094,7 @@ class AutotuneService:
         is supported. The machine's E-stop is still the real stop.
         """
         fast = self._fast
+        who = stop_source(source)
         if fast.owner:
             fast.stop_reason = "user stop"  # first: the reopened bus latches it again
         if self._connected and self._bus is not None:
@@ -2099,6 +2104,7 @@ class AutotuneService:
                 if not fast.owner:
                     raise
                 # The bus is closing between two cycles, with every drive off.
+                self._log("warn", line("stop", who, "fast capture ended", "drives off"))
                 fast.cancel.set()
                 return
             deadline = time.monotonic() + STOP_SETTLE_S
@@ -2138,9 +2144,16 @@ class AutotuneService:
                 self._forget_origin(rt)
             self._log(
                 "warn",
-                "stop  motion halted  drives off and disarmed"
-                + (f"  {', '.join(held)} still powered and holding (vertical)" if held else ""),
+                line("stop", who, "motion halted", "drives off and disarmed",
+                     f"{', '.join(held)} still powered and holding (vertical)" if held else ""),
             )
+        else:
+            # Nothing to stop, but say that a stop was asked for and by what:
+            # a stop nobody remembers pressing has to be traceable (issue #25).
+            if fast.owner:  # a fast capture between two openings of the bus
+                self._log("warn", line("stop", who, "fast capture ended", "drives off"))
+            else:
+                self._log("info", line("stop", who, "not connected", "nothing to stop"))
         self._tune.cancel.set()
         self._readout_cancel.set()
         self._h2h_cancel.set()

@@ -169,7 +169,7 @@
       {/if}
     </div>
     <button class="quit" onclick={openQuit} title="Switch every drive off, close the bus and close the app">Quit</button>
-    <button class="stop" class:idle={!live.connected && !live.capturing} onclick={() => live.stop()} aria-keyshortcuts="Escape"
+    <button class="stop" class:idle={!live.connected && !live.capturing} onclick={() => live.stop('button')} aria-keyshortcuts="Escape"
       title="Halt every axis, switch the drives off, end any run (Esc). Not a replacement for the machine's E-stop.">
       <span class="stop-main">STOP</span>
       <span class="stop-sub">all axes off</span>

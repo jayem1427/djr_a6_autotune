@@ -39,6 +39,16 @@ def _fake_root(tmp_path, modules=(), dev=False, nic_driver=None, nic="enp0s31f6"
 linux_only = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the IgH master only exists on Linux")
 
 
+def _sim_only_core() -> bool:
+    try:
+        return "(simulator only)" in rt.RtBus().version()
+    except Exception:  # noqa: BLE001 - no library: conftest skips the folder anyway
+        return False
+
+
+_SIM_ONLY = _sim_only_core()
+
+
 def test_no_conflict_on_a_clean_machine(tmp_path, monkeypatch):
     monkeypatch.setenv("DJR_A6_AUTOTUNE_SYSROOT", _fake_root(tmp_path, modules=("e1000e", "snd")))
     bus = rt.RtBus()
@@ -93,12 +103,19 @@ def test_scan_and_open_refuse_before_touching_the_card(tmp_path, monkeypatch):
     with pytest.raises(rt.MotionRefused, match="Another EtherCAT master"):
         bus.open("enp0s31f6", [a6_config(0)])
     assert not bus.is_open
-    # the core itself refuses too, for callers that skip the Python check
+
+
+@linux_only
+@pytest.mark.skipif(_SIM_ONLY, reason="simulator-only core (core/build.sh --sim-only): no EtherCAT path to refuse")
+def test_the_core_refuses_too_for_callers_that_skip_the_python_check(tmp_path, monkeypatch):
+    monkeypatch.setenv("DJR_A6_AUTOTUNE_SYSROOT", _fake_root(tmp_path, modules=("ec_master", "ec_e1000e"), dev=True))
+    bus = rt.RtBus(rt_priority=0, lock_memory=False)
     monkeypatch.setattr(bus, "_refuse_other_master", lambda ifname: None)
     with pytest.raises(rt.RtBusError, match="Another EtherCAT master"):
         bus.scan("enp0s31f6")
     with pytest.raises(rt.RtBusError, match="Another EtherCAT master"):
         bus.open("enp0s31f6", [a6_config(0)])
+    assert not bus.is_open
 
 
 def test_the_simulator_ignores_another_master(tmp_path, monkeypatch, make_bus):

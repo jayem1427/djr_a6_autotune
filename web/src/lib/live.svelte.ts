@@ -93,7 +93,7 @@ class Live {
     window.addEventListener('keydown', (e) => {
       // Escape stops whenever a drive is enabled or a run is going. With
       // nothing enabled there is nothing to stop, and Escape keeps its usual job.
-      if (e.key === 'Escape' && (this.tuning || this.capturing || this.axes.some((a) => a.armed || a.busy))) this.stop();
+      if (e.key === 'Escape' && (this.tuning || this.capturing || this.axes.some((a) => a.armed || a.busy))) this.stop('esc');
     });
   }
 
@@ -109,11 +109,11 @@ class Live {
   }
 
   /** Stop everything. Always allowed, even when the socket is down. */
-  async stop() {
+  async stop(source: 'button' | 'esc' = 'button') {
     if (!this.connected && !this.capturing && this.wsUp) return;
     this.stopping = true;
     try {
-      await api.stop();
+      await api.stop(source);
       this.stopError = '';
     } catch (e) {
       this.stopError = `Stop NOT confirmed by the server: ${msg(e)} Use the machine's E-stop.`;
