@@ -1,4 +1,4 @@
-import type { Backup, BusHandover, CompareResult, ContourPlan, DriveCycle, FastCaptureResult, FeedbackLimits, Mark, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, Proposal, RunDetail, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
+import type { ReplayPlayer, ReplayRun, Backup, BusHandover, CompareResult, ContourPlan, DriveCycle, FastCaptureResult, FeedbackLimits, Mark, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, Proposal, RunDetail, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -110,6 +110,13 @@ export const api = {
   // The Jog screen's test move is one click by design (docs/UI.md): pressing it is the confirmation.
   testMove: (axes: string[], at_machine: boolean) => call<any>('POST', '/api/test_move', { axes, at_machine }),
   demoInput: (axis: string, bit: number, active: boolean) => call('POST', '/api/demo/input', { axis, bit, active }),
+  // Live replay of a recorded run (issue #16). Replay service only.
+  replayRuns: () => call<{ runs: ReplayRun[]; player: ReplayPlayer | null }>('GET', '/api/replay/live'),
+  replayLoad: (run: string) => call<ReplayPlayer>('POST', '/api/replay/live/load', { run }),
+  replayPlay: () => call<ReplayPlayer>('POST', '/api/replay/live/play'),
+  replayPause: () => call<ReplayPlayer>('POST', '/api/replay/live/pause'),
+  replaySeek: (t: number) => call<ReplayPlayer>('POST', '/api/replay/live/seek', { t }),
+  replaySpeed: (speed: number) => call<ReplayPlayer>('POST', '/api/replay/live/speed', { speed }),
 };
 
 /** test_move's result shape is loosely specified: accept the likely forms. */

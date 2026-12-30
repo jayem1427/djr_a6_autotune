@@ -1119,6 +1119,42 @@ async def demo_input(request):
     return _json({"ok": True})
 
 
+# Live replay of a recorded run (issue #16). Only registered when the service
+# plays recordings (ReplayService). Nothing here moves an axis.
+
+
+async def live_replay_runs(request):
+    return _json(await _call(request, _svc(request).live_replay_runs))
+
+
+async def live_replay_load(request):
+    body = await _body(request)
+    run_id = body.get("run") if isinstance(body, dict) else None
+    if not isinstance(run_id, str) or not run_id:
+        raise BadRequest("run is required")
+    return _json(await _call(request, _svc(request).live_replay_load, run_id))
+
+
+async def live_replay_play(request):
+    return _json(await _call(request, _svc(request).live_replay_play))
+
+
+async def live_replay_pause(request):
+    return _json(await _call(request, _svc(request).live_replay_pause, urgent=True))
+
+
+async def live_replay_seek(request):
+    body = await _body(request)
+    t = _num(body.get("t") if isinstance(body, dict) else None, "t")
+    return _json(await _call(request, _svc(request).live_replay_seek, t))
+
+
+async def live_replay_speed(request):
+    body = await _body(request)
+    speed = _num(body.get("speed") if isinstance(body, dict) else None, "speed")
+    return _json(await _call(request, _svc(request).live_replay_speed, speed))
+
+
 def _window_gone(request: web.Request, hub: EventHub, window: str) -> None:
     """Hand the work to the stop pool without awaiting it: aiohttp may cancel a
     closing socket's handler, and a cancelled await drops the queued call."""
@@ -1331,6 +1367,13 @@ def create_app(
     r.add_get("/api/contour/plan", contour_plan)
     if callable(getattr(service, "demo_set_input", None)):
         r.add_post("/api/demo/input", demo_input)
+    if callable(getattr(service, "live_replay_load", None)):
+        r.add_get("/api/replay/live", live_replay_runs)
+        r.add_post("/api/replay/live/load", live_replay_load)
+        r.add_post("/api/replay/live/play", live_replay_play)
+        r.add_post("/api/replay/live/pause", live_replay_pause)
+        r.add_post("/api/replay/live/seek", live_replay_seek)
+        r.add_post("/api/replay/live/speed", live_replay_speed)
     r.add_get("/ws", websocket)
 
     async def api_404(request: web.Request) -> web.Response:

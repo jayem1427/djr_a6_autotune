@@ -40,6 +40,21 @@ emulator only.
 
 ### Added
 
+- **Live replay of recorded runs** (issue #16, 2026-12-30): a run folder this
+  app wrote on a machine plays at the speed it was recorded, through the
+  normal Tune run view (Circle included), to watch next to a video of the
+  machine. The replay bar under the top bar has the run, **Play run** /
+  **Pause run**, a seek bar, the run clock (time since the run started,
+  `mm:ss.s`) and the speed (0.25 to 4×). The event log shows the run clock
+  too. Seek back rebuilds the run from its start. The recordings have no
+  live scope stream, so the live traces stay empty and the run view says so.
+  `python3 -m djr_a6_autotune.server.replay --run-dir PATH` plays any run
+  folder (`events.json` or `events.json.gz`, plus `run.json`); without it the
+  two runs filmed on 2026-12-30 are offered (`replay_data/mill_2026-12-30`,
+  `events.json` gzipped and `run.json` only, 0.5 MB). Routes:
+  `GET /api/replay/live`, `POST /api/replay/live/{load,play,pause,seek,speed}`,
+  replay service only. Tested in the replay service only: nothing new runs
+  on a machine.
 - **Circle mode** (issue #10, 2026-12-26): the two-axis path check is now
   **Circle** on Tune, with **Measure** (writes nothing) or **Match lags**.
   Matching makes the leading axis as slow as the other: C01.15 FF filter,

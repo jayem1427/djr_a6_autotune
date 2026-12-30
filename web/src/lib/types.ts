@@ -93,7 +93,13 @@ export interface StateEvent {
   /** A finished run whose new gains wait for "Apply changes?" (issue #18). The new gains are on the drives meanwhile. */
   apply?: { run_id: string; axes: string[]; vertical: string[] } | null;
   fast_capture?: { axis: string; cycle_us: number } | null;
+  /** A recorded run loaded for live replay (issue #16). Replay service only. */
+  replay_player?: ReplayPlayer | null;
 }
+
+/** Live replay of a recorded run (issue #16): `t` is the run clock, seconds since the run started. */
+export interface ReplayPlayer { run_id: string; label: string; t: number; duration: number; playing: boolean; speed: number; ended: boolean; has_scope: boolean }
+export interface ReplayRun { id: string; label: string; duration: number; axes: string[]; mode: string; has_scope: boolean; events: number }
 
 export interface Metrics { ferr_rms?: number; ferr_peak?: number; torque_peak_pct?: number; ms?: number; score?: number; [k: string]: number | undefined }
 // cmd and torque_pct are empty when a recording did not keep them.
@@ -205,7 +211,8 @@ export interface ContourPlan {
 export interface ParamSchema { key: string; label: string; unit: string; min: number; max: number; group: string; writable: boolean; help: string }
 export interface Backup { id: string; created: string; label: string }
 
-export interface LogLine { t: number; wall: number; level: string; message: string; run?: string }
+/** `rt`: run clock of a line from a live replay (seconds since the run started, as recorded). */
+export interface LogLine { t: number; wall: number; level: string; message: string; run?: string; rt?: number }
 export interface Trip { wall: number; kind: 'limit' | 'stop'; text: string; active?: boolean }
 
 export interface CompareRow {

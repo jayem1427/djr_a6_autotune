@@ -28,3 +28,20 @@ screens. See `djr_a6_autotune/server/replay_service.py`.
 Worth knowing about `20261127_234614_Z`: the run reported a 44 % better
 score, but the axis whined audibly at those gains (above what a 1 kHz capture
 can see), so Z was put back to its old gains by hand afterwards.
+
+## mill_2026-12-30: this app's own runs, for live replay
+
+Two runs made by this app on the same mill on 2026-12-30, both filmed by the
+owner: `20261230_052155_XYZ` (Simultaneous, X+Y+Z, dry run) and
+`20261230_052250_XY` (Circle, Match lags). Copied from the branch
+`field-data/mill-2026-12-30` (`mill-2026-12-30/runs/<run>/`), only:
+
+* `events.json.gz`: `events.json` (every event the page received, with its
+  time) gzipped, unchanged otherwise.
+* `run.json`: the request and the result, unchanged.
+
+The per-step CSV captures, `contour.json` and the journals are left on the
+field-data branch (5.8 MB for the two runs); the events already carry every
+trace the page draws. `python -m djr_a6_autotune.server.replay` offers both
+runs in its replay bar, played at recorded speed (issue #16,
+`djr_a6_autotune/server/live_replay.py`).

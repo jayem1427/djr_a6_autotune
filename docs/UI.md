@@ -317,8 +317,26 @@ pictures come from" says exactly what is real in each.
 - **Jitter.** The top bar shows worst and RMS. The worst value turns amber over
   a quarter of the cycle time and red over half. `bus.realtime: false` in the
   state adds a "not real-time" tag (the service does not send that key yet).
+- **Live replay** (issue #16, replay service only). The replay bar under the
+  top bar plays a recorded run folder at the speed it was recorded, through
+  the normal Tune run view: the recorded run (a select), **Play run** /
+  **Pause run**, a seek bar, the run clock `mm:ss.s` (time since the run
+  started, as recorded, to sync with a video by hand) and the speed (0.25 to
+  4×). Choosing a run opens Tune at 00:00.0, paused. The server re-sends the
+  recorded `events.json` with its original spacing
+  (`djr_a6_autotune/server/live_replay.py`); a seek back sends `tune.started`
+  and every event up to the new time at once, and the page rebuilds the run
+  from them as it does after a reload. On a replayed run the run head shows
+  **Run clock** instead of Elapsed, the event log shows the run clock, Cancel
+  run is not offered (the bar holds pause and seek; `POST /api/tune/cancel`
+  shows the rest of the recording at once), and a note says the recording has
+  no live scope stream. The simulated scope is off while a run is loaded, so
+  nothing simulated passes for measured. State key: `replay_player`
+  (`run_id`, `t`, `duration`, `playing`, `speed`, `ended`, `has_scope`).
+  Routes: `GET /api/replay/live`, `POST /api/replay/live/load`, `play`,
+  `pause`, `seek` (`{"t": s}`), `speed` (`{"speed": x}`).
 - **Optional state keys.** `sim` puts a "simulator" tag in the top bar;
-  `replay` puts a "replay" tag there and a strip saying the runs were recorded;
+  `replay` puts a "replay" tag there and the replay bar (above);
   `fallback` with `fallback_reason` adds a one-line notice that only the
   simulator can be opened, with the reason behind "Why". Per axis,
   `profile_name` is shown on Tune and Machine, `tunable: false` makes

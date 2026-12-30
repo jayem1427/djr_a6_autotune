@@ -222,7 +222,7 @@ class Live {
         break;
       }
       case 'log':
-        this.addLog(ev.level ?? 'info', ev.message ?? '', ev.t, ev.run_id);
+        this.addLog(ev.level ?? 'info', ev.message ?? '', ev.t, ev.run_id, ev.run_t);
         break;
       case 'limit':
         this.addTrip({ wall: Date.now(), kind: 'limit', active: !!ev.active,
@@ -248,6 +248,8 @@ class Live {
         this.fastCapture = ev.of ? { axis: ev.axis, message: ev.message, step: ev.step, of: ev.of } : null;
         break;
       case 'tune.started':
+        // A live replay starts its run again on a seek back: its old lines go.
+        if (this.log.some((l) => l.run === ev.run_id)) this.log = this.log.filter((l) => l.run !== ev.run_id);
         this.tune = { ...this.blankTune(ev.run_id, ev.request ?? null, ev.estimate_s ?? 0), history: 'full' };
         break;
       case 'tune.progress': {
@@ -281,8 +283,8 @@ class Live {
     }
   }
 
-  private addLog(level: string, message: string, t = 0, run?: string) {
-    this.log = [...this.log.slice(-599), { t, wall: Date.now(), level, message, run }];
+  private addLog(level: string, message: string, t = 0, run?: string, rt?: number) {
+    this.log = [...this.log.slice(-599), { t, wall: Date.now(), level, message, run, rt }];
   }
 
   /**
@@ -321,7 +323,7 @@ class Live {
         } else if (ev.type === 'tune.measurement') {
           t.measurements.push({ ...ev, phase: t.progress[ev.axis]?.phase ?? phaseOfLabel(ev.label ?? '') });
         } else if (ev.type === 'log') {
-          lines.push({ t: ev.t ?? 0, wall, level: ev.level ?? 'info', message: ev.message ?? '', run: runId });
+          lines.push({ t: ev.t ?? 0, wall, level: ev.level ?? 'info', message: ev.message ?? '', run: runId, rt: ev.run_t });
         } else if (ev.type === 'tune.contour') {
           if (ev.result) t.contour.push(ev.result);
         } else if (ev.type === 'tune.finished') {

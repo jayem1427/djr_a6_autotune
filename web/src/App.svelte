@@ -4,6 +4,7 @@
   import { alarmGroups, jitterLevel, num, stopReason, trim } from './lib/fmt';
   import { progress } from './lib/draft.svelte';
   import Readouts from './components/Readouts.svelte';
+  import ReplayBar from './components/ReplayBar.svelte';
   import Dialog from './components/Dialog.svelte';
   import { api, msg } from './lib/api';
   import { exitSim } from './lib/sim';
@@ -203,12 +204,7 @@
       <span>Values on screen are stale. Reconnecting. If an axis is moving, use the machine's E-stop.</span>
     </div>
   {/if}
-  {#if live.status?.replay}
-    <div class="notice replay" role="status">
-      <strong>Replay.</strong>
-      <span>Runs recorded on a mill. Live readouts and scope are simulated. No motion.</span>
-    </div>
-  {/if}
+  {#if live.status?.replay}<ReplayBar />{/if}
   {#if fallback && fallbackSeen !== fallback}
     <div class="notice" role="status">
       <strong>Simulator only.</strong>

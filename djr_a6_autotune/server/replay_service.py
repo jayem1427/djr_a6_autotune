@@ -21,6 +21,14 @@ What is recorded and what is not
   run. The bus scan, the live readouts and scope, jogging and the limit
   inputs. The journals say nothing about those.
 
+Live replay (issue #16)
+-----------------------
+The service also plays runs this app recorded on the mill (``events.json`` of a
+run folder) at the speed they were recorded, through the normal Tune run view:
+``live_replay_*`` below, ``live_replay.py`` for the player, ``/api/replay/live``
+in ``app.py``. Those recordings carry no live scope stream, so the simulated
+scope is switched off while one is loaded.
+
 The runs were made by the tuner this app was ported from (``a6_auto_tune``
 inside LinuxCNC and Probe Basic), not by this app. Nothing moves in a replay.
 """
@@ -43,6 +51,7 @@ from ..drives.a6ec import PROFILE as A6EC
 from ..engine.resonance import compute_spectrum
 from ..runlog import GAP, RunLog, item_of, line, param_ref, spaced
 from .demo_service import GAIN_KEYS, GAIN_TEXT, DemoService
+from .live_replay import LivePlayer, PlayerThread, RecordedSession, bundled_folders
 
 DATA_DIR = os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "replay_data", "lemontart_mill"))
 INTERFACE = "replay://lemontart-mill"
@@ -425,13 +434,27 @@ class ReplayService(DemoService):
 
     is_replay = True
 
-    def __init__(self, step_s: float = 0.55, data_dir: str = DATA_DIR, **kw: Any):
+    def __init__(self, step_s: float = 0.55, data_dir: str = DATA_DIR, run_dirs: Optional[List[str]] = None,
+                 speed: float = 1.0, **kw: Any):
         self._recorded = {r.name: r for r in load_runs(data_dir)}
         self._live = {axis: self._recorded[name] for axis, name in LIVE_RUNS.items() if name in self._recorded}
         if not self._live:
             raise RuntimeError(f"No recorded runs in {data_dir}")
         self._replay_schema = a6_schema()
+        # START live replay (issue #16): run folders played at recorded speed
+        sessions = [RecordedSession(f) for f in (run_dirs if run_dirs else bundled_folders())]
+        self._sessions: Dict[str, RecordedSession] = {s.run_id: s for s in sessions}
+        self._player = LivePlayer(speed=speed)
+        self._live_record: Optional[Dict[str, Any]] = None
+        # END live replay
         super().__init__(step_s=step_s, **kw)
+        self._player_thread = PlayerThread(self._player, self._send_recorded)
+        if run_dirs:  # a run asked for on the command line stands ready at 0:00, paused
+            self.live_replay_load(sessions[0].run_id)
+
+    def close(self) -> None:
+        super().close()
+        self._player_thread.close()
 
     # -- the machine the recordings came from --------------------------------
 
@@ -463,7 +486,13 @@ class ReplayService(DemoService):
         return self._replay_schema
 
     def _status_extra(self) -> Dict[str, Any]:
-        return {"replay": True}
+        return {"replay": True, "replay_player": self._player.view()}
+
+    def _scope(self) -> Optional[Dict[str, Any]]:
+        # A recorded run has no live scope stream: a simulated one next to it would pass for measured.
+        if self._player.session is not None:
+            return None
+        return super()._scope()
 
     def _estimate_moves(self, req: TuneRequest) -> int:
         return sum(self._live[a].moves for a in req.axes if a in self._live)
@@ -504,6 +533,8 @@ class ReplayService(DemoService):
     # -- tuning ----------------------------------------------------------------
 
     def start_tune(self, req: TuneRequest) -> str:
+        if self._player.session is not None and not self._player.ended:
+            raise RuntimeError(f"Recorded run {self._player.session.run_id} is loaded. Play it to the end first.")
         missing = [a for a in req.axes if a not in self._live]
         if missing:
             raise RuntimeError(f"No recorded run for {', '.join(missing)}")
@@ -568,3 +599,76 @@ class ReplayService(DemoService):
         events.append({"type": "tune.finished", "run_id": run["run_id"], "status": rec.status,
                        "summary": summary, "t": rec.duration})
         run.update(summary=summary, events=events, measurements=measurements, _seed=None)
+
+
+    # -- live replay (issue #16) ------------------------------------------------
+
+    def live_replay_runs(self) -> Dict[str, Any]:
+        return {"runs": [s.info() for s in self._sessions.values()], "player": self._player.view()}
+
+    def live_replay_load(self, run_id: str) -> Dict[str, Any]:
+        session = self._sessions.get(run_id)
+        if session is None:
+            raise KeyError(f"No recorded run {run_id}")
+        with self._lock:
+            if self._tune["running"] and (self._player.session is None or self._player.ended):
+                raise RuntimeError("A tune run is in progress")
+        return self._player_thread.control(lambda: self._player.load(session))
+
+    def live_replay_play(self) -> Dict[str, Any]:
+        return self._player_thread.control(self._player.play)
+
+    def live_replay_pause(self) -> Dict[str, Any]:
+        return self._player_thread.control(self._player.pause)
+
+    def live_replay_seek(self, t: float) -> Dict[str, Any]:
+        return self._player_thread.control(lambda: self._player.seek(t))
+
+    def live_replay_speed(self, speed: float) -> Dict[str, Any]:
+        return self._player_thread.control(lambda: self._player.set_speed(speed))
+
+    def stop(self) -> None:
+        if self._player.session is not None:
+            self._player_thread.control(self._player.pause)
+        super().stop()
+
+    def cancel_tune(self) -> None:
+        """Cancel during a recorded run shows the rest of it at once: nothing is made up."""
+        if self._player.session is not None and not self._player.ended:
+            self._player_thread.control(lambda: self._player.seek(self._player.duration))
+            return
+        super().cancel_tune()
+
+    def _send_recorded(self, rt: float, ev: Dict[str, Any]) -> None:
+        """One recorded event out to the page, stamped with this service's clock and the run clock."""
+        out = dict(ev, t=self._now(), run_t=rt)
+        session = self._player.session
+        kind = out["type"]
+        with self._lock:
+            if kind == "tune.started" and session is not None:
+                self._runs[:] = [r for r in self._runs if r["run_id"] != session.run_id]
+                self._live_record = {
+                    "run_id": session.run_id, "started": session.run.get("started", ""), "status": "running",
+                    "axes": list(session.axes), "mode": session.mode, "dry_run": session.dry_run,
+                    "request": out.get("request") or {}, "summary": {}, "parent_run": "",
+                    "machine": f"{session.run.get('machine') or MACHINE}, live replay",
+                    "interface": session.run.get("interface", ""), "events": [], "measurements": [],
+                }
+                self._runs.append(self._live_record)
+                axes = session.axes
+                self._tune = {"running": True, "run_id": session.run_id, "phase": "preflight",
+                              "axis": "+".join(axes) if session.mode == "interpolation" else (axes[0] if axes else "")}
+            elif kind == "tune.progress" and self._tune["running"]:
+                self._tune.update(phase=out.get("phase", ""), axis=out.get("axis", ""))
+            elif kind == "tune.finished":
+                self._tune = {"running": False, "run_id": "", "phase": "", "axis": ""}
+            rec = self._live_record
+            if rec is not None:
+                rec["events"].append(out)
+                if kind == "tune.measurement":
+                    rec["measurements"].append(out)
+                if kind == "tune.finished" and session is not None:
+                    rec.update(session.record())
+                    rec["status"] = out.get("status", rec.get("status"))
+                    rec["summary"] = out.get("summary", rec.get("summary", {}))
+        self._emit(out)

@@ -160,6 +160,15 @@ export function dateTime(iso: string | undefined): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+/** Run clock of a live replay: `01:23.4` (minutes, seconds to a tenth). */
+export function runClock(s: number): string {
+  if (!Number.isFinite(s) || s < 0) return '--:--.-';
+  const tenths = Math.floor(s * 10 + 1e-6);
+  const m = Math.floor(tenths / 600);
+  const r = (tenths - m * 600) / 10;
+  return `${String(m).padStart(2, '0')}:${r.toFixed(1).padStart(4, '0')}`;
+}
+
 export function duration(s: number): string {
   if (!Number.isFinite(s) || s < 0) return '--';
   const m = Math.floor(s / 60);

@@ -338,6 +338,23 @@ screens. In those pictures:
 Replay pictures: Drive parameters (06), Tune (08 to 11c), History (12 to 12e)
 and 20.
 
+**Live replay of this app's own runs** (issue #16). The two runs the owner
+filmed on 2026-12-30 (Simultaneous X+Y+Z dry run, Circle Match lags) are in
+`djr_a6_autotune/replay_data/mill_2026-12-30`: every event the page received
+during each run, with its time. The replay bar plays one at the speed it was
+recorded, through the Tune page, with a run clock (time since the run
+started, `mm:ss.s`) to line it up with a video by hand; pause and seek too.
+Any run folder from a machine plays the same way:
+
+```
+python3 -m djr_a6_autotune.server.replay --run-dir runs/20261230_052250_XY
+```
+
+Real: everything the page showed during the run (progress, every measured
+move with its traces, the circles, the log, the result) and when it showed
+it. Not recorded: the live scope stream, so the live traces stay empty and
+the page says so. Simulated: the readouts under the top bar.
+
 **Simulator.** Everything the recordings say nothing about: finding drives
 and the Machine screen (00 to 03), Jog (04), Limits (05), the parameter write dialog
 (07), Compare (13, 14), Engine compare (15, 16), the rigidity readout (13) and Fast capture (17). No back-to-back comparison was ever recorded on

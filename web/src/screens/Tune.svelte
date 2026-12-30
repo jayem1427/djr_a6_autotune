@@ -3,7 +3,7 @@
   import { live } from '../lib/live.svelte';
   import { compareState, tuneCfg as cfg } from '../lib/draft.svelte';
   import { retune } from '../lib/feedback.svelte';
-  import { PHASES, PHASE_SHORT, PHASE_TEXT, STATUS_TEXT, clock, duration, errUnit, logFields, num, progressText, splitSide, trim, unitLabel } from '../lib/fmt';
+  import { PHASES, PHASE_SHORT, PHASE_TEXT, STATUS_TEXT, clock, duration, errUnit, logFields, num, progressText, runClock, splitSide, trim, unitLabel } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
   import RunCharts from '../components/RunCharts.svelte';
   import SummaryTable from '../components/SummaryTable.svelte';
@@ -330,6 +330,8 @@
     if (logEl && logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 80) queueMicrotask(() => logEl && (logEl.scrollTop = logEl.scrollHeight));
   });
 
+  // A recorded run played back at its own speed (issue #16): the run clock replaces the wall clock.
+  const replay = $derived(run && live.status?.replay_player?.run_id === run.runId ? live.status.replay_player : null);
   const elapsed = $derived(run ? ((run.finished ? run.finishedWall : now) - run.startedWall) / 1000 : 0);
   const active = $derived(live.status?.tune.axis ?? '');
   const statusClass = (s?: string) => (s === 'improved' ? 'ok' : s === 'failed' ? 'bad' : s === 'margin_limited' || s === 'cancelled' ? 'warn' : 'info');
@@ -338,7 +340,7 @@
 {#snippet logLines()}
   {#each lines as l}
     {@const [ax, text] = logFields(l.message, runAxes.concat(pairKey))}
-    <div class="ln num {l.level}"><span class="t">{clock(l.wall, true)}</span><strong>{ax}</strong><span class="tx">{text}</span></div>
+    <div class="ln num {l.level}"><span class="t">{l.rt !== undefined ? runClock(l.rt) : clock(l.wall, true)}</span><strong>{ax}</strong><span class="tx">{text}</span></div>
   {:else}
     <p class="muted small">No events.</p>
   {/each}
@@ -375,12 +377,15 @@
         {/if}
       </div>
       <dl class="clock">
-        <div><dt>Elapsed</dt><dd class="num">{duration(elapsed)}</dd></div>
+        {#if replay}<div><dt>Run clock</dt><dd class="num">{runClock(replay.t)}</dd></div>
+        {:else}<div><dt>Elapsed</dt><dd class="num">{duration(elapsed)}</dd></div>{/if}
         {#if running && run.estimate}<div><dt>Estimate</dt><dd class="num">{duration(run.estimate)}</dd></div>{/if}
         {#if run.request && runContour}<div><dt>Mode</dt><dd>{runMatch ? 'circle, match lags' : 'circle, measure only'}</dd></div>
         {:else if run.request}<div><dt>Speed gain ceiling</dt><dd class="num">{run.request.options?.speed_gain_max_hz ?? CEILING_HZ} Hz{run.request.dry_run ? ', dry run' : ''}</dd></div>{/if}
       </dl>
-      {#if running}
+      {#if running && replay}
+        <!-- a recorded run: the replay bar holds pause and seek -->
+      {:else if running}
         <button class="cancel" onclick={cancel} disabled={cancelling}>
           <span>Cancel run</span>
           <small>{runContour && !runMatch ? 'motion stops, both axes hold' : 'stop, restore original gains'}</small>
@@ -404,6 +409,9 @@
     {/if}
     {#if prop && !running}
       <p class="note">MCP proposal pending: {prop.kind === 'restore' ? `restore a backup on ${prop.axis}` : `re-tune ${prop.axis} below step ${prop.limits?.step}`}. <button class="btn sm" onclick={() => live.dismissTune()}>Show</button></p>
+    {/if}
+    {#if replay && !replay.has_scope}
+      <p class="note">Recorded run: no live scope stream in the recording, live traces stay empty. Each move is drawn when its measurement arrived.</p>
     {/if}
     {#if run.history === 'partial' && running}
       <p class="note">Earlier steps of this run not available here. Complete record in History after the run.</p>
