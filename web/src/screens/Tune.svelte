@@ -10,6 +10,8 @@
   import CircleView from '../components/CircleView.svelte';
   import AxisList from '../components/AxisList.svelte';
   import PositionPanel from '../components/PositionPanel.svelte';
+  import ModeIcon from '../components/ModeIcon.svelte';
+  import ApplyChanges from '../components/ApplyChanges.svelte';
   import { jog } from '../lib/jog.svelte';
   import type { ContourPlan } from '../lib/types';
 
@@ -33,6 +35,13 @@
     ['Feedforward', 'Speed feedforward and its filter trimmed on the final gains, overshoot limited. Torque feedforward only if already on.'],
     ['Verify', 'Final gains, one move and 1 s at rest. Reduced or reverted if unstable.'],
   ];
+
+  // One line under the mode choice: what moves, and what must be clear (issue #19).
+  const MODE_TEXT: Record<string, string> = {
+    sequential: 'One axis moves and is tuned, then the next. The others hold. Each needs a clear line.',
+    simultaneous: 'Every ticked axis moves and is tuned in the same step. The tool sweeps a box, not a line: the whole box must be clear.',
+    interpolation: 'Both axes move together on circles and diagonals. The tool sweeps a box: the whole box must be clear.',
+  };
 
   let algos = $state<{ id: string; name: string; summary: string }[]>([]);
   api.algorithms().then((a) => (algos = a)).catch(() => {});
@@ -157,6 +166,19 @@
     }
     return out;
   });
+  // Apply changes? (issue #18): the server holds the question until it is answered.
+  const pend = $derived(live.status?.apply ?? null);
+  const applyOpen = $derived(!!pend && !!run && !running && pend.run_id === run.runId);
+  let answers = $state<{ runId: string; axes: Record<string, string> } | null>(null);
+  const answered = $derived(answers && answers.runId === run?.runId ? answers.axes : null);
+  const applyRows = $derived.by(() => {
+    const out: Record<string, string> = {};
+    for (const [ax, sm] of Object.entries<any>(run?.finished?.summary ?? {})) {
+      const b = splitSide(sm?.before).metrics.ferr_rms, a = splitSide(sm?.after).metrics.ferr_rms;
+      if (b !== undefined && a !== undefined) out[ax] = `${rms(b * 1000)} → ${rms(a * 1000)} ${errUnit(live.unitOf(ax))} RMS`;
+    }
+    return out;
+  });
   let undoOpen = $state(false);
   let undoing = $state(false);
   let undoError = $state('');
@@ -210,6 +232,12 @@
     }
   });
   async function disarmAll() { for (const a of live.axes) if (a.armed) await jog.disarm(a.name); }
+  // Arm all (issue #20): one after the other, each the same as its own Arm.
+  let arming = $state(false);
+  async function armAll() {
+    arming = true;
+    try { for (const a of live.axes) if (!a.armed && !live.stopLatched) await jog.arm(a.name); } finally { arming = false; }
+  }
   // The axis open in the position panel: the one clicked, else the first ticked, else the first.
   let focusAxis = $state('');
   $effect(() => {
@@ -319,6 +347,7 @@
 {#if run}
   <div class="page run">
     <div class="runhead">
+      {#if !running}<button class="btn back" onclick={() => live.dismissTune()} disabled={applyOpen} title={applyOpen ? 'Apply changes first' : 'Back to the run setup'}>Back</button>{/if}
       <div class="title">
         {#if running}
           <h1>{runContour ? `${runMatch ? 'Matching' : 'Measuring'} ${runAxes.join(' + ')}` : `Tuning ${runAxes.join(', ')}`}</h1>
@@ -332,7 +361,9 @@
         {:else}
           <h1>Run {run.finished?.status === 'cancelled' || run.finished?.status === 'failed' ? 'ended' : 'complete'} <span class="tag big {statusClass(run.finished?.status)}">{STATUS_TEXT[run.finished?.status ?? ''] ?? run.finished?.status}</span></h1>
           <p class="now">
-            {#if undone === run.runId}Previous gains on the drives.
+            {#if applyOpen}New gains on {pend?.axes.join(', ')}, not applied yet.
+            {:else if answered}{Object.entries(answered).map(([a, v]) => `${a} ${v === 'applied' ? 'new gains applied' : v === 'not applied' ? 'previous gains back' : v}`).join('. ')}.
+            {:else if undone === run.runId}Previous gains on the drives.
             {:else if runMatch && run.finished?.status === 'improved'}Matched gains stored on the drives. Backup first.
             {:else if runMatch && /NOT restored/.test(run.finished?.error ?? '')}<strong>Starting gains not restored on every drive.</strong> Restore previous gains, then check Drive parameters.
             {:else if runMatch && (run.finished?.status === 'cancelled' || run.finished?.status === 'failed')}Starting gains on the drives.
@@ -356,17 +387,21 @@
         </button>
       {:else}
         <div class="done-acts">
-          {#if undoable.length && undone !== run.runId}
+          {#if undoable.length && undone !== run.runId && !applyOpen}
             <button class="btn" onclick={() => { undoError = ''; undoOpen = true; }}>Restore previous gains</button>
             <a class="btn" href="#/compare" onclick={() => compareState.preset(undoable[0][0], [undoable[0][1], 'current'])}
               title="Same move on the previous and the new gains, back to back">Compare with previous</a>
           {/if}
           <a class="btn" href="#/runs/{encodeURIComponent(run.runId)}">Open run record</a>
-          <button class="btn primary" onclick={() => live.dismissTune()}>New run</button>
+          <button class="btn" class:primary={!applyOpen} onclick={() => live.dismissTune()} disabled={applyOpen} title={applyOpen ? 'Apply changes first' : undefined}>New run</button>
         </div>
       {/if}
     </div>
     {#if cancelError}<p class="note error">{cancelError}</p>{/if}
+    {#if applyOpen && pend}
+      <ApplyChanges runId={pend.run_id} axes={pend.axes} vertical={pend.vertical} rows={applyRows}
+        onanswer={(a) => (answers = { runId: pend.run_id, axes: a })} />
+    {/if}
     {#if prop && !running}
       <p class="note">MCP proposal pending: {prop.kind === 'restore' ? `restore a backup on ${prop.axis}` : `re-tune ${prop.axis} below step ${prop.limits?.step}`}. <button class="btn sm" onclick={() => live.dismissTune()}>Show</button></p>
     {/if}
@@ -482,28 +517,36 @@
         {/if}
         <section class="section">
           <div class="section-head">
+            <a class="btn sm back" href="#/setup">Machine</a>
             <h1>Tune</h1>
             <span class="spacer"></span>
-            <button class="btn sm quiet" onclick={disarmAll} disabled={live.tuning || !live.axes.some((a) => a.armed)}>Switch all off</button>
+            <button class="btn sm" onclick={armAll} disabled={live.tuning || live.stopLatched || arming || !live.axes.some((a) => !a.armed)}
+              title="Every drive on, holding position. No motion.">{arming ? 'Arming…' : 'Arm all'}</button>
+            <button class="btn sm" onclick={disarmAll} disabled={live.tuning || !live.axes.some((a) => a.armed)} title="Every drive off">Switch all off</button>
           </div>
           <AxisList bind:selected={focusAxis} ticked={cfg.axes} ontick={toggle} />
         </section>
-        {#if focused}<PositionPanel a={focused} />{/if}
+        {#if focused}<PositionPanel a={focused} jogKeys={false} />{/if}
       </div>
 
       <section class="ready">
+        {#if pend}
+          <ApplyChanges runId={pend.run_id} axes={pend.axes} vertical={pend.vertical} />
+          <p class="small muted">Run <a class="num" href="#/runs/{encodeURIComponent(pend.run_id)}">{pend.run_id}</a>. A new run starts after this answer.</p>
+        {/if}
         <div class="rhead">
           <h2>Run</h2>
           <span class="axes">{cfg.axes.length ? cfg.axes.join(together ? ' + ' : ', ') : ''}</span>
         </div>
         {#if cfg.axes.length > 1}
-          <div class="seg wide" role="group" aria-label="Several axes">
-            <button aria-pressed={cfg.mode === 'sequential'} onclick={() => (cfg.mode = 'sequential')} title="One axis tuned at a time, the others hold position">One at a time</button>
-            <button aria-pressed={cfg.mode === 'simultaneous'} onclick={() => (cfg.mode = 'simultaneous')} title="All axes move in the same step. Coupling between axes is measured.">Together</button>
+          <div class="seg wide modes" role="group" aria-label="Several axes">
+            <button aria-pressed={cfg.mode === 'sequential'} onclick={() => (cfg.mode = 'sequential')}><ModeIcon mode="sequential" />One at a time</button>
+            <button aria-pressed={cfg.mode === 'simultaneous'} onclick={() => (cfg.mode = 'simultaneous')}><ModeIcon mode="simultaneous" />Simultaneous</button>
             {#if pairable}
-              <button aria-pressed={cfg.mode === 'interpolation'} onclick={() => (cfg.mode = 'interpolation')} title="Both axes interpolate circles and diagonals. Contour error and lag per axis measured, lags matched on request.">Circle</button>
+              <button aria-pressed={cfg.mode === 'interpolation'} onclick={() => (cfg.mode = 'interpolation')}><ModeIcon mode="interpolation" />Circle</button>
             {/if}
           </div>
+          <p class="small muted modeline">{MODE_TEXT[together ? 'interpolation' : cfg.mode] ?? ''}</p>
         {/if}
         {#if together}
           <div class="seg wide" role="radiogroup" aria-label="Circle run">
@@ -593,7 +636,8 @@
           </table>
           <ul class="facts">
             <li>{cfg.dryRun ? 'Dry run: nothing written to the drives.' : 'New gains written to the drives, backup first.'}</li>
-            {#each plan.filter((p) => p.vertical) as p}<li><strong>{p.name} is vertical.</strong> Clear the space under the tool.</li>{/each}
+            {#if cfg.mode === 'simultaneous' && plan.length > 1}<li><strong>{plan.map((p) => p.name).join(', ')} move at once: the tool sweeps a box.</strong> The whole box must be clear.</li>{/if}
+            {#each plan.filter((p) => p.vertical) as p}<li><strong>{p.name} is vertical.</strong> Clear the space under the tool.{#if !cfg.dryRun} Each gain write switches the drive off for a moment: the brake holds {p.name}.{/if}</li>{/each}
             {#each plan.filter((p) => p.noLimit) as p}<li><strong>{p.name} has no limit input.</strong> The window is the only protection.</li>{/each}
           </ul>
           <label class="check agree"><input type="checkbox" bind:checked={atMachine} /> At the machine, path clear, E&#8209;stop within reach.</label>
@@ -646,6 +690,8 @@
   .rhead .axes { font-size: 24px; font-weight: 700; }
   .seg.wide { display: flex; }
   .seg.wide > * { flex: 1; justify-content: center; text-align: center; }
+  .seg.modes button { min-height: 44px; gap: 8px; font-size: 15.5px; padding: 0 8px; }
+  .modeline { margin: -4px 0 0; }
   .prof { display: grid; gap: 6px; }
   .prof p { margin: 0; }
   .prof .warn { color: var(--amber); }

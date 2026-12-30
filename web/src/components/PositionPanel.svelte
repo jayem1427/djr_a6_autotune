@@ -12,7 +12,10 @@
   import JogArrow from './JogArrow.svelte';
   import type { AxisState } from '../lib/types';
 
-  let { a, keys = true }: { a: AxisState; /** Arrow keys jog this axis while held. */ keys?: boolean } = $props();
+  let { a, keys = true, jogKeys = true }: {
+    a: AxisState; /** Arrow keys jog this axis while held. */ keys?: boolean;
+    /** The on-screen jog keys. Off on Tune, where every axis has its own in the axes list (issue #20). */ jogKeys?: boolean;
+  } = $props();
 
   const unit = $derived(live.unitOf(a.name));
   const u = $derived(unitLabel(unit));
@@ -100,6 +103,7 @@
   {:else}
     <PositionBar travel={a.travel} {rel} {zeroSet} limits={a.limits} {unit} />
 
+    {#if jogKeys}
     <div class="jogrow">
       <div class="keys">
         {#each [-1, 1] as dir}
@@ -130,6 +134,7 @@
         <span class="small muted num">{speeds[spKey]} {u}/s</span>
       </div>
     </div>
+    {/if}
 
     <div class="zerorow">
       <span class="label">Tuning window</span>

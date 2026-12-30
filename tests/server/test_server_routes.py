@@ -72,7 +72,8 @@ def test_setup_roundtrip_warnings_and_validation():
             out = await h.put("/api/setup", setup)
             assert out["setup"]["axes"][0]["travel_pos"] == 12.0
             assert any(w.startswith("axis X:") and "test move" in w for w in out["warnings"])
-            assert any(w.startswith("axis Y:") and "limit" in w for w in out["warnings"])
+            # no limit input is not a setup warning any more (issue #21): Tune says it before a run
+            assert not any(w.startswith("axis Y:") and "limit" in w for w in out["warnings"])
 
             bad = await h.get("/api/setup")
             bad["axes"][1]["name"] = "X"
@@ -546,4 +547,30 @@ def test_reset_faults_route_on_the_demo():
             await h.post("/api/reset_faults")
             assert h.service._axes["X"].fault is False
             assert (await h.get("/api/status"))["alarms"] == []
+    run(go())
+
+
+def test_apply_changes_route():
+    """Apply changes? (issue #18): the page answers per axis; nothing starts meanwhile."""
+    async def go():
+        async with Harness() as h:
+            await h.connect(arm=["X", "Y"])
+            before = (await h.get("/api/axes/Y/params"))["params"]
+            rid = (await h.post("/api/tune", {"axes": ["X", "Y"]}))["run_id"]
+            st = await h.wait_status(lambda s: not s["tune"]["running"], timeout=30)
+            assert st["apply"]["run_id"] == rid and set(st["apply"]["axes"]) <= {"X", "Y"}
+            await h.post("/api/tune", {"axes": ["X"]}, expect=409)
+            await h.post("/api/tune/apply", {"run_id": rid, "keep": "X"}, expect=400)
+            await h.post("/api/tune/apply", {"keep": []}, expect=400)
+            await h.post("/api/tune/apply", {"run_id": "nope", "keep": []}, expect=404)
+            await h.post("/api/tune/apply", {"run_id": rid, "keep": ["Q"]}, expect=400)
+            keep = [a for a in st["apply"]["axes"] if a == "X"]
+            out = await h.post("/api/tune/apply", {"run_id": rid, "keep": keep})
+            assert all(v == ("applied" if a in keep else "not applied") for a, v in out["axes"].items())
+            assert (await h.get("/api/status"))["apply"] is None
+            if "Y" in st["apply"]["axes"]:
+                assert (await h.get("/api/axes/Y/params"))["params"] == before
+            assert (await h.get(f"/api/runs/{rid}"))["apply"]["axes"] == out["axes"]
+            # the token is needed, like every write
+            await h.post("/api/tune/apply", {"run_id": rid, "keep": []}, expect=403, token=False)
     run(go())

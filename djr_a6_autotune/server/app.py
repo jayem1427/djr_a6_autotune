@@ -984,6 +984,21 @@ async def tune(request):
     return _json({"run_id": run_id})
 
 
+async def tune_apply(request):
+    """Answer "Apply changes?" of a finished run: keep the new gains on the
+    axes listed, write the gains from before the run back on the others."""
+    body = await _body(request)
+    if not isinstance(body, dict) or not isinstance(body.get("run_id"), str):
+        raise BadRequest("run_id missing")
+    keep = body.get("keep", [])
+    if not isinstance(keep, list) or not all(isinstance(k, str) for k in keep):
+        raise BadRequest("keep must be a list of axis names")
+    fn = getattr(_svc(request), "apply_run", None)
+    if fn is None:
+        raise KeyError("this service has no Apply changes step")
+    return _json(await _call(request, fn, body["run_id"], keep))
+
+
 async def tune_cancel(request):
     await _call(request, _svc(request).cancel_tune, urgent=True)
     return _json({"ok": True})
@@ -1299,6 +1314,7 @@ def create_app(
     r.add_get("/api/algorithms", algorithms)
     r.add_post("/api/tune", tune)
     r.add_post("/api/tune/cancel", tune_cancel)
+    r.add_post("/api/tune/apply", tune_apply)
     r.add_get("/api/runs", runs)
     r.add_get("/api/runs/{id}", run_detail)
     r.add_get("/api/runs/{id}/feedback", feedback_list)

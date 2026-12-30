@@ -11,7 +11,7 @@ def test_mark_limits_and_retune_over_http():
         async with Harness() as h:
             await h.connect(arm=["X"])
             run_id = (await h.post("/api/tune", {"axes": ["X"], "options": {"speed_gain_max_hz": 200.0}}))["run_id"]
-            await h.wait_status(lambda s: not s["tune"]["running"], timeout=20)
+            await h.finish_run()
             full = await h.get(f"/api/runs/{run_id}")
             steps = [m["step"] for m in full["measurements"]]
             assert steps == list(range(1, len(steps) + 1))  # no capture files in the demo: counted in order
@@ -50,7 +50,7 @@ def test_mark_limits_and_retune_over_http():
             await h.post("/api/tune", {"axes": ["X"], "parent_run": 5}, expect=400)
             child = (await h.post("/api/tune", {"axes": ["X"],
                                                 "options": limits["options"], "parent_run": run_id}))["run_id"]
-            await h.wait_status(lambda s: not s["tune"]["running"], timeout=20)
+            await h.finish_run()
             assert (await h.get(f"/api/runs/{child}"))["parent_run"] == run_id
             listed = {r["run_id"]: r for r in await h.get("/api/runs")}
             assert listed[child]["parent_run"] == run_id

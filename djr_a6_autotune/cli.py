@@ -4,7 +4,7 @@
     djr_a6_autotune serve [--host H] [--allowed-host NAME] [--port P] [--no-window] [--sim]
     djr_a6_autotune interfaces           list network interfaces the core can open
     djr_a6_autotune scan IFACE           list the drives on an interface
-    djr_a6_autotune tune --sim --axis X [--axis Y] [--simultaneous] [--ceiling HZ] [--dry-run]
+    djr_a6_autotune tune --sim --axis X [--axis Y] [--simultaneous] [--ceiling HZ] [--dry-run] [--apply all|none|X,Y]
     djr_a6_autotune import-linuxcnc PATH [--save]
     djr_a6_autotune bus status|take|give  hand the EtherCAT port over from / back to LinuxCNC
     djr_a6_autotune mcp [--port P]       MCP server on stdio for the app running on this PC
@@ -69,6 +69,9 @@ def _parser() -> argparse.ArgumentParser:
     tune.add_argument("--dry-run", action="store_true",
                       help="measure the baseline only, write nothing")
     tune.add_argument("--sim", action="store_true", help="use the simulated machine")
+    tune.add_argument("--apply", default="all", metavar="all|none|X,Y",
+                      help="Apply changes? at the end: keep the new gains on these axes, "
+                           "write the previous gains back on the others (default: all)")
     tune.add_argument("--option", action="append", default=[], metavar="KEY=VALUE",
                       help="engine option override (repeatable)")
 
@@ -276,6 +279,13 @@ def _cmd_tune(args: argparse.Namespace) -> int:
             for note in summary.get("notes", []):
                 print(f"      note: {note}")
         run_id = finished.get("run_id")
+        pend = service.pending_apply()
+        if pend and pend["run_id"] == run_id:
+            choice = str(args.apply or "all").strip()
+            keep = pend["axes"] if choice == "all" else [] if choice == "none" else [
+                a.strip() for a in choice.split(",") if a.strip()]
+            for name, answer in service.apply_run(run_id, keep)["axes"].items():
+                print(f"apply: {name}  {answer}")
         if run_id:
             print(f"journal and export: {service.get_run(run_id)['files']['dir']}")
         code = 0 if finished.get("status") in ("improved", "margin_limited", "no_change", "dry_run") else 1

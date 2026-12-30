@@ -7,6 +7,7 @@
   import Dialog from '../components/Dialog.svelte';
   import GantryDiagram from '../components/GantryDiagram.svelte';
   import Connect from './Connect.svelte';
+  import { openSim } from '../lib/sim';
   import type { AxisSetup, BusHandover, IniCandidate, LimitInput, MachineSetup } from '../lib/types';
 
   const _props: { arg?: string } = $props();
@@ -173,11 +174,11 @@
     live.loadSetup();
   }
 
-  // "Save and continue": go on to Tune once the save is through, unless it
-  // came back with something to check. Then stay, so the warnings are read.
+  // "Save and open Tune": go on to Tune once the save is through. Warnings do
+  // not hold the user here (issue #21); they stay under their row for later.
   let thenTune = false;
   function onward() {
-    const go = thenTune && live.connected && !sd.warnings.length;
+    const go = thenTune && live.connected;
     thenTune = false;
     if (go) location.hash = '#/tune';
   }
@@ -368,6 +369,35 @@
     try { await api.simPush(pushSlave, d); } catch (e) { pushError = msg(e); }
   }
   // END gantry join
+  // START simulator choice (issue #22): one way into the simulator; the
+  // gantry machine (two motors on one beam) is picked here, inside it.
+  const isSim = $derived(!!live.status?.sim && !live.status?.replay);
+  const onGantry = $derived(!!live.status?.interface?.startsWith('sim://gantry'));
+  let simIfaces = $state<{ std: string; gantry: string }>({ std: '', gantry: '' });
+  $effect(() => {
+    if (!isSim) return;
+    api.interfaces().then((l) => {
+      simIfaces = {
+        std: l.find((i) => i.is_sim && !i.name.startsWith('sim://gantry'))?.name ?? '',
+        gantry: l.find((i) => i.is_sim && i.name.startsWith('sim://gantry'))?.name ?? '',
+      };
+    }).catch(() => {});
+  });
+  let simSwitching = $state('');
+  async function switchSim(gantry: boolean) {
+    const to = gantry ? simIfaces.gantry : simIfaces.std;
+    if (!to || gantry === onGantry) return;
+    busError = '';
+    try {
+      simSwitching = 'Closing simulator';
+      await api.disconnect();
+      simSwitching = gantry ? 'Opening gantry simulator' : 'Opening standard simulator';
+      await openSim(to);
+      sd.warnings = []; sd.savedNote = ''; sd.importNotes = [];
+      await load(true); // that simulator's own saved setup, not this one's edits
+    } catch (e) { busError = msg(e); } finally { simSwitching = ''; }
+  }
+  // END simulator choice
   const fixedGains = $derived(liveAxis?.tunable === false || scanCache.slaves?.find((s) => s.position === axis?.slave)?.tunable === false);
 </script>
 
@@ -378,7 +408,15 @@
 <div class="page machine">
   <div class="page-head">
     <h1>Machine</h1>
-    <span class="bus-line" class:num={!live.status?.sim}>{#if live.status?.sim && !live.status?.replay}{live.status.interface?.startsWith('sim://gantry') ? 'Simulator, gantry machine' : 'Simulator, standard machine'}{:else}{live.status?.interface}{#if live.status?.replay}, replay{/if}{/if}</span>
+    {#if isSim && simIfaces.gantry}
+      <span class="seg simpick" role="group" aria-label="Simulated machine">
+        <button aria-pressed={!onGantry} onclick={() => switchSim(false)} disabled={!!simSwitching || live.tuning} title={sd.dirty ? 'Unsaved changes are dropped' : 'One motor per axis'}>Standard</button>
+        <button aria-pressed={onGantry} onclick={() => switchSim(true)} disabled={!!simSwitching || live.tuning} title="Drives 0 and 1 drive the two ends of one beam">Gantry</button>
+      </span>
+      {#if simSwitching}<span class="small muted">{simSwitching}</span>{/if}
+    {:else}
+      <span class="bus-line" class:num={!live.status?.sim}>{#if isSim}Simulator{:else}{live.status?.interface}{#if live.status?.replay}, replay{/if}{/if}</span>
+    {/if}
     <span class="spacer"></span>
     {#if sd.dirty}
       <span class="tag warn">{needsReconnect ? 'Unsaved, reconnect required' : 'Unsaved'}</span>
@@ -621,7 +659,7 @@
           {busWorking === 'give' ? 'Handing back…' : 'Hand drives back to LinuxCNC'}
         </button>
       {/if}
-      <button class="btn sm" onclick={disconnect} disabled={!!busWorking || live.tuning} title="Switches every drive off and closes the interface">Disconnect</button>
+      <button class="btn sm" onclick={disconnect} disabled={!!busWorking || live.tuning} title="Switches every drive off and closes the interface">{isSim ? 'Exit simulator' : 'Disconnect'}</button>
     </div>
     {#if live.status?.sim && !live.status?.replay && !live.status?.demo}
       <div class="simpush">
@@ -773,6 +811,7 @@
   .page-head { align-items: center; }
   .page-head h1 { white-space: nowrap; }
   .page-head a.btn { text-decoration: none; }
+  .simpick button { min-height: 28px; font-size: 14px; }
   .bus-line { font-size: 13.5px; color: var(--ink-3); white-space: nowrap; }
   .saved { font-size: 15px; color: var(--green); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .saved.warn { color: var(--amber); }

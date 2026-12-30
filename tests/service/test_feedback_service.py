@@ -13,6 +13,8 @@ def _tuned(h, axis="X", **req):
     h.svc.arm(axis)
     run_id = h.svc.start_tune(TuneRequest(axes=[axis], **req))
     assert h.svc.wait_tune(60.0)
+    if h.svc.pending_apply():  # Apply changes? (issue #18): keep the new gains
+        h.svc.apply_run(run_id, [axis])
     return run_id
 
 

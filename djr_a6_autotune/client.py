@@ -155,6 +155,10 @@ def run_head(run: Dict[str, Any]) -> Dict[str, Any]:
             before, after = _side(s.get("before")), _side(s.get("after"))
             result[axis] = {"status": s.get("status"), "error_rms_before": before["error_rms"], "error_rms_after": after["error_rms"]}
     out["result"] = result
+    applied = run.get("apply")
+    if isinstance(applied, dict) and applied.get("axes"):
+        # Apply changes? (issue #18): what the person chose per axis, or "pending".
+        out["apply"] = {"state": applied.get("state"), "axes": dict(applied["axes"])}
     return out
 
 
@@ -221,6 +225,9 @@ class Tools:
             "axes": [{"name": a.get("name"), "unit": a.get("unit"), "armed": bool(a.get("armed")),
                       "fault": bool(a.get("fault")), "tunable": a.get("tunable") is not False} for a in st.get("axes") or []],
             "run": {"run_id": tune.get("run_id"), "axis": tune.get("axis"), "phase": tune.get("phase")} if tune.get("running") else None,
+            # A finished run whose new gains wait for Apply changes in the app (issue #18).
+            "apply": {"run_id": st["apply"].get("run_id"), "axes": list(st["apply"].get("axes") or [])}
+            if isinstance(st.get("apply"), dict) else None,
         }
 
     def list_runs(self, limit: int = 20, axis: Optional[str] = None) -> Dict[str, Any]:

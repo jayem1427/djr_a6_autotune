@@ -34,13 +34,19 @@ async function position(page, axis, hold = 0) {
   const arm = page.getByRole('button', { name: `Arm ${axis}`, exact: true });
   if (await arm.count()) { await arm.click(); await sleep(900); }
   if (hold) {
-    await page.getByRole('group', { name: `${axis} jog mode` }).getByRole('button', { name: 'Hold', exact: true }).click();
+    await page.getByRole('group', { name: 'Jog mode, every axis' }).getByRole('button', { name: 'Hold', exact: true }).click();
     const b = await page.getByRole('button', { name: `Hold to jog ${axis} positive` }).boundingBox();
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     await page.mouse.down(); await sleep(hold * 100); await page.mouse.up(); await sleep(600);
   }
   await page.getByRole('button', { name: 'Set zero here' }).click();
   await sleep(500);
+}
+
+// Apply changes? at the end of a run that wrote gains (issue #18): keep them all.
+async function answerApply(page) {
+  const b = page.getByRole('button', { name: /^(Apply to|Put previous gains back)/ });
+  if (await b.count()) { await b.first().click(); await sleep(600); }
 }
 
 // Shots the replay pass owns. The simulator pass still walks these screens, to reach the later ones.
@@ -101,17 +107,18 @@ async function main() {
       await shot('01b-machine-bus');
       await page.locator('summary', { hasText: 'Machine and bus' }).click();
 
-      // 2. The simulator, connected
+      // 2. The simulator, connected: one plain way in, the SIMULATOR ribbon while it is open
       await click('Disconnect');
       await click('New scan');
-      await click(/Standard machine/);
+      await shot('00b-start-after-disconnect');
+      await click('Try the simulator');
       await page.getByRole('heading', { name: 'Machine' }).waitFor();
       await sleep(600);
-
-      // 3. Machine: saved, with the warnings the demo setup gives
-      await click('Save and open Tune');
-      await page.getByText(/\d warnings?/).first().waitFor();
       await shot('03-setup');
+
+      // 3. Machine: Save and open Tune goes on to Tune (no warnings to read first, issue #21)
+      await click('Save and open Tune');
+      await page.getByRole('heading', { name: 'Tune' }).waitFor();
       await go('setup');
       await page.getByRole('heading', { name: 'Machine' }).waitFor();
       // one axis open with everything else: limit switches, speeds, test move
@@ -200,6 +207,11 @@ async function main() {
       await page.getByText(/^Run (complete|ended)/).waitFor({ timeout: 120000 });
       await sleep(500);
       await shot('11-tune-finished');
+      // Apply changes? with Y unticked: the previous gains go back on Y
+      const yTick = page.getByRole('group', { name: 'Drives to apply the new gains to' }).getByRole('checkbox').nth(1);
+      if (await yTick.count()) { await yTick.uncheck(); await shot('11a-tune-apply-choice'); await yTick.check(); }
+      await answerApply(page);
+      await shot('11d-tune-applied');
 
       // 7b. Compare: the old gains against the new ones, back to back
       await page.getByRole('link', { name: 'Compare with previous' }).click();
@@ -230,9 +242,27 @@ async function main() {
       await sleep(600);
       await shot('16-engines-result');
 
+      // 7d. Circle: X and Y together, live following error of each beside the polar plot (issue #17)
+      await go('tune');
+      if (await page.getByRole('button', { name: 'New run' }).count()) await click('New run');
+      await page.getByRole('button', { name: 'Circle' }).click().catch(() => {});
+      await page.getByText('Match lags').click().catch(() => {});
+      await sleep(800);
+      await shot('18a-circle-setup');
+      await page.getByText('At the machine').click();
+      await click('Start run');
+      await page.locator('.errs canvas').waitFor({ timeout: 20000 });
+      await sleep(6000);
+      await shot('18b-circle-running');
+      await page.getByText(/^Run (complete|ended)/).waitFor({ timeout: 180000 });
+      await sleep(600);
+      await shot('18c-circle-finished');
+      await answerApply(page);
+      await click('New run');
+
       // 8. Runs
       await go('runs');
-      await page.getByText('Measurements').waitFor();
+      await page.getByRole('heading', { name: 'History' }).waitFor();
       await sleep(500);
       await shot('12-runs');
 
@@ -302,6 +332,7 @@ async function replayPass(browser, base, vp) {
   await shot('11-tune-finished');
   await page.locator('summary', { hasText: 'Gains and measurements' }).click();
   await shot('11b-tune-finished-details');
+  await answerApply(page);
   await click('New run');
 
   // Z on its own: the run whose result was later undone by ear
@@ -315,6 +346,7 @@ async function replayPass(browser, base, vp) {
   await click('Start run');
   await finished();
   await shot('11c-tune-finished-z');
+  await answerApply(page);
   await click('New run');
 
   // History: the runs just replayed, then the recorded ones as they were filed
@@ -345,7 +377,7 @@ async function appPass(browser, base, vp) {
   const page = await ctx.newPage();
   if (ONLY && !'17-fast-capture'.includes(ONLY)) return ctx.close();
   await page.goto(base + '/');
-  await page.getByRole('button', { name: /Standard machine|Scan for drives/ }).last().click();
+  await page.getByRole('button', { name: /Try the simulator|Scan for drives/ }).last().click();
   await page.waitForURL(/#\/(setup|tune)/);
   await page.goto(`${base}/#/params`);
   await page.locator('summary', { hasText: 'Developer tools' }).click();

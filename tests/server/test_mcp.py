@@ -67,7 +67,7 @@ def test_read_mark_propose_and_wait_for_the_person():
                 assert (await _use(c, "status"))["connected"] is False
                 await h.connect(arm=["X"])
                 rid = (await h.post("/api/tune", {"axes": ["X"], "options": {"speed_gain_max_hz": 200.0}}))["run_id"]
-                await h.wait_status(lambda s: not s["tune"]["running"], timeout=20)
+                await h.finish_run()
 
                 assert [a["name"] for a in (await _use(c, "status"))["axes"] if a["armed"]] == ["X"]
                 head = (await _use(c, "list_runs", limit=1))["runs"]
@@ -109,7 +109,7 @@ def test_read_mark_propose_and_wait_for_the_person():
                 assert got["status"] == "accepted" and got["new_run_id"]
                 assert "in progress" in await _use(c, "mark_step", ok=False, run_id=got["new_run_id"], axis="X", step=1) \
                     or not (await h.get("/api/status"))["tune"]["running"]
-                await h.wait_status(lambda s: not s["tune"]["running"], timeout=20)
+                await h.finish_run()
                 assert (await _use(c, "remove_mark", run_id=rid, axis="X", step=raised))["marks"] == []
 
                 p = await _use(c, "propose_restore", axis="X", backup_id=backup)

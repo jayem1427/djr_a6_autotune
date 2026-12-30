@@ -6,6 +6,7 @@
   import Readouts from './components/Readouts.svelte';
   import Dialog from './components/Dialog.svelte';
   import { api, msg } from './lib/api';
+  import { exitSim } from './lib/sim';
   import type { BusHandover } from './lib/types';
   import Setup from './screens/Setup.svelte';
   import Jog from './screens/Jog.svelte';
@@ -105,6 +106,13 @@
   let chip = $state<HTMLDetailsElement | null>(null);
   window.addEventListener('click', (e) => { if (chip?.open && !chip.contains(e.target as Node)) chip.open = false; });
 
+  let leaving = $state(false);
+  let simError = $state('');
+  async function leaveSim() {
+    leaving = true; simError = '';
+    try { await exitSim(); location.hash = '#/setup'; } catch (e) { simError = msg(e); } finally { leaving = false; }
+  }
+
   $effect(() => { document.title = `${current.label} | DJR A6 Autotune`; });
 </script>
 
@@ -141,7 +149,7 @@
             <span class="lamp green" class:on={bus.in_op && bus.wkc_ok}></span>
             <span>{driveCount} {driveCount === 1 ? 'drive' : 'drives'}</span>
             {#if live.status?.replay}<span class="tag" title="Runs recorded on a mill. No motion.">replay</span>
-            {:else if live.status?.sim}<span class="tag" title="Simulated drives. No motion.">simulator</span>{/if}
+{/if}
             {#if !bus.in_op}<span class="tag bad">offline</span>{/if}
             {#if bus.realtime === false}<span class="tag warn" title="Cycle loop without real-time scheduling. Timing not guaranteed.">not real-time</span>{/if}
             {#if jit !== 'ok'}<span class="tag {jit}" title={jit === 'warn' ? 'Worst cycle late by more than 25 % of the cycle time' : 'Worst cycle late by more than 50 % of the cycle time: cycles missed'}>timing {trim(bus.jitter_us_max, 0)} &micro;s</span>{/if}
@@ -178,6 +186,17 @@
   </div>
   <!-- END test-branch banner -->
 
+  {#if live.connected && live.status?.sim && !live.status?.replay}
+    <!-- START simulator ribbon (issue #22): there for as long as a simulator is open -->
+    <div class="simband" role="status">
+      <strong>SIMULATOR</strong>
+      <span>Simulated drives. No machine moves.</span>
+      {#if simError}<span class="err">{simError}</span>{/if}
+      <span class="spacer"></span>
+      <button class="btn sm" onclick={leaveSim} disabled={leaving || live.tuning}>{leaving ? 'Closing…' : 'Exit simulator'}</button>
+    </div>
+    <!-- END simulator ribbon -->
+  {/if}
   {#if !live.wsUp && live.everUp}
     <div class="banner warn" role="status">
       <strong>Server connection lost.</strong>
@@ -386,6 +405,16 @@
   .stop.idle { background: var(--stop-deep); }
   .stop.idle:hover { background: #7d150d; }
 
+  .simband {
+    flex: none; display: flex; align-items: center; gap: 18px; min-height: 46px; padding: 4px 16px 4px 0;
+    background: var(--blue); color: #fff; font-size: 16px;
+  }
+  .simband strong {
+    align-self: stretch; display: flex; align-items: center; padding: 0 22px 0 52px; font-size: 26px; font-weight: 700; letter-spacing: 0.22em;
+    background: repeating-linear-gradient(135deg, rgb(255 255 255 / 0.16) 0 9px, transparent 9px 18px) left / 36px 100% no-repeat, var(--blue-deep);
+  }
+  .simband .spacer { flex: 1; }
+  .simband .err { font-weight: 600; color: #ffd9d4; }
   .banner { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 24px; font-size: 16px; }
   .banner .spacer { flex: 1; }
   .banner.stopped { background: var(--stop); color: #fff; position: relative; padding-left: 52px; min-height: 52px; }

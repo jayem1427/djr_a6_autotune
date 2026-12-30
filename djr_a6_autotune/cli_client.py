@@ -234,6 +234,8 @@ def _t_status(d: Dict[str, Any]) -> str:
         ("bus", ("connected, simulated" if d["simulated"] else "connected, real drives") if d["connected"] else "not connected"),
         ("stop", f"latched: {d['stop_reason']}" if d["stop_latched"] else "clear"),
         ("run", f"{run['run_id']}  axis {run.get('axis') or DASH}  {run.get('phase') or ''}".rstrip() if run else "none"),
+        *([("apply", f"run {d['apply']['run_id']}: new gains on {', '.join(d['apply']['axes'])} not applied yet (answer in the app)")]
+          if d.get("apply") else []),
     ])
     if not d["axes"]:
         return head
@@ -273,6 +275,8 @@ def _t_run(d: Dict[str, Any]) -> str:
         pairs.append(("dry run", "yes"))
     if d.get("parent_run"):
         pairs.append(("re-tune of", d["parent_run"]))
+    if d.get("apply"):
+        pairs.append(("apply", ", ".join(f"{a} {v}" for a, v in d["apply"]["axes"].items())))
     out = [_kv(pairs)]
     for axis, ba in (d.get("before_after") or {}).items():
         b, a = ba["before"], ba["after"]

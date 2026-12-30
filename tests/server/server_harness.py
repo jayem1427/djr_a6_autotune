@@ -63,6 +63,15 @@ class Harness:
         for axis in arm:
             await self.post(f"/api/axes/{axis}/arm")
 
+    async def finish_run(self, keep=None, timeout=20):
+        """Wait for the run to end and answer Apply changes? (issue #18): keep
+        the new gains on every axis, or only on ``keep``."""
+        st = await self.wait_status(lambda s: not s["tune"]["running"], timeout=timeout)
+        if st.get("apply"):
+            await self.post("/api/tune/apply", {"run_id": st["apply"]["run_id"],
+                                                "keep": st["apply"]["axes"] if keep is None else keep})
+        return st
+
     async def wait_status(self, pred, timeout=5.0):
         loop = asyncio.get_running_loop()
         end = loop.time() + timeout

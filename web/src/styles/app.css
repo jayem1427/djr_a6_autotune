@@ -139,6 +139,10 @@ input[type='number'].input::-webkit-inner-spin-button, input[type='number'].inpu
 .seg input { position: absolute; opacity: 0; pointer-events: none; }
 .seg label:has(input:focus-visible) { box-shadow: var(--focus); }
 
+/* A Back key: the way to the previous step, same look everywhere (issue #21). */
+.btn.back { gap: 6px; padding-left: 10px; text-decoration: none; }
+.btn.back::before { content: ''; width: 7px; height: 7px; border-left: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); margin-right: 1px; }
+
 /* ---------- page furniture ---------- */
 .page { height: 100%; overflow: auto; padding: 18px 24px 28px; }
 .page-head { display: flex; align-items: baseline; gap: 16px; margin-bottom: 14px; }

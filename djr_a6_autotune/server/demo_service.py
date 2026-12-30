@@ -402,6 +402,7 @@ class DemoService:
         self._run_backups: Dict[str, str] = {}
         self._runs: List[Dict[str, Any]] = []
         self._tune = {"running": False, "run_id": "", "phase": "", "axis": ""}
+        self._apply: Optional[Dict[str, Any]] = None  # Apply changes? (issue #18), as in service.py
         self._tune_thread: Optional[threading.Thread] = None
         self._cancel = threading.Event()
         self._live_held: Dict[str, Dict[str, float]] = {}  # axis -> gain -> ceiling from marks during the run
@@ -532,6 +533,9 @@ class DemoService:
 
     def disconnect(self) -> None:
         self.cancel_tune()
+        if self._apply and self._connected:
+            self._answer_apply(self._apply, set(), "disconnect")
+        self._apply = None
         with self._lock:
             was = self._connected
             self._connected = False
@@ -584,6 +588,7 @@ class DemoService:
                 "axes": axes,
                 "alarms": [],  # the demo has no drive alarms with codes
                 "tune": dict(self._tune),
+                "apply": self._apply_view(),
             }
 
     # -- setup -------------------------------------------------------------
@@ -616,10 +621,6 @@ class DemoService:
                     f"axis {a.name}: tuning window +{a.travel_pos:g} {a.unit} is shorter than the test move "
                     f"{stroke:g} {a.unit}: the move is shortened to fit"
                 )
-            if not a.limit_inputs:
-                warnings.append(f"axis {a.name}: no limit inputs: nothing stops a jog at the end stops. A run stays inside its tuning window")
-            if a.vertical and a.travel_neg > 5:
-                warnings.append(f"{a.name}: vertical axis with {a.travel_neg:g} {a.unit} of downward travel. Check the clearance below the tool.")
             if a.ferr_trip > (1.0 if a.unit == "mm" else 5.0):
                 warnings.append(f"{a.name}: following error trip {a.ferr_trip:g} {a.unit} is wide. The drive's own window (0x6065) also applies.")
             if a.unit == "mm" and a.max_vel > 600:
@@ -1095,7 +1096,71 @@ class DemoService:
             self._params[axis] = dict(found["params"])
             params = dict(self._params[axis])
         self._log("info", line(axis, "backup restored", f"drive {self._axes[axis].setup.slave}", backup_id))
+        pending = self._apply
+        if pending and axis in pending["axes"] and not getattr(self, "_answering", False):
+            rest = {n: b for n, b in pending["axes"].items() if n != axis}
+            self._apply = {"run_id": pending["run_id"], "axes": rest} if rest else None
+            self._note_apply(pending["run_id"], {axis: f"not applied, backup {backup_id} restored"}, bool(rest))
         return {"params": params, "backup_id": bid}
+
+    # -- Apply changes? (issue #18) -----------------------------------------
+
+    def _apply_view(self) -> Optional[Dict[str, Any]]:
+        p = self._apply
+        if not p:
+            return None
+        vertical = [a.name for a in self._setup.axes if a.name in p["axes"] and a.vertical]
+        return {"run_id": p["run_id"], "axes": sorted(p["axes"]), "vertical": vertical}
+
+    def pending_apply(self) -> Optional[Dict[str, Any]]:
+        return self._apply_view()
+
+    def _offer_apply(self, run: Dict[str, Any], offer: Dict[str, str]) -> None:
+        if offer:
+            run["apply"] = {"state": "pending", "axes": {n: "pending" for n in offer}, "backups": dict(offer)}
+            self._apply = {"run_id": run["run_id"], "axes": dict(offer)}
+
+    def apply_run(self, run_id: str, keep: List[str]) -> Dict[str, Any]:
+        p = self._apply
+        if not p or p["run_id"] != run_id:
+            raise KeyError(f"run {run_id!r} has no changes waiting to be applied")
+        unknown = sorted(set(keep) - set(p["axes"]))
+        if unknown:
+            raise ValueError(f"not in run {run_id}: {', '.join(unknown)}")
+        if self._tune["running"]:
+            raise RuntimeError("A tune run is in progress")
+        return {"run_id": run_id, "axes": self._answer_apply(p, set(keep), "applied"), "pending": self._apply_view()}
+
+    def _answer_apply(self, p: Dict[str, Any], keep: set, how: str) -> Dict[str, str]:
+        answers: Dict[str, str] = {}
+        self._answering = True
+        try:
+            for name, backup in p["axes"].items():
+                if name in keep:
+                    answers[name] = "applied"
+                    self._log("info", line(name, "apply", "new gains kept", f"run {p['run_id']}"))
+                    continue
+                try:
+                    self.restore_backup(name, backup)
+                    answers[name] = "not applied"
+                    self._log("info", line(name, "apply", "previous gains written back", f"backup {backup}"))
+                except Exception as exc:  # noqa: BLE001
+                    answers[name] = f"write-back failed: {exc}"
+        finally:
+            self._answering = False
+        self._apply = None
+        self._note_apply(p["run_id"], answers, False, how)
+        self._emit({"type": "tune.apply", "run_id": p["run_id"], "axes": answers})
+        return answers
+
+    def _note_apply(self, run_id: str, answers: Dict[str, str], open_: bool, how: str = "applied") -> None:
+        with self._lock:
+            for r in self._runs:
+                if r["run_id"] == run_id:
+                    entry = r.setdefault("apply", {"axes": {}})
+                    entry.setdefault("axes", {}).update(answers)
+                    entry["state"] = "pending" if open_ else how
+                    entry["answered"] = datetime.now().replace(microsecond=0).isoformat()
 
     # -- tuning ------------------------------------------------------------
 
@@ -1127,6 +1192,9 @@ class DemoService:
                 raise RuntimeError("Not connected to a bus")
             if self._tune["running"]:
                 raise RuntimeError("A tune run is already in progress")
+            if self._apply:
+                raise RuntimeError(f"run {self._apply['run_id']}: answer Apply changes first "
+                                   f"(new gains on {', '.join(self._apply['axes'])} not applied yet)")
             if self._stop_latched:
                 raise RuntimeError(f"Stop is latched ({self._stop_reason}). Clear it first.")
             if req.parent_run and not any(r["run_id"] == req.parent_run for r in self._runs):
@@ -1346,8 +1414,9 @@ class DemoService:
         }
         with self._lock:
             self._tune = {"running": False, "run_id": "", "phase": "", "axis": ""}
+            self._offer_apply(run, dict(backups) if matching and status == "improved" else {})
             self._runs.append(run)
-        finished = {"type": "tune.finished", "status": status, "summary": summary}
+        finished = {"type": "tune.finished", "status": status, "summary": summary, "apply": sorted((run.get("apply") or {}).get("backups", {}))}
         if error:
             finished["error"] = error
         emit(finished)
@@ -1866,6 +1935,11 @@ class DemoService:
             with self._lock:
                 for ax in self._axes.values():
                     ax.stroke_until = 0.0
+                if not req.dry_run:
+                    self._offer_apply(run, {
+                        n: v["backup_before"] for n, v in summary.items()
+                        if v.get("status") in ("improved", "margin_limited") and v.get("backup_before")})
+                    finished["apply"] = sorted((run.get("apply") or {}).get("backups", {}))
                 for i, r in enumerate(self._runs):
                     if r["run_id"] == run_id:  # the live entry, with any marks made on it
                         run["feedback"] = r.get("feedback") or []

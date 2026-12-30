@@ -133,11 +133,12 @@
     } finally { scanning = false; looking = ''; }
   }
 
-  // The gantry simulator: drives 0 and 1 are the two ends of one beam.
-  const gantrySim = $derived(interfaces.find((i) => i.is_sim && i.name.startsWith('sim://gantry')));
-  async function useSim(name?: string) {
-    if (!sim) return;
-    selected = name ?? sim.name;
+  // The plain simulator. The gantry one (two motors on one beam) is a choice
+  // inside it, on the Machine page, not a second way in (issue #22).
+  async function useSim() {
+    const std = interfaces.find((i) => i.is_sim && !i.name.startsWith('sim://gantry')) ?? sim;
+    if (!std) return;
+    selected = std.name;
     await scan();
     await connectFound();
   }
@@ -235,24 +236,11 @@
       {#if givenBack && handover?.holder !== 'free'}
         <p class="note ok left">Bus released to LinuxCNC's EtherCAT master. Home all axes in LinuxCNC: positions are not valid until homed.</p>
       {/if}
-      {#if sim}
-        <section class="sims" aria-label="Simulator">
-          <h2>Simulator <span class="muted">no hardware, own saved setup</span></h2>
-          <div class="simrow">
-            <button class="simkey" onclick={() => useSim()} disabled={scanning}>
-              <svg viewBox="0 0 96 40" aria-hidden="true"><path d="M10 20 H86" /><rect x="40" y="11" width="22" height="18" /><rect class="m" x="2" y="13" width="14" height="14" /></svg>
-              <strong>Standard machine</strong>
-              <span>One motor per axis. 4 axes.</span>
-            </button>
-            {#if gantrySim}
-              <button class="simkey" onclick={() => useSim(gantrySim.name)} disabled={scanning}>
-                <svg viewBox="0 0 96 40" aria-hidden="true"><path d="M10 7 H86 M10 33 H86" /><rect x="44" y="3" width="12" height="34" /><rect class="m" x="2" y="1" width="12" height="12" /><rect class="m" x="2" y="27" width="12" height="12" /></svg>
-                <strong>Gantry machine</strong>
-                <span>Two motors, one beam. Joined into one axis on the next page.</span>
-              </button>
-            {/if}
-          </div>
-        </section>
+      {#if sim && !blocked}
+        <p class="trysim">
+          <button class="link" onclick={() => useSim()} disabled={scanning || working}>Try the simulator</button>
+          <span class="muted small">No drives needed. Nothing moves.</span>
+        </p>
       {/if}
       {#if shared && handover?.holder === 'free' && handover?.installed}
         <button class="link" onclick={giveBus} disabled={!!handing || scanning}>
@@ -334,7 +322,7 @@
             {handing === 'give' ? 'Handing back…' : 'Hand drives back to LinuxCNC'}
           </button>
         {/if}
-        <button class="btn" onclick={disconnect} disabled={working || live.tuning} title="Switches every drive off and closes the interface">Disconnect</button>
+        <button class="btn" onclick={disconnect} disabled={working || live.tuning} title="Switches every drive off and closes the interface">{live.status?.sim && !live.status?.replay ? 'Exit simulator' : 'Disconnect'}</button>
         {#if setUp}
           <a class="btn" href="#/setup">Set up</a>
           <a class="btn primary big" href="#/tune">Open Tune</a>
@@ -429,20 +417,7 @@
   .art rect:first-child { fill: var(--ink); }
   .art text { fill: #fff; stroke: none; font: 600 15px var(--sans); }
   .center { justify-content: center; }
-  .sims { width: 100%; margin-top: 10px; border-top: 1px solid var(--rule); padding-top: 12px; }
-  .sims h2 { margin-bottom: 8px; }
-  .sims h2 span { font-weight: 400; font-size: 14.5px; margin-left: 6px; }
-  .simrow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .simkey {
-    display: grid; justify-items: center; align-content: start; gap: 3px; padding: 12px 14px; cursor: pointer; font: inherit; color: var(--ink);
-    border: 1px solid var(--edge); border-radius: var(--r); background: var(--well);
-  }
-  .simkey:hover:not(:disabled) { background: #fff; border-color: var(--ink-3); }
-  .simkey:disabled { opacity: 0.5; cursor: default; }
-  .simkey svg { width: 96px; height: 40px; fill: var(--well); stroke: var(--ink-2); stroke-width: 1.5; margin-bottom: 4px; }
-  .simkey svg .m { fill: var(--blue); stroke: var(--blue-deep); }
-  .simkey strong { font-size: 17px; font-weight: 600; }
-  .simkey span { font-size: 14.5px; color: var(--ink-2); line-height: 1.3; }
+  .trysim { display: flex; align-items: baseline; gap: 8px; margin-top: 2px; }
   .left { text-align: left; width: 100%; }
   .link { border: 0; background: none; padding: 2px 4px; color: var(--blue); cursor: pointer; font: inherit; font-size: 16px; text-decoration: underline; text-underline-offset: 3px; }
   .link:disabled { opacity: 0.5; cursor: default; }

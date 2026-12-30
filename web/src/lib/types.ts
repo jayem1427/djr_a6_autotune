@@ -90,6 +90,8 @@ export interface StateEvent {
   bus: BusState; axes: AxisState[]; alarms?: DriveAlarm[];
   moved_together?: MovedTogether[]; // drives turned together by hand: a gantry beam (gang_detect.py)
   tune: { running: boolean; run_id: string; phase: string; axis: string };
+  /** A finished run whose new gains wait for "Apply changes?" (issue #18). The new gains are on the drives meanwhile. */
+  apply?: { run_id: string; axes: string[]; vertical: string[] } | null;
   fast_capture?: { axis: string; cycle_us: number } | null;
 }
 

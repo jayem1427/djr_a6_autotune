@@ -40,6 +40,13 @@ def test_every_command_in_text_and_json(capsys):
 
             text = (await _cli(capsys, "status", *p)).out
             assert "connected, simulated" in text and "armed" in text
+            # Apply changes? is answered in the app; the CLI shows it is open (issue #18)
+            st = await _json(capsys, "status", *p)
+            assert st["apply"], "the demo run improves X"
+            if st["apply"]:
+                assert st["apply"]["run_id"] == rid and "not applied yet" in text
+                assert (await _json(capsys, "runs", "show", rid, *p))["apply"]["state"] == "pending"
+            await h.finish_run()
             runs = await _json(capsys, "runs", "list", "--axis", "X", "--limit", "1", *p)
             assert runs["runs"][0]["run_id"] == rid and runs["total"] >= 1
             assert (await _json(capsys, "runs", "list", "--axis", "Q", *p))["runs"] == []
@@ -102,7 +109,7 @@ def test_every_command_in_text_and_json(capsys):
             await h.post(f"/api/proposals/{prop['id']}/accept", {"at_machine": True})  # the page, not the CLI
             got = await _json(capsys, "proposal", prop["id"], *p)
             assert got["status"] == "accepted" and got["new_run_id"]
-            await h.wait_status(lambda s: not s["tune"]["running"], timeout=20)
+            await h.finish_run()
             assert (await h.get(f"/api/runs/{got['new_run_id']}"))["proposed_by"] == "cli"
             assert (await _json(capsys, "marks", "rm", rid, "X", str(raised), *p))["marks"] == []
 

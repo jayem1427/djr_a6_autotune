@@ -449,7 +449,8 @@ def test_setup_round_trip_and_persistence(tmp_path):
     a = AutotuneService(bus_factory=lambda: FakeBus(), home=home)
     assert a.get_setup().axes == []
     warnings = a.put_setup(setup)
-    assert any("no limit inputs" in w for w in warnings)
+    # advice the Tune screen gives at the right moment is not a setup warning (issue #21)
+    assert not any("no limit inputs" in w or "vertical" in w for w in warnings)
     b = AutotuneService(bus_factory=lambda: FakeBus(), home=home)
     assert b.setup_for(setup.interface) == setup
     # a simulator's setup has its own file; the real machine's goes to setup.json

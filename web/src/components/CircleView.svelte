@@ -5,6 +5,8 @@
   // under Details. Used live on the Tune run screen and from History.
   import BallbarPlot from './BallbarPlot.svelte';
   import ContourView from './ContourView.svelte';
+  import CircleScope from './CircleScope.svelte';
+  import { live } from '../lib/live.svelte';
   import { num } from '../lib/fmt';
   import type { ContourReport, ContourResult, MatchResult } from '../lib/types';
 
@@ -133,6 +135,17 @@
       </div>
     </div>
 
+    <section class="errs" aria-label="Following error per axis">
+      <div class="eh"><strong>Following error, {axes.join(' and ')}</strong><span class="small muted">{running ? 'live' : view.now.length ? `the ${view.now.length === 2 ? 'two circles' : 'circle'} on the plot` : ''}</span></div>
+      <div class="screen glass scope">
+        {#if running}
+          <CircleScope {axes} errUnit="µm" liveBufs={() => axes.map((a) => live.scope[a])} />
+        {:else}
+          <CircleScope {axes} errUnit="µm" moves={view.now} />
+        {/if}
+      </div>
+    </section>
+
     {#if changes.length}
       {#if match && (match.status === 'failed' || match.status === 'cancelled')}
         <p class="small muted">Written during the run, then put back: {match.restored ?? 'starting gains written back'}.</p>
@@ -173,6 +186,7 @@
       </div>
     {/if}
 
+
     <details class="more">
       <summary>All moves: diagonals and circles per feed</summary>
       <ContourView results={results.filter((r) => phaseOf(r) !== 'match')} report={after ?? report} {axes} {unit} />
@@ -212,6 +226,10 @@
   .kept .mark { color: var(--green); }
   .res { color: var(--ink-2); }
   .why { color: var(--ink-3); font-size: 13.5px; }
+  .errs { display: grid; gap: 4px; }
+  .eh { display: flex; align-items: baseline; gap: 10px; }
+  .eh strong { font-size: 15px; font-weight: 600; }
+  .glass.scope { aspect-ratio: auto; height: clamp(170px, 26vh, 260px); min-height: 0; padding: 0; }
   .said { display: grid; gap: 6px; }
   .said p { font-size: 15px; }
   .more summary { cursor: pointer; font-weight: 600; color: var(--blue); padding: 4px 0; }

@@ -14,7 +14,7 @@ async def _marked(h):
     """A finished run on X with its last raised speed step marked."""
     await h.connect(arm=["X"])
     rid = (await h.post("/api/tune", {"axes": ["X"], "options": {"speed_gain_max_hz": 200.0}}))["run_id"]
-    await h.wait_status(lambda s: not s["tune"]["running"], timeout=20)
+    await h.finish_run()
     ms = (await h.get(f"/api/runs/{rid}"))["measurements"]
     step = [m["step"] for i, m in enumerate(ms) if i and m["gains"]["speed_gain_hz"] > ms[i - 1]["gains"]["speed_gain_hz"]][-1]
     out = await h.post(f"/api/runs/{rid}/feedback", {"axis": "X", "step": step}, token=False, headers=MCP)
@@ -51,7 +51,7 @@ def test_a_proposal_moves_nothing_and_only_the_page_can_start_it():
 
             done = await h.post(url, {"at_machine": True})
             assert done["status"] == "accepted" and done["new_run_id"]
-            await h.wait_status(lambda s: not s["tune"]["running"], timeout=20)
+            await h.finish_run()
             child = await h.get(f"/api/runs/{done['new_run_id']}")
             assert child["parent_run"] == rid and child["proposed_by"] == "mcp"
             assert child["request"]["options"] == p["limits"]["options"]
@@ -209,7 +209,7 @@ def test_a_run_in_progress_is_marked_only_from_the_page():
                 assert "in progress" in (await h.post(f"/api/runs/{rid}/feedback", mark, expect=409, **kw))["error"]
             assert (await _propose(h, {"kind": "retune", "axis": "X", "run_id": rid}, expect=409))["error"] == "a run is in progress"
             assert (await h.post(f"/api/runs/{rid}/feedback", mark))["marks"][0]["source"] == "ui"
-            await h.wait_status(lambda s: not s["tune"]["running"], timeout=20)
+            await h.finish_run()
             done = await h.get(f"/api/runs/{rid}")
             assert done["feedback"][0]["step"] == step  # kept when the run ends
             assert done["summary"]["X"]["after"]["gains"]["speed_gain_hz"] <= ceiling + 1e-6

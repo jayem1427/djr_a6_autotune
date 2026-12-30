@@ -357,15 +357,10 @@ def validate_setup(setup: MachineSetup) -> List[str]:
                 )
         if a.travel_neg + a.travel_pos == 0:
             warnings.append(where + "tuning window is 0: the axis cannot be tuned")
-        if not a.limit_inputs:
-            warnings.append(
-                where + "no limit inputs: nothing stops a jog at the end stops. A run stays inside its tuning window"
-            )
-        if a.vertical:
-            warnings.append(
-                where + "vertical: parameter writes disable the drive for a moment; "
-                "the brake must hold the axis (or enable live writes)"
-            )
+        # No warning for "no limit inputs" or "vertical" here (issue #21): the
+        # owner found them noise on the Machine page. Tune says each where it
+        # matters: the moves table names an axis with no limit input, and a
+        # vertical axis gets the brake note before a run and before a write.
     if not setup.axes:
         warnings.append("no axes configured")
     if not setup.interface:
@@ -520,6 +515,11 @@ class AutotuneService:
         self._ifname = ""
         self._rt: Dict[str, _AxisRuntime] = {}
         self._tune = _TuneState()
+        # A finished run whose new gains wait for "Apply changes?" (issue #18):
+        # {"run_id", "axes": {axis: backup id taken before the run}}. The new
+        # gains are on the drives (and in their EEPROM) while it is open.
+        self._apply: Optional[Dict[str, Any]] = None
+        self._answering = False
         self._readout_axis = ""  # axis of a rigidity readout in progress
         self._arming = ""  # axis being armed (its noise check is listening)
         self._h2h_owner = 0  # thread id running an engine head to head, 0 when none
@@ -951,6 +951,7 @@ class AutotuneService:
         thread = self._tune.thread
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=30.0)
+        self._decline_apply("disconnect")
         with self._lock:
             if not self._connected:
                 return
@@ -1203,6 +1204,7 @@ class AutotuneService:
                 "phase": tune.phase,
                 "axis": tune.axis,
             },
+            "apply": self._apply_view(),
             "fast_capture": (
                 {"axis": self._fast.axis, "cycle_us": self._fast.cycle_us} if self._fast.owner else None
             ),
@@ -2872,7 +2874,22 @@ class AutotuneService:
                                      _in_run=_in_run, before=current)
         result["restored"] = result.pop("written")
         self._log("info", f"{axis}  backup restored  drive {setup.slave}  {len(result['restored'])} parameters  {backup_id}")
+        self._restored_by_hand(axis, backup_id, _in_run)
         return result
+
+    def _restored_by_hand(self, axis: str, backup_id: str, in_run: bool) -> None:
+        """A restore asked for while Apply changes is open (Restore previous
+        gains, Drive parameters, an MCP proposal) answers it for that axis."""
+        pending = self._apply
+        if in_run or self._answering or not pending or axis not in pending["axes"]:
+            return
+        rest = {n: b for n, b in pending["axes"].items() if n != axis}
+        with self._lock:
+            if self._apply is pending:
+                self._apply = {"run_id": pending["run_id"], "axes": rest} if rest else None
+        self._record_apply(pending["run_id"], {axis: f"not applied, backup {backup_id} restored"},
+                           "applied", bool(rest))
+        self._emit({"type": "tune.apply", "run_id": pending["run_id"], "axes": {axis: "not applied"}})
 
     def _recover_ferr_windows(self) -> None:
         """Restore a 0x6065 window that a crashed run left widened."""
@@ -3187,12 +3204,17 @@ class AutotuneService:
                 record = {**meta, "status": status, "finished": datetime.now().isoformat(timespec="seconds"),
                           "error": out["error"] if status != "cancelled" else "", "summary": summary,
                           "coupling": [], "plan": out["plan"]}
+                # Matched gains wait for Apply changes too, one choice per drive written.
+                offer = dict(backups) if matching and status == "improved" else {}
+                if offer:
+                    record["apply"] = {"state": "pending", "axes": {n: "pending" for n in offer}, "backups": offer}
+                    self._apply = {"run_id": state.run_id, "axes": offer}
                 state.running = False
                 state.phase = ""
                 state.axis = ""
                 self._emit_run(state, {"type": "tune.finished", "run_id": state.run_id, "status": status,
                                        "summary": jsonable(summary), "coupling": [],
-                                       "error": record["error"]})
+                                       "error": record["error"], "apply": sorted(offer)})
                 try:
                     _write_json(os.path.join(run_dir, "run.json"), record)
                     _write_json(os.path.join(run_dir, "contour.json"),
@@ -3212,6 +3234,11 @@ class AutotuneService:
         with self._lock:
             if self._tune.running:
                 raise ServiceError("a tuning run is already in progress")
+            if self._apply:
+                raise ServiceError(
+                    f"run {self._apply['run_id']}: answer Apply changes first "
+                    f"(new gains on {', '.join(self._apply['axes'])} not applied yet)"
+                )
             self._check_tunable(req)
             if req.parent_run:
                 if not isinstance(req.parent_run, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", req.parent_run):
@@ -3550,6 +3577,11 @@ class AutotuneService:
             finally:
                 status = overall_status(results, req.axes, error)
                 summary = {name: r.to_dict() for name, r in results.items()}
+                # A head to head restores after each engine by itself: nothing to ask.
+                offer = {} if req.dry_run or self._h2h_owner else {
+                    name: r.backup_name for name, r in results.items()
+                    if r.status in ("improved", "margin_limited") and r.backup_name
+                }
                 record = {
                     **meta,
                     "status": status,
@@ -3558,6 +3590,9 @@ class AutotuneService:
                     "summary": summary,
                     "coupling": coupling,
                 }
+                if offer:
+                    record["apply"] = {"state": "pending", "axes": {n: "pending" for n in offer}, "backups": offer}
+                    self._apply = {"run_id": state.run_id, "axes": dict(offer)}
                 state.running = False
                 state.phase = ""
                 state.axis = ""
@@ -3570,6 +3605,7 @@ class AutotuneService:
                         "summary": jsonable(summary),
                         "coupling": jsonable(coupling),
                         "error": error,
+                        "apply": sorted(offer),
                     },
                 )
                 try:
@@ -3578,6 +3614,113 @@ class AutotuneService:
                     self._export_run(run_dir, record, results)
                 except Exception as exc:  # noqa: BLE001
                     self._log("error", f"run  files NOT written  {exc}")
+
+    # ------------------------------------------------------- apply changes
+
+    def _apply_view(self) -> Optional[Dict[str, Any]]:
+        pending = self._apply
+        if not pending:
+            return None
+        vertical = []
+        for name in pending["axes"]:
+            try:
+                if self._axis(name).vertical:
+                    vertical.append(name)
+            except ServiceError:
+                pass
+        return {"run_id": pending["run_id"], "axes": sorted(pending["axes"]), "vertical": vertical}
+
+    def pending_apply(self) -> Optional[Dict[str, Any]]:
+        """The run whose new gains wait for Apply changes, or None."""
+        return self._apply_view()
+
+    def apply_run(self, run_id: str, keep: Sequence[str]) -> Dict[str, Any]:
+        """Answer "Apply changes?" for a finished run (issue #18).
+
+        Axes in ``keep`` keep the new gains, which are already on the drive.
+        Every other axis of the run gets the backup from before the run written
+        back (a backup of the new gains is saved first, as with any write).
+        An axis whose write-back fails stays open, so it can be tried again.
+        """
+        pending = self._apply
+        if not pending or pending["run_id"] != run_id:
+            raise NotFound(f"run {run_id!r} has no changes waiting to be applied")
+        if not isinstance(keep, (list, tuple)) or not all(isinstance(k, str) for k in keep):
+            raise BadRequest("keep must be a list of axis names")
+        unknown = sorted(set(keep) - set(pending["axes"]))
+        if unknown:
+            raise BadRequest(f"not in run {run_id}: {', '.join(unknown)}")
+        if self._tune.running:
+            raise ServiceError("a tuning run is in progress")
+        answers = self._answer_apply(pending, set(keep), "applied")
+        return {"run_id": run_id, "axes": answers, "pending": self._apply_view()}
+
+    def _answer_apply(self, pending: Dict[str, Any], keep: set, how: str) -> Dict[str, str]:
+        self._answering = True
+        try:
+            return self._answer_apply_locked(pending, keep, how)
+        finally:
+            self._answering = False
+
+    def _answer_apply_locked(self, pending: Dict[str, Any], keep: set, how: str) -> Dict[str, str]:
+        answers: Dict[str, str] = {}
+        still: Dict[str, str] = {}
+        for name, backup in pending["axes"].items():
+            if name in keep:
+                answers[name] = "applied"
+                self._log("info", line(name, "apply", "new gains kept", f"run {pending['run_id']}"))
+                continue
+            try:
+                self.restore_backup(name, backup)
+                answers[name] = "not applied"
+                self._log("info", line(name, "apply", "previous gains written back", f"backup {backup}"))
+            except Exception as exc:  # noqa: BLE001 - one axis must not hide the others
+                answers[name] = f"write-back failed: {exc}"
+                still[name] = backup
+                self._log("error", line(name, "apply", "previous gains NOT written back",
+                                        f"backup {backup}", str(exc)))
+        with self._lock:
+            if self._apply is pending:
+                self._apply = {"run_id": pending["run_id"], "axes": still} if still else None
+        self._record_apply(pending["run_id"], answers, how, bool(still))
+        self._emit({"type": "tune.apply", "run_id": pending["run_id"], "axes": answers})
+        return answers
+
+    def _decline_apply(self, why: str) -> None:
+        """Closing the bus with the question open: not answered is not applied,
+        so the gains from before the run go back on (the drives are off by
+        then, which is when a write is safest). If that cannot be done the new
+        gains stay on the drive and the run record and log say so."""
+        pending = self._apply
+        if not pending:
+            return
+        if not self._connected:
+            self._apply = None
+            self._record_apply(pending["run_id"], {n: f"not answered, {why}: new gains still on the drive"
+                                                   for n in pending["axes"]}, why, False)
+            return
+        answers = self._answer_apply(pending, set(), why)
+        with self._lock:
+            self._apply = None  # the bus closes: nothing left to answer
+        if any(a.startswith("write-back failed") for a in answers.values()):
+            self._log("error", line("run", "apply", f"not answered before {why}",
+                                    "new gains still on: " + ", ".join(
+                                        n for n, a in answers.items() if a.startswith("write-back failed"))))
+
+    def _record_apply(self, run_id: str, answers: Dict[str, str], how: str, open_: bool) -> None:
+        path = os.path.join(self.paths.runs_dir, run_id, "run.json")
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                record = json.load(fh)
+            entry = record.get("apply") or {}
+            axes = dict(entry.get("axes") or {})
+            axes.update(answers)
+            entry.update({"state": "pending" if open_ else how, "axes": axes,
+                          "answered": datetime.now().isoformat(timespec="seconds")})
+            record["apply"] = entry
+            _write_json(path, record)
+        except Exception as exc:  # noqa: BLE001 - the record, never the drives
+            self._log("error", f"run  {run_id}  apply answer NOT recorded  {exc}")
 
     def _export_run(
         self, run_dir: str, record: Dict[str, Any], results: Dict[str, OneClickResult]
