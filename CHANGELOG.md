@@ -36,13 +36,41 @@ emulator only.
 
 ### Changed
 
+- **Apply changes?** (issue #18, 2026-12-30). A run that writes gains no longer
+  keeps them by itself. At the end it asks, with a tick per axis: ticked axes
+  keep the new gains, unticked ones get the backup from before the run written
+  back. The new gains are on the drives (and in their EEPROM) while the
+  question is open. A new run waits for the answer. Closing the bus or quitting
+  without an answer writes the old gains back; if that write fails, the run
+  record and log say the new gains are still on the drive. A restore by hand
+  (Restore previous gains, Drive parameters, an MCP proposal) answers it for
+  that axis. Circle Match lags asks the same, per drive written. A vertical
+  axis gets the brake note at this step. Server: `POST /api/tune/apply
+  {run_id, keep}`, `apply` in the state and in `run.json`. CLI: `status` and
+  `runs show` show it (it is answered in the app); `tune --sim --apply
+  all|none|X,Y`.
+- **Together is now Simultaneous** (issue #19), and each mode button has a
+  small line drawing (one arrow lit / both arrows and their diagonal / a
+  circle in the X/Y frame) with one line under it on what moves and what must
+  be clear. The moves table says when the tool sweeps a box.
+- **Jog keys on every axis at once, and Arm all** (issue #20). Each row of the
+  Tune axes list has its own − / + keys (or Arm while off); one Jog mode and
+  Speed choice under the list applies to every axis. The position panel keeps
+  the window, the zero and the arrow keys for the selected axis.
+- **Machine page warnings** (issue #21): "no limit inputs" and "vertical" are
+  no longer setup warnings, and **Save and open Tune** always goes on to Tune.
+  Tune says both where they matter (moves table, Apply changes?). A **Back**
+  key on Tune (to Machine) and on a finished run (to the run setup).
+- **Simulator** (issue #22): a big SIMULATOR ribbon with **Exit simulator**
+  for as long as a simulator is open, Disconnect reads Exit simulator there,
+  and the start page has one plain **Try the simulator** link under Scan for
+  drives instead of two picture cards. The gantry simulator is a Standard /
+  Gantry choice on the Machine page, inside the simulator.
 - **Split** is on the row of a gantry axis, not only under More (2026-12-30).
 - **Pages scale to the window** (2026-12-30), down to 65 %; below that they
   scroll. The top bar and STOP keep their size.
 - **Take bus** is now **Connect to drives**, and **Release bus to LinuxCNC** is
   **Hand drives back to LinuxCNC** (2026-12-30).
-- **The two simulators say what they are** (2026-12-30): Standard machine (one
-  motor per axis) and Gantry machine (two motors on one beam).
 - **One speed gain ceiling instead of three profiles** (2026-12-27).
   Conservative, Balanced and Aggressive ran the same algorithm with ten
   different numbers; only the ceilings and the rest-noise gate mattered on
@@ -56,6 +84,9 @@ emulator only.
 
 ### Added
 
+- **Circle: following error of X and Y** (issue #17), each on its own lane,
+  next to the polar plot (kept): live from the 100 Hz scope while the run
+  goes, the two plotted circles' recorded traces when finished and in History.
 - **Live replay of recorded runs** (issue #16, 2026-12-30): a run folder this
   app wrote on a machine plays at the speed it was recorded, through the
   normal Tune run view (Circle included), to watch next to a video of the

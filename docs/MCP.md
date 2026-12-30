@@ -48,7 +48,7 @@ stdio and only to `127.0.0.1`. It opens no port of its own.
 
 | Tool | What it does | Effect on a drive |
 |---|---|---|
-| `status` | connection, axes, stop latch, run in progress | none |
+| `status` | connection, axes, stop latch, run in progress, a run waiting for Apply changes? (answered in the app only) | none |
 | `list_runs`, `get_run`, `get_step` | runs, steps, one step's trace (200 points at most) | none |
 | `get_params`, `list_backups` | parameters on the drive now, saved backups | none (reads) |
 | `list_feedback` | marks on a run | none |

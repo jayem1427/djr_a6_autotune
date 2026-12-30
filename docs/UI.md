@@ -155,7 +155,7 @@ for a test move. So the page is laid out like a pendant next to a run sheet:
 
 ```
 +-- Tune ------------------------------+  +-- Run  X, Y -----------------+
-| [x] X  ready          +12.3456 mm  > |  | One at a time | Together     |
+| [x] X  ready          +12.3456 mm  > |  | One at a time | Simultaneous |
 | [x] Y  zero not set    +0.0001 mm  > |  | speed <= 120 Hz, pos, filter |
 | [ ] Z  off                  -- mm  > |  |                              |
 +--------------------------------------+  | [ ] Dry run    > Advanced    |
@@ -170,8 +170,13 @@ for a test move. So the page is laid out like a pendant next to a run sheet:
 - **Axes list**: one line per axis: the tick (in the run or not), its state
   (*off*, *zero not set*, *ready*, *outside window*, *fault*) and its position.
   Clicking a line, or Up / Down, opens that axis in the panel.
-- **Position panel**: Arm, then hold **−** / **+** (or the Left / Right arrow
-  keys) to walk the axis. Jogging is **not** limited by the tuning window: it
+- **Jog keys in every row** (issue #20): each axis has its own **−** / **+**
+  (or **Arm** while it is off), so every axis can be walked without opening it.
+  One Jog mode (Hold, 0.1, 1) and Speed (Slow, Fast) under the list applies to
+  every axis. **Arm all** and **Switch all off** sit in the head, with a
+  **Machine** back key.
+- **Position panel**: the selected axis' window and zero; the Left / Right
+  arrow keys walk it. Jogging is **not** limited by the tuning window: it
   may go up to 500 mm (720 °) from the zero (`JOG_RANGE`), slow, held. What
   stops it at an end is the limit input, the stall detector, letting go, STOP
   or Esc; the panel says the app does not know where the end stops are.
@@ -201,8 +206,8 @@ The rules the screens follow:
 - One main action per screen, in the same place: Scan for drives, Save and
   open Tune, Start run, New run.
 - No step that only repeats the one before it. Scan for drives connects when
-  it finds them. Save and open Tune goes on to Tune unless the save came back
-  with warnings to read. Tune remembers the axes ticked last time.
+  it finds them. Save and open Tune always goes on to Tune; warnings stay
+  under their row (issue #21). Tune remembers the axes ticked last time.
 - The confirmation is on the Tune screen, not in a dialog: the table of
   moves, what will be written, and the tick "At the machine, path clear, E-stop
   within reach." Start run is disabled until it is ticked.
@@ -217,6 +222,15 @@ The rules the screens follow:
 - The result first, the detail behind it: RMS before and after ahead of the
   gain table, the speed gain ceiling ahead of the full limits, "4 drives" ahead of
   jitter and working counter (click the chip in the top bar).
+- **Apply changes?** (issue #18): a run that wrote gains ends with one
+  question and a tick per axis. Ticked keeps the new gains, unticked writes
+  the gains from before the run back. New run waits for the answer; closing
+  the bus unanswered writes the old gains back. A vertical axis that gets its
+  old gains back is named with the brake note.
+- **Simulator** (issue #22): a blue SIMULATOR ribbon with **Exit simulator**
+  under the top bar for as long as one is open. The start page offers it only
+  as a plain **Try the simulator** link; the gantry machine is a Standard /
+  Gantry choice on the Machine page.
 - Nothing is removed and no check is skipped. The confirmation before a run,
   the stop latch, backups before every write and the reconnect prompt are as
   they were. A finished run adds **Restore previous gains**, which restores the backup taken
@@ -227,10 +241,10 @@ The rules the screens follow:
 | Screen | Route | What it is for |
 |---|---|---|
 | Machine | `#/setup` (`#/connect` opens it too) | Step 1. Not connected: **Scan for drives** scans each real network card in turn, stops at the first with a servo drive and connects to it (connecting makes the app the EtherCAT master; it enables no drive and changes no setting). The simulator, a manual card chooser, LinuxCNC bus handover and the system check are below it. Connected: one row per axis with only what a run needs (drive, axis letter, linear or rotary, scale, travel each way, Vertical), devices no axis uses listed under them, and **Save and open Tune**. Each row's **More** opens that axis in place: scale calculator, travel bar, limit switches with live lamps and *Wired to* (`LimitInput.source_slave`), then speed and acceleration, test move, following-error trip, direction and second drive, each showing its value closed. *Machine and bus* holds the machine name, bus cycle and hardware IDs. **Import LinuxCNC INI** (`GET /api/import/linuxcnc/configs`) is a quiet button in the header, not offered by default. A motor turned by hand turns its row green. A prompt when a change needs the bus reopened. Warnings from the service appear under the row they belong to |
-| Tune | `#/tune` | Step 2. Before a run: the axes list, the position panel and the Run column described in "The first-time path" above. Several ticked axes: **One at a time** or **Together**, and **Circle** for two linear axes on different drives (**Measure** or **Match lags**; the run shows a ballbar-style plot of radius error, magnified, CCW on CH1 and CW on CH2, the "before" circles faint under the "after" ones, three readouts with before → after, the parameters written and every matching step). The ceilings on one line (speed gain, position gain, torque filter; an amber line when the speed gain ceiling is raised above 120 Hz), Dry run, *Advanced* (algorithm, speed gain ceiling, margin, baseline repeats, Ms limit, no notch, no feedforward changes), the moves table and the tick. The live run: phase timeline per axis (short names on the chevrons, the full name on hover), a full-width **Live** scope of the moving axis (commanded and actual position on one lane, the following error under it, torque on request), and under it the gain ladder, the measured move or its spectrum, and the event log. A finished run: one headline per axis (RMS before and after), **Restore previous gains**, **Compare with previous**, and the full before and after behind a disclosure |
+| Tune | `#/tune` | Step 2. Before a run: the axes list, the position panel and the Run column described in "The first-time path" above. Several ticked axes: **One at a time** or **Simultaneous** (each with a small line drawing and one line on what moves), and **Circle** for two linear axes on different drives (**Measure** or **Match lags**; the run shows a ballbar-style plot of radius error, magnified, CCW on CH1 and CW on CH2, the "before" circles faint under the "after" ones, three readouts with before → after, the parameters written and every matching step). The ceilings on one line (speed gain, position gain, torque filter; an amber line when the speed gain ceiling is raised above 120 Hz), Dry run, *Advanced* (algorithm, speed gain ceiling, margin, baseline repeats, Ms limit, no notch, no feedforward changes), the moves table and the tick. The live run: phase timeline per axis (short names on the chevrons, the full name on hover), a full-width **Live** scope of the moving axis (commanded and actual position on one lane, the following error under it, torque on request), and under it the gain ladder, the measured move or its spectrum, and the event log. A finished run: one headline per axis (RMS before and after), **Restore previous gains**, **Compare with previous**, and the full before and after behind a disclosure |
 | Scope | `#/jog` | Every axis as a row: Arm and disarm, position on the window bar, jog (**Hold** while the button is held, or 0.1 / 1 steps, at **Slow** 2 or **Fast** 20 units/s, each held under a quarter of the axis maximum), Set zero here. A held jog runs toward the end of the jog range only while the page renews a 0.4 s lease every 150 ms; release, leaving the button, losing focus, hiding the page or closing the window stop it. Beside them a live error/torque strip and a single test move with its trace |
 | Tune, marks and proposals | `#/tune` | During a run, a **Mark ringing** row under the live scope: the last step, the step moving now (key R), or the one picked on the ladder. A re-tune or restore asked for over MCP ([MCP.md](MCP.md)) shows at the top of the setup view as "MCP proposal: ..." with its limits or a table of old and new values, when it expires, and Refuse. A re-tune uses the same tick and Start as any run, with the dry run and Advanced settings locked out, because the server starts what it holds. A restore has its own tick |
-| Tune, Circle | `#/tune` | Shown as a third mode, **Circle**, only when exactly two linear axes on different drives are chosen. The ceilings line is replaced by **Measure** / **Match lags** and one line on what the run does. The right panel shows the box each axis sweeps from where it sits (from `GET /api/contour/plan`), a one-line warning that both axes move at once so the tool sweeps an area, the moves made smaller or slower behind a disclosure, and the tick and Start. The run view (`CircleView.svelte`) is a ballbar-style polar plot on glass (`BallbarPlot.svelte`): the dashed ring is the commanded circle, radius error drawn out or in from it, magnified, with the µm per ring printed; CCW on CH1, CW on CH2; after matching the "before" circles are faint under the "after" ones on one shared scale; one button per feed. Beside it three readouts (circle error peak, lag difference, leading axis) with before → after, the parameters written (drive, code, before, after) and each matching step (kept, or written back and why). The top view of each move and the per-feed table (`ContourView.svelte`, `ContourPlot.svelte`) are under *All moves*. History shows the same view |
+| Tune, Circle | `#/tune` | Shown as a third mode, **Circle**, only when exactly two linear axes on different drives are chosen. The ceilings line is replaced by **Measure** / **Match lags** and one line on what the run does. The right panel shows the box each axis sweeps from where it sits (from `GET /api/contour/plan`), a one-line warning that both axes move at once so the tool sweeps an area, the moves made smaller or slower behind a disclosure, and the tick and Start. The run view (`CircleView.svelte`) is a ballbar-style polar plot on glass (`BallbarPlot.svelte`): the dashed ring is the commanded circle, radius error drawn out or in from it, magnified, with the µm per ring printed; CCW on CH1, CW on CH2; after matching the "before" circles are faint under the "after" ones on one shared scale; one button per feed. Beside it three readouts (circle error peak, lag difference, leading axis), the following error of each axis on its own lane (live while running, the plotted circles after; issue #17) with before → after, the parameters written (drive, code, before, after) and each matching step (kept, or written back and why). The top view of each move and the per-feed table (`ContourView.svelte`, `ContourPlot.svelte`) are under *All moves*. History shows the same view |
 | Compare | `#/compare` | A/B. Pick an axis and two to four gain sets (what is on the drive, any backup, imported tuning-tab presets), run the same test move on each in both orders, read them side by side, write one to the drive. Details: [COMPARE.md](COMPARE.md) |
 | Drive parameters | `#/params` | The drive's parameter table by group with units and ranges. Edits collect in a diff, are confirmed, then written. Backups with restore. *Developer tools* (closed) holds the rigidity readout and **Fast capture**: the minimum bus cycle of every drive, and one test move at 500 or 250 µs shown as four spectra (following error and torque, moving and at rest) with the jitter and missed frames above them. It needs the at-the-machine tick |
 | Limits | `#/limits` | Every digital input as a lamp, which ones are limits, trip history, bus timing strip chart. On synthetic data there are buttons that stand in for pressing a switch |

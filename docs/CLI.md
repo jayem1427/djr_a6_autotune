@@ -42,6 +42,8 @@ shape the MCP tools return).
 | `proposal ID` | `pending`, `accepted` (with the new run id), `refused` or `expired` | none |
 | `stop` | the STOP key: ramps the axes down, switches the drives off, latches | **stops motion** |
 
+`status` and `runs show` also show **Apply changes?**: a finished run whose new gains wait for an answer in the app (issue #18). The answer is given in the app only.
+
 There is no command to start a run, arm, jog, write a parameter, restore a
 backup, clear a stop, connect or change the setup. `--ceiling` can only make a
 limit tighter than the marks give.
