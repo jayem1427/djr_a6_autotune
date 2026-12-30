@@ -19,6 +19,7 @@ import json
 import logging
 import hmac
 import html
+import inspect
 import math
 import secrets
 import signal
@@ -33,6 +34,7 @@ from aiohttp import WSMsgType, web
 
 from .proposals import ProposalDesk
 from ..contracts import AxisSetup, Follower, LimitInput, MachineSetup, TuneRequest
+from ..runlog import stop_source
 
 log = logging.getLogger("djr_a6_autotune.server")
 
@@ -448,7 +450,6 @@ CLIENT_SAID = {
     "/api/runs/{id}/feedback": "mark a step",
     "/api/runs/{id}/feedback/{axis}/{step}": "remove a mark",
     "/api/proposals": "propose",
-    "/api/stop": "stop",
 }
 WILDCARD_HOSTS = {"0.0.0.0", "::", "[::]", ""}
 
@@ -510,7 +511,7 @@ def _make_guard(bound_host: str, allowed_hosts: Optional[Sequence[str]] = None):
             if key not in CLIENT_ROUTES:
                 return _error(f"Not available {'over MCP' if label == 'mcp' else 'from the CLI'}. Use the app.", 403)
             log.info("via %s: %s %s", label.upper(), request.method, request.path)
-            if request.method != "GET":
+            if request.method != "GET" and key != ("POST", "/api/stop"):  # the stop's own line names the client
                 request.app[_HUB].emit_log("info", f"{label.upper()}  {CLIENT_SAID.get(key[1], key[1])}")
         if request.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
             if _route_key(request) not in TOKEN_FREE:
@@ -660,9 +661,8 @@ async def quit_app(request):
     fn = getattr(svc, "quit", None)
     if fn is None:  # demo and replay services: nothing to make safe
         result: Dict[str, Any] = {"released": False, "bus_error": "", "was_connected": False}
-        stop_fn = getattr(svc, "stop", None)
-        if callable(stop_fn):
-            await _call(request, stop_fn, urgent=True)
+        if callable(getattr(svc, "stop", None)):
+            await _call(request, _stop_with(svc, "quit"), urgent=True)
     else:
         result = await _call(request, fn, release)
     hook = request.app.get(QUIT_HOOK)
@@ -809,8 +809,44 @@ async def set_window(request):
     return _json(await _call(request, _svc(request).set_window, _axis(request), neg, pos))
 
 
+# Sources the page may name in POST /api/stop (issue #25). Anything else from
+# the page counts as "page"; the CLI and MCP are named by their header.
+PAGE_STOP_SOURCES = ("button", "esc")
+
+
+async def _stop_source(request: web.Request) -> str:
+    """Where a stop came from, for its log line. Never refuses: a stop with a
+    body that cannot be read still stops."""
+    label = _client(request)
+    if label:
+        return label
+    if not _has_token(request):
+        return "unlabelled"
+    try:
+        body = await _body(request, required=False)
+    except Exception:  # noqa: BLE001 - the stop matters, the label does not
+        body = None
+    given = body.get("source") if isinstance(body, dict) else None
+    return given if given in PAGE_STOP_SOURCES else "page"
+
+
+def _stop_with(svc: Any, source: str) -> Callable[[], None]:
+    """svc.stop(source), or svc.stop() for a service that takes no source."""
+    fn = svc.stop
+    try:
+        inspect.signature(fn).bind(source)
+    except (TypeError, ValueError):
+        return fn
+    return lambda: fn(source)
+
+
 async def stop(request):
-    await _call(request, _svc(request).stop, urgent=True)
+    svc = _svc(request)
+    source = await _stop_source(request)
+    # Also to stderr (the terminal or the journal): the page's event log is
+    # gone once the page reloads, and a new page does not get old lines.
+    log.warning("stop requested: %s", stop_source(source))
+    await _call(request, _stop_with(svc, source), urgent=True)
     return _json({"ok": True})
 
 

@@ -36,6 +36,16 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+@pytest.fixture(autouse=True)
+def no_other_master(tmp_path_factory, monkeypatch):
+    """Look for another EtherCAT master in an empty pretend /sys and /dev.
+
+    On a PC with the IgH master loaded (a LinuxCNC machine) the core rightly
+    refuses to open any real interface, the emulated one included (issue #24).
+    """
+    monkeypatch.setenv("DJR_A6_AUTOTUNE_SYSROOT", str(tmp_path_factory.mktemp("empty_sysroot")))
+
+
 @pytest.fixture
 def emu():
     lib = rt.load_library(EMU_LIB)
@@ -51,6 +61,10 @@ def open_emu(emu):
     def _open(n: int = 4, configs=None, **kw):
         kw.setdefault("rt_priority", 0)
         kw.setdefault("lock_memory", False)
+        # The tests run without real-time priority, often next to other test
+        # folders: give the loop longer than the app's 5 s to lock to the
+        # reference clock. The lock itself is still required (issue #24).
+        kw["options"] = {"dc_lock_timeout_ms": 20000, **(kw.get("options") or {})}
         bus = rt.RtBus(EMU_LIB, **kw)
         made.append(bus)
         bus.open(EMU_IF, configs or [a6_config(i) for i in range(n)])

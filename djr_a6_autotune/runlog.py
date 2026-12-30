@@ -63,6 +63,29 @@ def line(*fields: Any) -> str:
     return GAP.join(str(f) for f in fields if f not in (None, ""))
 
 
+#: Where a stop came from -> its field in the stop's log line (issue #25). The
+#: page sends ``button`` or ``esc``; the server adds ``cli``/``mcp`` from the
+#: X-DJR-Client header and ``page`` for a page that sent no source (one loaded
+#: before this field existed); the service itself passes ``quit`` and
+#: ``disconnect``. The core's stop reason stays "user stop" whatever the source.
+STOP_SOURCES = {
+    "button": "STOP key",
+    "esc": "Esc key",
+    "quit": "Quit",
+    "cli": "CLI",
+    "mcp": "MCP",
+    "page": "page, no source",
+    "unlabelled": "request, no client label",
+    "disconnect": "disconnect",
+}
+
+
+def stop_source(source: Any) -> str:
+    """``esc`` -> ``Esc key``; empty -> ``source not given``."""
+    key = str(source or "").strip().lower()
+    return STOP_SOURCES.get(key, "source not given" if not key else f"source {key[:32]}")
+
+
 def item_of(label: str) -> str:
     """``pos_224.6rads`` -> ``Kp 224.6 rad/s``."""
     for pattern, text in _ITEMS:

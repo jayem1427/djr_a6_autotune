@@ -322,6 +322,26 @@ def test_soft_limit_of_the_follower_refuses_the_move(make_bus, sign):
     assert not cap.aborted and np.max(cap.cmd[1] - x1) == pytest.approx(2000, abs=1)  # the follower went up
 
 
+class _PlayEntered:
+    """Stands in for the bus's library and says when rd_play was entered.
+
+    The test used to sleep 0.1 s and assume the play thread had passed
+    rd_play's gang check by then. On a loaded PC it had not: with the sign
+    flipped, a check that ran after the change found a valid gang and the play
+    went ahead (issue #24)."""
+
+    def __init__(self, lib):
+        self._lib = lib
+        self.entered = threading.Event()
+
+    def __getattr__(self, name):
+        return getattr(self._lib, name)
+
+    def rd_play(self, *args):
+        self.entered.set()
+        return self._lib.rd_play(*args)
+
+
 def test_rt_thread_refuses_a_play_when_the_gang_changed_before_its_start(make_bus):
     """The core's own check at the start, not the API's: the gang is changed
     between rd_play's check and the start."""
@@ -333,6 +353,7 @@ def test_rt_thread_refuses_a_play_when_the_gang_changed_before_its_start(make_bu
         (lambda: bus.set_gang(0, 1, -1, 5000.0), "ganged axis changed"),  # sign flipped
     ):
         bus.sim_set_param(-1, "play_start_gap_ms", 300.0)
+        spy = bus._lib = _PlayEntered(bus._lib)
         res = []
 
         def run():
@@ -344,15 +365,22 @@ def test_rt_thread_refuses_a_play_when_the_gang_changed_before_its_start(make_bu
 
         t = threading.Thread(target=run)
         t.start()
-        time.sleep(0.1)
-        bus.clear_gang(bus.gangs()[0]["leader"])
-        change()
-        t.join()
-        bus.sim_set_param(-1, "play_start_gap_ms", 0.0)
+        try:
+            assert spy.entered.wait(10), "the play never reached rd_play"
+            time.sleep(0.05)  # its gang check takes microseconds; the gap is 300 ms
+            bus.clear_gang(bus.gangs()[0]["leader"])
+            change()
+        finally:
+            t.join()
+            bus._lib = spy._lib
+            bus.sim_set_param(-1, "play_start_gap_ms", 0.0)
         assert isinstance(res[0], rt.MotionRefused) and why in str(res[0])
         bus.clear_gang(bus.gangs()[0]["leader"])
         bus.set_gang(0, 1, 1, 5000.0)
-    assert cmd_of(bus, 0) == x0
+    # Nothing moved (the move was 500 counts). A drive that is off follows its
+    # feedback, which dithers by a count in the simulator, so an exact compare
+    # was a coin toss (issue #24).
+    assert abs(cmd_of(bus, 0) - x0) <= 2
 
 
 def test_step_limit_of_the_follower_refuses_the_move(gantry):
