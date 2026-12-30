@@ -1,16 +1,5 @@
 # DJR A6 Autotune
 
-> [!CAUTION]
-> ## This is the `mill-test` branch. Nothing on it has run on real drives.
->
-> **It is untested on hardware. jonathan tests it on his mill first.**
-> Do not run this branch on your machine. Use `main` instead. This branch
-> holds every new feature and fix since 2026-12-11 (ganged axes, two-axis
-> measurement, ringing marks on a step, the Debian package, the jog and arm
-> changes, review fixes). All of it has only run in the simulator and the
-> drive emulator. It may move an axis in a way nobody has seen yet.
-> What to test, in order: [Machine test on the mill-test branch](#machine-test-on-the-mill-test-branch).
-
 Servo tuning for EtherCAT CiA402 drives, without a CNC controller in the loop.
 
 DJR A6 Autotune is its own EtherCAT master. Plug the PC into the drives, say which
@@ -43,58 +32,26 @@ moves, not a live stream.
 - It will not tune while LinuxCNC runs on the same network card.
 - A working hardware E-stop within reach is required.
 
-## Machine test on the mill-test branch
+## What has run on a real machine
 
-For jonathan, at the mill, with a hand on the E-stop. Do these in order and
-stop at the first one that fails. Send back the run folder and the event log
-(History) for any failure. The stages are in [docs/FIRST_RUN.md](docs/FIRST_RUN.md).
+The Lemontart mill, 2026-12-30: three A6-EC drives on EtherCAT (X, Y, Z
+vertical with brake), 10 mm ballscrews, no gantry. Run logs: branch
+[`field-data/mill-2026-12-30`](https://github.com/jayem1427/djr_a6_autotune/tree/field-data/mill-2026-12-30).
 
-1. **Install.** `packaging/build-deb.sh`, then `sudo apt install ./dist/*.deb`
-   (or `packaging/install.sh` as before). Run `djr_a6_autotune check`.
-   **Pass:** every line OK or a clear fix to run. The same list is on
-   the Machine screen ([docs/INSTALL.md](docs/INSTALL.md)).
-2. **Stages 0 to 3 as before** (no drive is enabled).
-3. **Drive alarm at connect** (issue #12). Close LinuxCNC, take the bus,
-   connect. **Pass:** no red "Stop latched" bar. If a drive kept an alarm, an
-   amber bar names it with its code (likely `0x8700`, EtherCAT sync lost) and
-   the A6 code (`0x203F`). Write both down with what the drive's display shows.
-   Press **Reset alarm**: the bar goes and the log says what was reset. Also
-   check: arm an axis, press STOP, then **Clear stop**: drives are ready
-   without a second click. If the "Cycle jitter too high" bar shows, note the
-   numbers.
-4. **Position each axis on Tune** (stages 4 to 6, issue #13). Click the axis
-   in the list, Arm it, then hold an arrow button (or the arrow keys) to walk it off
-   LinuxCNC's home to a spot with room both ways: the jog is not limited by
-   the tuning window any more (up to 500 mm, held, slow). The dashed window
-   rides on the pointer until **Set zero here** drops it. Try the **here**
-   buttons: jog to a safe end, press it, that side of the window reaches it.
-   Arm listens for 0.5 s and switches the axis off if it hisses. On Z it only
-   warns. **Pass:** one hold walks an axis 50 mm without re-arming; a limit
-   switch still stops it; Start stays off while an axis sits outside its window.
-5. **STOP with an axis armed and one not.** **Pass:** every drive that was
-   on goes off (Z keeps holding).
-6. **Tune A, then X, at the default 120 Hz speed gain ceiling** (stage 8;
-   the three profiles are gone, every setting is the old Conservative one). The at-the-machine tick is now checked by the server too.
-   Stop one run half-way. **Pass:** gains on Drive parameters match the
-   backup taken before the run, including the position gain.
-7. **Mark a step as Ringing** on a run that rang (or one you heard), then
-   **Re-tune below step N**. **Pass:** the ceiling field is off, the new run
-   stays under that step's gain, and its rest noise stays under the limit
-   shown.
-8. **Compare and Engines on Y** (stage 9). **Pass:** a set that rings is no
-   longer picked; captures are saved under the data folder (`compare/`).
-9. **Circle, X and Y** (stage 8b). **Measure** first (writes nothing;
-   **pass:** diagonal shift close to the prediction at each feed), then
-   **Match lags** (writes lower gains on the leading axis, backup first;
-   **pass:** lag difference down, no new sound, Cancel restores both drives).
-10. **Optional: pretend gantry** (FIRST_RUN "Optional: ganged axes"). Only
-    with time to spare. Put the normal setup back afterwards.
-11. **Hand back to LinuxCNC** (stage 10) and home once.
+| Run on the mill | Result |
+|---|---|
+| Connect to drives (bus from LinuxCNC), scan, connect, Split, arm, jog, set zero, STOP | worked |
+| One at a time, X Y Z, 120 Hz ceiling, window ±10 mm | X unchanged (already tuned), **Y 5.51 → 1.26 µm RMS**, Z unchanged (issue #23) |
+| Simultaneous, X+Y and X+Y+Z, dry run | baselines measured |
+| Circle, Measure and Match lags, X+Y | 7.6 µm peak contour error; lags already matched, nothing written |
 
-Watch for: any axis moving when you did not press anything, a jog that
-is faster than the speed shown, a stop that leaves a drive on, a run
-that ends with gains different from both the backup and the result shown,
-and a drive fault during a run that does not latch a stop.
+**Not yet run on a real machine:** handing the drives back to LinuxCNC
+followed by a LinuxCNC session, Compare, Limits, the Scope page, a
+Simultaneous tune that writes gains, a Circle match that changes a gain, a
+gantry axis, any window other than ±10 mm, and everything added after the
+test (Apply changes?, the Circle error scope, Simultaneous drawings, jog keys
+on every row and Arm all, the simulator ribbon, live replay). Those have run
+in the simulator and the drive emulator only.
 
 ## Try it in two minutes (no hardware)
 

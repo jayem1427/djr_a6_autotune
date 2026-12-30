@@ -5,8 +5,12 @@ version is set in `djr_a6_autotune/__init__.py`.
 
 ## Unreleased
 
-Changes on `mill-test` since `main`. Tested in the simulator and the drive
-emulator only.
+Changes on `mill-test` since `main`. The first full machine test (Lemontart
+mill, 2026-12-30: X, Y, Z one at a time, Simultaneous dry runs, Circle) ran
+everything up to "A simulator setup no longer reaches the real machine";
+README "What has run on a real machine" lists what it covered. The changes
+made after that test (issues #16 to #22, #24, #25) have run in the simulator
+and the drive emulator only.
 
 ### Fixed
 
