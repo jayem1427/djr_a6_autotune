@@ -33,7 +33,10 @@ is active.
 
 **The STOP key.** It is the one loud thing: red, top right on every screen,
 with the yellow edge of an E-stop station. A latched stop puts a red band with
-a hazard edge across the whole window and it stays until cleared.
+a hazard edge across the whole window and it stays until cleared. The band
+also carries the keys needed right after a stop: **Switch Z off (brake
+holds)** for each vertical axis STOP left powered, and **Discard tune:
+previous gains back** while a run's Apply changes? is open (issues #26, #27).
 
 **Every page fits the window.** A page taller than the room under the top bar
 is scaled down just enough (`web/src/lib/fit.ts`), to 65 % at the least; below
@@ -277,7 +280,10 @@ pictures come from" says exactly what is real in each.
   disarmed, and only then is a running tune,
   compare or readout told to end, so its restore writes find the drives off.
   A drive is never switched off while it still moves, which would let it
-  coast. A vertical axis stays powered and holding, so it cannot fall. After a
+  coast. A vertical axis stays powered and holding, so it cannot fall; the stop
+  band offers one key to switch it off onto its brake. Gains written back with
+  a stop latched (Discard, Apply changes?, a restore) reach the drive and leave
+  it off: that counts as done, not as a failed re-enable. After a
   stop: clear it, then arm the axes again. Escape only
   does this while a drive is armed or a run is going; with nothing enabled it
   keeps its normal job of closing a dialog. If the server does not confirm the

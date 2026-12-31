@@ -9,6 +9,23 @@ Tested in the simulator only (including the real `serve --sim` process).
 
 ### Added
 
+- **Discard** on Apply changes? (issue #27): a plain second key, always in
+  sight, that puts the gains from before the run back on every axis of it.
+  The red stop band shows **Discard tune: previous gains back** while the
+  question is open, and **Switch Z off (brake holds)** for a vertical axis
+  that STOP left powered (issue #26; what STOP itself does to such an axis is
+  not changed yet).
+- **History: load a run's gains** (issue #30). Per axis, **Load result** (the
+  run's tuning gains) or **Load previous** (the whole parameter set from
+  before the run), with a preview of what is written and a backup of the
+  present gains first. Refused for a run from another kind of machine
+  (simulator vs real), while not connected and during a run. Server:
+  `GET /api/runs/{id}/gains`, `GET /api/runs/{id}/gains/preview?axis=&which=`,
+  `POST /api/runs/{id}/gains/load {axis, which}`.
+- **Engine compare follows the run** (issue #29): the panel lists each engine
+  with its state (tuned / tuning with its phase / waiting), a live scope of
+  the axis, and what is on the drive now. **Disarm** next to the armed tag.
+
 - `djr_a6_autotune watch`: follows the running app live, one line per event
   (steps, log, stops, proposals), `--json` for one JSON object per line,
   `--until-run-ends` to exit when the next run finishes. Read-only.
@@ -21,6 +38,24 @@ Tested in the simulator only (including the real `serve --sim` process).
   and the app answers; `mcp --install-sdk` installs the SDK into a venv in the
   user's own folder, for the .deb.
 - History says "Source: CLI proposal" for a run started from a CLI proposal.
+
+### Fixed
+
+- **Putting gains back with a stop latched** (issue #27). On the mill the old
+  values reached Z but the app called it "write-back failed" (the drive could
+  not be switched back on under the stop) and left the question pending. Now
+  the write counts, the drive stays off, and the run record says
+  `discarded` (or `applied`). The error text no longer says a backup "holds
+  the previous values" when it holds the tuned ones.
+- **A result backup no longer stores the wide tuning window.** A run widens
+  0x6065 while it tunes and saved its `_one_click` backup before narrowing it
+  again, so restoring that backup left the wide window on the drive. Backups
+  taken while the window is widened now store the window from before the run.
+  Backups already on disk are not changed: check 0x6065 after restoring an
+  older `_one_click` backup from Drive parameters.
+- **Simulator backups stay out of the real machine's folder** (issue #30):
+  `backups_sim` / `backups_gantry`; new backups record their machine and one
+  from the other kind is refused.
 
 ### Changed
 

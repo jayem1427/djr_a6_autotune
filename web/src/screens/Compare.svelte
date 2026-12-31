@@ -6,6 +6,8 @@
   import { METRIC_ROWS, PHASE_TEXT, VERDICT_TEXT, dateTime, errUnit, gainLabel, gainValue, progressText, trim, unitLabel } from '../lib/fmt';
   import Dialog from '../components/Dialog.svelte';
   import TracePlot from '../components/TracePlot.svelte';
+  import LiveScope from '../components/LiveScope.svelte';
+  import { jog } from '../lib/jog.svelte';
   import type { Backup, CompareRow, Contender } from '../lib/types';
 
   const _props: { arg?: string } = $props();
@@ -198,6 +200,9 @@
           </div>
           <span class="spacer"></span>
           {#if axis.armed}<span class="tag ok">armed</span>
+            <!-- Disarm here too (issue #29): same key as on Tune. -->
+            <button class="btn" onclick={() => jog.disarm(axis.name)} disabled={running || axis.busy || live.tuning}
+              title={axis.vertical ? `${axis.name} is vertical: the brake holds it once off` : 'Drive off'}>Disarm {axis.name}</button>
           {:else}<button class="btn" onclick={arm} disabled={armBusy || live.stopLatched}>{armBusy ? 'Arming…' : `Arm ${axis.name}`}</button>{/if}
         </div>
         {#if armWarn}<p class="note warn">{armWarn}</p>{/if}
@@ -248,18 +253,28 @@
       <section class="ready">
         {#if running && engines}
           <h2>Engine compare: {axis.name}</h2>
-          <p>{live.compare?.message || live.h2h?.message || 'Starting'}</p>
-          {#if !live.compare && tuneStep}<p class="small muted">{tuneStep}</p>{/if}
+          <!-- Follow the run (issue #29): which engine is tuning, its phase, and the axis live. -->
+          <ol class="engines" aria-label="Engines">
+            {#each cs.engines as id, i}
+              {@const st = !live.h2h ? 'wait' : live.h2h.step - 1 > i ? 'done' : live.h2h.step - 1 === i ? 'now' : 'wait'}
+              <li class={st}><strong>{String.fromCharCode(66 + i)}</strong> {engineName(id)}
+                <span class="st">{st === 'done' ? 'tuned, start gains back' : st === 'now' ? (tuneStep || 'tuning') : 'waiting'}</span></li>
+            {/each}
+            <li class={live.h2h && live.h2h.step >= live.h2h.of ? 'now' : 'wait'}><strong>✓</strong> Test moves of every result
+              <span class="st">{live.h2h && live.h2h.step >= live.h2h.of ? (live.compare?.message || 'running') : 'waiting'}</span></li>
+          </ol>
           <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={live.h2h?.of ?? 1} aria-valuenow={live.h2h?.step ?? 0}>
             <i style="width: {live.h2h?.of ? (100 * live.h2h.step) / live.h2h.of : 0}%"></i>
           </div>
-          <p class="small muted">STOP or Esc halts the move and ends the compare. Original gains restored in every case.</p>
+          <div class="screen live"><LiveScope buf={live.scope[axis.name]} unit={unitLabel(unit)} errUnit={errUnit(unit)} label="{axis.name} live" /></div>
+          <p class="small muted">On the drive now: {live.h2h && live.h2h.step - 1 < cs.engines.length && live.h2h.step > 0 ? `gains of ${engineName(cs.engines[live.h2h.step - 1])} as they are tuned` : 'each result in turn'}. STOP or Esc halts the move and ends the compare; the original gains go back in every case. Only Write to drive keeps a result.</p>
         {:else if running}
           <h2>Compare: {axis.name}</h2>
           <p>{live.compare?.message || 'Starting'}</p>
           <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax={live.compare?.of ?? 1} aria-valuenow={live.compare?.step ?? 0}>
             <i style="width: {live.compare?.of ? (100 * live.compare.step) / live.compare.of : 0}%"></i>
           </div>
+          <div class="screen live"><LiveScope buf={live.scope[axis.name]} unit={unitLabel(unit)} errUnit={errUnit(unit)} label="{axis.name} live" /></div>
           <p class="small muted">STOP or Esc halts the move. Original gains restored in every case.</p>
         {:else}
           <h2>Compare plan: {axis.name}{blocker2 ? '' : engines ? `, ${cs.engines.length} ${cs.engines.length === 1 ? 'engine' : 'engines'}` : `, ${cs.picked.length} sets`}</h2>
@@ -414,6 +429,13 @@
   .ready ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; }
   .ready li strong { display: inline-block; width: 22px; font-size: 18px; }
   .ready .btn.big { height: 52px; font-size: 20px; }
+  .engines { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 16px; }
+  .engines li { display: grid; grid-template-columns: 22px auto 1fr; gap: 8px; align-items: baseline; }
+  .engines .st { justify-self: end; font-size: 13.5px; color: var(--ink-3); text-align: right; }
+  .engines li.now { font-weight: 700; }
+  .engines li.now .st { color: var(--blue); font-weight: 600; }
+  .engines li.done { color: var(--ink-3); }
+  .live { height: 220px; }
   .mode { margin: 0 0 14px; }
   .sets.tall { max-height: none; }
   .wrap { white-space: normal; }
