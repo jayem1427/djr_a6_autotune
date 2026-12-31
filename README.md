@@ -23,6 +23,23 @@ moves, not a live stream.
 > the built-in simulator first. Read [Status](#status) before you connect it
 > to a drive.
 
+## See it run
+
+<table>
+<tr>
+<td width="36%" valign="top"><a href="docs/media/showcase-short-720p.mp4"><img src="docs/media/showcase-short.gif" alt="The mill running the contour test and the X, Y, Z test moves with live error plots, then the Y result: 27.2 to 6.0 µm peak"></a></td>
+<td valign="top"><img src="docs/media/x-headline.png" alt="X axis: peak following error 482 µm before, 3.6 µm after, in 2 minutes 41 seconds"><br><br><img src="docs/media/x-error-per-step.png" alt="Peak following error after each of the 33 tuning steps, falling from 482 to 3.6 µm"></td>
+</tr>
+</table>
+
+**Left:** the mill on 2026-12-30, running this app. The footage, traces and
+numbers are real, from that night's run logs, lined up with the video by
+hand. The four app clips in the middle are from the simulator.
+[Full video, 26 s MP4](docs/media/showcase-short-720p.mp4).
+**Right:** X tuned by this app on 2026-12-10, starting from the drive's own
+rigidity level 15 preset. Real 1 kHz captures from the drive. How these were
+made: [docs/media](docs/media/README.md).
+
 ## Who it is for
 
 - People tuning a machine with StepperOnline **A6-EC** drives (EtherCAT, CiA402 CSP). No other drive has a tuning profile.
@@ -44,6 +61,13 @@ vertical with brake), 10 mm ballscrews, no gantry. Run logs: branch
 | One at a time, X Y Z, 120 Hz ceiling, window ±10 mm | X unchanged (already tuned), **Y 5.51 → 1.26 µm RMS**, Z unchanged (issue #23) |
 | Simultaneous, X+Y and X+Y+Z, dry run | baselines measured |
 | Circle, Measure and Match lags, X+Y | 7.6 µm peak contour error; lags already matched, nothing written |
+
+Earlier, on 2026-12-10, X was tuned from the drive's rigidity level 15
+preset (run `20261210_004846_X`, branch
+[`field-data/mill-2026-12-09`](https://github.com/jayem1427/djr_a6_autotune/tree/field-data/mill-2026-12-09)).
+The same test move before and after:
+
+![X following error on the same test move, before (peak 482 µm) and after (peak 3.6 µm)](docs/media/x-before-after-trace.png)
 
 **Not yet run on a real machine:** handing the drives back to LinuxCNC
 followed by a LinuxCNC session, Compare, Limits, the Scope page, a
@@ -269,9 +293,16 @@ Recorded on the Lemontart mill by the Probe Basic tuner, shown in this app's scr
 
 ## Where the pictures come from
 
-No picture here is a live capture from this app on real drives (its own first
-runs are listed under [Status](#status)). The pictures come from two sources, and each one shows which in its
-top bar: a grey **replay** or **simulator** tag next to the drive count.
+**This app on the mill.** The video, GIF and X charts under
+[See it run](#see-it-run) and the X trace under
+[What has run on a real machine](#what-has-run-on-a-real-machine) come from
+this app's own runs on real drives: footage, traces and numbers. The one
+exception is the four app clips in the video, which are from the simulator.
+Sources: [docs/media](docs/media/README.md).
+
+The screenshots are not live captures from real drives. They come from two
+sources, and each one shows which in its top bar: a grey **replay** or
+**simulator** tag next to the drive count.
 
 **Replay of real runs.** The tuning engine is a port of `a6_auto_tune`, the
 one-click tuner that runs inside LinuxCNC and Probe Basic on the
