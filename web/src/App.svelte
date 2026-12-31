@@ -74,6 +74,24 @@
   // END Quit
 
   const bus = $derived(live.status?.bus);
+  // Stop band keys (#26, #27)
+  const heldVertical = $derived(live.axes.filter((a) => a.vertical && a.enabled && !a.busy).map((a) => a.name));
+  const pendingApply = $derived(live.status?.apply ?? null);
+  let bandWorking = $state(false);
+  let bandError = $state('');
+  async function switchOff(a: string) {
+    bandWorking = true; bandError = '';
+    try { await api.disarm(a); } catch (e) { bandError = `${a} not switched off: ${msg(e)}`; } finally { bandWorking = false; }
+  }
+  async function discardTune() {
+    if (!pendingApply) return;
+    bandWorking = true; bandError = '';
+    try {
+      const out = await api.applyRun(pendingApply.run_id, []);
+      const failed = Object.entries(out.axes).filter(([, v]) => v.startsWith('write-back failed'));
+      if (failed.length) bandError = failed.map(([a, v]) => `${a}: ${v}`).join('. ');
+    } catch (e) { bandError = `Tune not discarded: ${msg(e)}`; } finally { bandWorking = false; }
+  }
   const jit = $derived(bus ? jitterLevel(bus.jitter_us_max, bus.cycle_us) : 'ok');
   const fallback = $derived(live.status?.fallback ? live.status.fallback_reason || 'Real-time core not loaded.' : '');
   let fallbackSeen = $state('');
@@ -221,8 +239,26 @@
       <strong>Stop latched: {stopReason(bus?.stop_reason, alarms)}.</strong>
       <span>No motion until cleared. Clear only after checking the machine. Clear stop also resets a drive in alarm.</span>
       <span class="spacer"></span>
+      <!-- START stop-band keys (issues #26, #27): silence a vertical axis that
+           STOP left holding, and throw away a tune whose question is open. -->
+      {#each heldVertical as a (a)}
+        <button class="btn band-key" onclick={() => switchOff(a)} disabled={bandWorking}
+                title="{a} is vertical: STOP leaves it on and holding. The brake holds it once off.">Switch {a} off (brake holds)</button>
+      {/each}
+      {#if pendingApply}
+        <button class="btn band-key" onclick={discardTune} disabled={bandWorking}
+                title="Writes the gains from before run {pendingApply.run_id} back on {pendingApply.axes.join(', ')}. The drives stay off.">Discard tune: previous gains back</button>
+      {/if}
+      <!-- END stop-band keys -->
       <button class="btn" onclick={() => live.clearStop()}>Clear stop</button>
     </div>
+    {#if bandError}
+      <div class="banner stopped" role="alert">
+        <strong>{bandError}</strong>
+        <span class="spacer"></span>
+        <button class="btn sm" onclick={() => (bandError = '')}>Dismiss</button>
+      </div>
+    {/if}
   {/if}
   {#if idleAlarms.length || live.alarmError}
     <div class="banner warn alarm" role="status">
@@ -409,6 +445,7 @@
   .banner .spacer { flex: 1; }
   .banner.stopped { background: var(--stop); color: #fff; position: relative; padding-left: 52px; min-height: 52px; }
   .banner.stopped strong { font-size: 18px; font-weight: 600; }
+  .banner.stopped .band-key { background: #fff; color: var(--stop); border-color: #fff; font-weight: 700; }
   .banner.warn { background: var(--amber-fill); color: var(--ink); }
   .banner.alarm { border-bottom: 1px solid var(--amber); }
   .alarm-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }

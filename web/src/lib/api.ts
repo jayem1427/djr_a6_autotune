@@ -1,4 +1,4 @@
-import type { ReplayPlayer, ReplayRun, Backup, BusHandover, CompareResult, ContourPlan, DriveCycle, FastCaptureResult, FeedbackLimits, Mark, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, Proposal, RunDetail, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
+import type { ReplayPlayer, ReplayRun, Backup, BusHandover, CompareResult, ContourPlan, DriveCycle, FastCaptureResult, FeedbackLimits, Mark, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, Proposal, RunDetail, RunGains, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -96,6 +96,12 @@ export const api = {
   cancelTune: () => call('POST', '/api/tune/cancel'),
   /** Apply changes? Keep the new gains on `keep`, write the old ones back on the rest of the run's axes. */
   applyRun: (runId: string, keep: string[]) => call<{ run_id: string; axes: Record<string, string> }>('POST', '/api/tune/apply', { run_id: runId, keep }),
+  /** Gains a past run can put back (issue #30): per axis its result and the gains from before it. */
+  runGains: (id: string) => call<RunGains>('GET', `/api/runs/${encodeURIComponent(id)}/gains`),
+  previewRunGains: (id: string, axis: string, which: 'result' | 'before') =>
+    call<{ changes: { key: string; label: string; unit: string; old: number | null; new: number }[] }>('GET', `/api/runs/${encodeURIComponent(id)}/gains/preview?axis=${encodeURIComponent(axis)}&which=${which}`),
+  loadRunGains: (id: string, axis: string, which: 'result' | 'before') =>
+    call<{ backup_id: string; restored: string[]; left_off?: boolean }>('POST', `/api/runs/${encodeURIComponent(id)}/gains/load`, { axis, which }),
   runs: () => call<RunSummary[]>('GET', '/api/runs'),
   run: (id: string) => call<RunDetail>('GET', `/api/runs/${encodeURIComponent(id)}`),
   feedback: (id: string) => call<{ marks: Mark[] }>('GET', `/api/runs/${encodeURIComponent(id)}/feedback`),

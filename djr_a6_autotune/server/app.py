@@ -1055,6 +1055,26 @@ async def run_detail(request):
     return _json(await _call(request, _svc(request).get_run, request.match_info["id"]))
 
 
+async def run_gains(request):
+    return _json(await _call(request, _svc(request).run_gains, request.match_info["id"]))
+
+
+async def run_gains_preview(request):
+    """What loading a past run's gains on one axis would change. Reads only."""
+    q = request.query
+    return _json({"changes": await _call(request, _svc(request).preview_run_gains, request.match_info["id"],
+                                         q.get("axis", ""), q.get("which", ""))})
+
+
+async def run_gains_load(request):
+    """Put a past run's gains (its result, or those from before it) on one axis (issue #30)."""
+    body = await _body(request)
+    if not isinstance(body, dict) or not isinstance(body.get("axis"), str) or not isinstance(body.get("which"), str):
+        raise BadRequest('body must be {"axis": name, "which": "result" | "before"}')
+    return _json(await _call(request, _svc(request).load_run_gains, request.match_info["id"],
+                             body["axis"], body["which"]))
+
+
 # Feedback on a run: these change only the app's own record of the run
 # (feedback.json). None of them moves an axis or writes to a drive.
 
@@ -1397,6 +1417,9 @@ def create_app(
     r.add_post("/api/tune/apply", tune_apply)
     r.add_get("/api/runs", runs)
     r.add_get("/api/runs/{id}", run_detail)
+    r.add_get("/api/runs/{id}/gains", run_gains)
+    r.add_get("/api/runs/{id}/gains/preview", run_gains_preview)
+    r.add_post("/api/runs/{id}/gains/load", run_gains_load)
     r.add_get("/api/runs/{id}/feedback", feedback_list)
     r.add_post("/api/runs/{id}/feedback", feedback_add)
     r.add_get("/api/runs/{id}/feedback/limits", feedback_limits)

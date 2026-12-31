@@ -260,7 +260,7 @@ def test_write_params_backs_up_first_and_restore_puts_it_back(harness):
     assert out["params"][key] == pytest.approx(before + 7.5)
     backups = h.svc.list_backups("X")
     assert [b["id"] for b in backups] == [out["backup_id"]] and backups[0]["label"] == "pre_write"
-    path = os.path.join(h.svc.paths.backups_dir, "X", out["backup_id"] + ".json")
+    path = os.path.join(h.svc._backup_dir("X"), out["backup_id"] + ".json")
     assert json.load(open(path))["params"][key] == pytest.approx(before)
 
     restored = h.svc.restore_backup("X", out["backup_id"])

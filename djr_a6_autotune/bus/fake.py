@@ -449,6 +449,8 @@ class FakeBus:
     def enable(self, slave: int) -> None:
         with self._lock:
             drive = self._drive(slave)
+            if self._stop_latched:  # like the core (rd_rt.c, RD_CMD_ENABLE)
+                raise BusError(f"stop latched: {self._stop_reason}")
             if drive.fault:
                 raise BusError(f"slave {slave} is in fault: reset it first")
             self._last_heartbeat = time.monotonic()

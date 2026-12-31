@@ -1104,6 +1104,52 @@ class DemoService:
             self._note_apply(pending["run_id"], {axis: f"not applied, backup {backup_id} restored"}, bool(rest))
         return {"params": params, "backup_id": bid}
 
+    # -- gains of a past run (issue #30), same answers as the real service ---
+
+    def run_gains(self, run_id: str) -> Dict[str, Any]:
+        run = self.get_run(run_id)
+        rows: Dict[str, Dict[str, Any]] = {}
+        for name, entry in (run.get("summary") or {}).items():
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("backup_before") or entry.get("backup_after"):
+                rows[name] = {"axis": name, "before": entry.get("backup_before") or "",
+                              "result": entry.get("backup_after") or ""}
+            for axis, backup in (entry.get("backups") or {}).items():
+                rows.setdefault(axis, {"axis": axis, "before": backup, "result": ""})
+        names = {a.name: a for a in self._setup.axes}
+        for row in rows.values():
+            ax = names.get(row["axis"])
+            row["vertical"] = bool(ax and ax.vertical)
+            have = {b["id"] for b in self._backups.get(row["axis"], [])}
+            row["missing"] = []
+            for which in ("before", "result"):
+                if row[which] and row[which] not in have:
+                    row["missing"].append(f"backup {row[which]} not found")
+                    row[which] = ""
+        why = "a run is in progress" if self._tune["running"] else ""
+        return {"run_id": run_id, "machine": "sim", "why": why, "axes": sorted(rows.values(), key=lambda r: r["axis"])}
+
+    def preview_run_gains(self, run_id: str, axis: str, which: str) -> List[Dict[str, Any]]:
+        row = next((r for r in self.run_gains(run_id)["axes"] if r["axis"] == axis), None)
+        if row is None or which not in ("result", "before") or not row[which]:
+            raise KeyError(f"run {run_id} has no such gains for axis {axis}")
+        return self.preview_gains(axis, backup_id=row[which])
+
+    def load_run_gains(self, run_id: str, axis: str, which: str) -> Dict[str, Any]:
+        if which not in ("result", "before"):
+            raise ValueError('which must be "result" or "before"')
+        info = self.run_gains(run_id)
+        if info["why"]:
+            raise RuntimeError(f"gains of run {run_id} not loaded: {info['why']}")
+        row = next((r for r in info["axes"] if r["axis"] == axis), None)
+        if row is None or not row[which]:
+            raise KeyError(f"run {run_id} has no such gains for axis {axis}")
+        out = self.restore_backup(axis, row[which])
+        self._log("info", line(axis, "gains loaded", f"run {run_id}",
+                               "result of the run" if which == "result" else "gains from before the run"))
+        return {**out, "run_id": run_id, "axis": axis, "which": which, "source_backup": row[which]}
+
     # -- Apply changes? (issue #18) -----------------------------------------
 
     def _apply_view(self) -> Optional[Dict[str, Any]]:
@@ -1791,8 +1837,10 @@ class DemoService:
         yield progress("finalize", "nothing written" if req.dry_run else "gains stored on the drive", 1, 1)
         yield from note("end", "dry run" if req.dry_run else status.replace("_", " "), reason, "nothing written" if req.dry_run else "",
                         level="warn" if status == "failed" else "info")
+        kept = not req.dry_run and status in ("improved", "margin_limited")
         summary[axis] = {"before": before, "after": after, "notes": notes, "status": status,
-                         "backup_before": None if req.dry_run else self._run_backups.get(axis)}
+                         "backup_before": None if req.dry_run else self._run_backups.get(axis),
+                         "backup_after": self._add_backup(axis, "one_click") if kept else None}
 
     def _apply_gains(self, axis: str, gains: Dict[str, float]) -> None:
         for name, key in GAIN_KEYS.items():

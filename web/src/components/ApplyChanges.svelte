@@ -26,10 +26,10 @@
   );
   const flip = (a: string) => (keep = keep.includes(a) ? keep.filter((x) => x !== a) : axes.filter((x) => x === a || keep.includes(x)));
 
-  async function answer() {
+  async function answer(which: string[] = keep) {
     working = true; error = '';
     try {
-      const out = await api.applyRun(runId, keep);
+      const out = await api.applyRun(runId, which);
       const failed = Object.entries(out.axes).filter(([, v]) => v.startsWith('write-back failed'));
       if (failed.length) error = failed.map(([a, v]) => `${a}: ${v}`).join('. ');
       onanswer?.(out.axes);
@@ -56,7 +56,12 @@
     <p class="note warn"><strong>{a} is vertical.</strong> Writing the previous gains switches the drive off for a moment: the brake holds {a}.</p>
   {/each}
   {#if error}<p class="note error">{error}</p>{/if}
-  <button class="btn primary big" onclick={answer} disabled={working}>{working ? 'Writing…' : label}</button>
+  <div class="keys">
+    <button class="btn primary big" onclick={() => answer()} disabled={working}>{working ? 'Writing…' : label}</button>
+    <!-- Discard is always in sight (issue #27): every axis of the run gets its gains from before the run. -->
+    <button class="btn discard" onclick={() => answer([])} disabled={working}
+            title="Writes the gains from before the run back on {axes.join(', ')}">Discard: previous gains back on {axes.join(', ')}</button>
+  </div>
 </section>
 
 <style>
@@ -78,6 +83,8 @@
   .tick .ax { grid-row: 1 / 3; font-size: 30px; font-weight: 700; line-height: 1; }
   .tick .what { font-size: 15px; font-weight: 600; }
   .tick .row { grid-column: 3; font-size: 13px; color: var(--ink-2); }
-  .apply .btn.big { height: 50px; font-size: 19px; min-width: 240px; grid-column: 3; grid-row: 1; }
+  .keys { grid-column: 3; grid-row: 1; display: grid; gap: 6px; }
+  .apply .btn.big { height: 50px; font-size: 19px; min-width: 240px; }
+  .apply .discard { height: 36px; font-size: 15px; }
   .note { margin: 0; }
 </style>

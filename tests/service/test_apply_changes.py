@@ -112,3 +112,51 @@ def test_a_dry_run_asks_nothing(harness):
     h = harness().connect()
     _run(h, ("X",), dry_run=True)
     assert h.svc.pending_apply() is None
+
+
+def _vertical_y():
+    from djr_a6_autotune.contracts import AxisSetup, MachineSetup
+    return MachineSetup(name="test rig", interface="sim://a6x4", cycle_us=1000,
+                        axes=[AxisSetup("X", 0), AxisSetup("Y", 1, vertical=True)], source="manual")
+
+
+@pytest.mark.parametrize("vertical", [False, True])
+def test_discard_with_a_stop_latched_puts_the_gains_back_and_leaves_the_axis_off(harness, vertical):
+    """Issue #27: STOP first (a vertical axis stays on and holding), then
+    discard. The old values reached the drive but the app called it a failure
+    because the drive could not be switched back on under the latched stop."""
+    h = harness(_vertical_y() if vertical else None).connect()
+    before = {a: h.svc.read_params(a)["params"] for a in ("X", "Y")}
+    run_id = _run(h)
+    pend = h.svc.pending_apply()
+    assert pend and set(pend["axes"]) == {"X", "Y"}
+    h.svc.stop("button")
+    assert h.svc.status()["bus"]["stop_latched"]
+    if vertical:
+        assert h.axis("Y")["enabled"], "a vertical axis stays powered on STOP"
+    out = h.svc.apply_run(run_id, [])
+    assert out["axes"] == {"X": "not applied", "Y": "not applied"}
+    assert h.svc.pending_apply() is None
+    for a in ("X", "Y"):
+        assert h.svc.read_params(a)["params"] == before[a]
+        assert not h.axis(a)["enabled"] and not h.axis(a)["armed"]
+    rec = _record(h, run_id)["apply"]
+    assert rec["state"] == "discarded"
+    left_off = [e["message"] for e in h.of("log") if "drive left off" in e["message"]]
+    assert bool(left_off) == vertical, left_off
+    # and quitting afterwards has nothing left to answer
+    h.svc.disconnect()
+    assert _record(h, run_id)["apply"]["state"] == "discarded"
+
+
+def test_quit_with_a_stop_latched_and_the_question_open_puts_the_gains_back(harness):
+    h = harness(_vertical_y()).connect()
+    before = {a: h.svc.read_params(a)["params"] for a in ("X", "Y")}
+    run_id = _run(h)
+    h.svc.stop("button")
+    h.svc.disconnect()
+    rec = _record(h, run_id)["apply"]
+    assert rec["state"] == "disconnect" and set(rec["axes"].values()) == {"not applied"}
+    h.connect()
+    for a in ("X", "Y"):
+        assert h.svc.read_params(a)["params"] == before[a]

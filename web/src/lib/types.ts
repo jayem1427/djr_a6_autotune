@@ -41,7 +41,7 @@ export interface GangState {
 export interface MachineSetup { name: string; interface: string; cycle_us: number; axes: AxisSetup[]; source: string }
 
 export interface AxisState {
-  name: string; slave: number; armed: boolean; enabled: boolean; fault: boolean;
+  name: string; slave: number; armed: boolean; enabled: boolean; vertical?: boolean; fault: boolean;
   pos: number; origin: number; cmd: number; vel: number; torque_pct: number; ferr: number;
   di: boolean[]; limits: { neg: boolean; pos: boolean }; travel: [number, number];
   busy: boolean; error: string; unit?: Unit;
@@ -265,4 +265,13 @@ export interface RigidityResult {
   not_restored: { key: string; was: number; now: number }[];
   labels: Record<string, string>; units: Record<string, string>; simulated: boolean;
   created: string; files: { json?: string; csv?: string };
+}
+
+/** GET /api/runs/{id}/gains (issue #30): backups a run left, per axis. */
+export interface RunGains {
+  run_id: string;
+  machine: 'real' | 'sim' | 'gantry';
+  /** Why nothing can be loaded now; empty when it can. */
+  why: string;
+  axes: { axis: string; before: string; result: string; vertical: boolean; missing: string[] }[];
 }

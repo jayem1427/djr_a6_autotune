@@ -5,6 +5,7 @@
   import RunCharts from '../components/RunCharts.svelte';
   import SummaryTable from '../components/SummaryTable.svelte';
   import CircleView from '../components/CircleView.svelte';
+  import RunGains from '../components/RunGains.svelte';
   import { withSteps } from '../lib/feedback.svelte';
   import type { Measurement, RunDetail, RunSummary, Unit } from '../lib/types';
 
@@ -124,6 +125,7 @@
             <p class="muted">No before / after summary.</p>
           {/if}
         </section>
+        {#if !detail.dry_run}<RunGains runId={detail.run_id} />{/if}
 
         {#if measurements.length}
           <RunCharts {measurements} {axes} {unitOf} bind:picked asideTitle="Measurements" runId={detail.run_id}>

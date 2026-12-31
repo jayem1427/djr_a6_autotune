@@ -55,7 +55,7 @@ from .contracts import (
 from .drives import DriveProfile, match_slave
 from .drives.base import AXIS_UNIT
 from .engine.config import OptionError, config_for_axis, estimate_campaign_seconds, settings_for
-from .engine.io import StandaloneTuneIO, wait_play
+from .engine.io import ReenableError, StandaloneTuneIO, wait_play
 from . import fastcapture, feedback
 from .alarms import DriveAlarms, fault_words, stop_slave
 from .gang_detect import GangDetector
@@ -1282,6 +1282,7 @@ class AutotuneService:
                     "tunable": rt.profile.has_gain_map(),
                     "armed": rt.armed,
                     "enabled": a.enabled,
+                    "vertical": axis.vertical,
                     "fault": a.fault,
                     "pos": round((a.pos_counts - zero) * k, 6),
                     "origin": 0.0 if rt.armed else None,
@@ -2318,6 +2319,18 @@ class AutotuneService:
         values, failed = rt.profile.read_params(bus, setup.slave, setup.counts_per_unit)
         if not values:
             raise ServiceError(f"backup failed: no parameter of axis {axis} could be read")
+        # A run widens 0x6065 while it tunes and saves its result backup before
+        # putting it back. Store the window the axis normally has, so restoring
+        # that backup never leaves the wide tuning window on the drive.
+        key = rt.profile.ferr_window_key
+        marker = os.path.join(self.paths.state_dir, f"ferr_window_{axis}.json")
+        if key and key in values and os.path.isfile(marker):
+            try:
+                with open(marker, "r", encoding="utf-8") as fh:
+                    values[key] = float(json.load(fh)["prior"])
+                notes = (notes + "; " if notes else "") + "0x6065 stored as before the run (widened while tuning)"
+            except Exception:  # noqa: BLE001 - keep what the drive has
+                pass
         followers = []
         for f in setup.followers:
             fvalues, ffailed = rt.profile.read_params(bus, f.slave, setup.counts_per_unit)
@@ -2425,17 +2438,35 @@ class AutotuneService:
         if before is None:  # the old values, for the log
             before = self._backup_params(axis, backup_id) if backup_id else {}
         rt.writing = True
+        left_off = False
         try:
             io = self._io(setup, rt)
             if fclean is not None:
                 result = io.write_profile_params(clean, follower_by_key=fclean)
             else:
                 result = io.write_profile_params(clean)
+        except ReenableError as exc:
+            # The values are on the drive; only switching it back on failed.
+            # With a stop latched that is what should happen: the drive stays
+            # off (a vertical axis on its brake) and the write counts as done
+            # (issue #27: putting gains back after STOP was called a failure).
+            if not self._stop_latched_now():
+                if setup.followers:
+                    self._gang_write_failed(setup, rt, str(exc))
+                raise ServiceError(
+                    f"parameter write failed: {exc} (backup {backup_id} holds the values "
+                    "that were on the drive before this write)"
+                ) from exc
+            result = dict(exc.result)
+            left_off = True
+            self._switch_off(setup, rt, f"axis {axis}: stop latched during a parameter write")
+            self._log("warn", line(axis, "drive left off", "stop latched", "values written"))
         except Exception as exc:  # noqa: BLE001
             if setup.followers:
                 self._gang_write_failed(setup, rt, str(exc))
             raise ServiceError(
-                f"parameter write failed: {exc} (backup {backup_id} holds the previous values)"
+                f"parameter write failed: {exc} (backup {backup_id} holds the values "
+                "that were on the drive before this write)"
             ) from exc
         finally:
             rt.writing = False
@@ -2449,6 +2480,7 @@ class AutotuneService:
             "backup_id": backup_id,
             "written": result["written"],
             "failed": [{"key": k, "error": e} for k, e in result["failed"]],
+            "left_off": left_off,
         }
         for key in result["written"]:
             for slave, new in ((s, v) for s, v in (
@@ -2465,6 +2497,12 @@ class AutotuneService:
                      *(f"{k}: {e}" for k, e in result["failed"])),
             )
         return out
+
+    def _stop_latched_now(self) -> bool:
+        try:
+            return bool(self._bus.snapshot().stop_latched)
+        except Exception:  # noqa: BLE001 - unknown: not latched, so the error is reported
+            return False
 
     def _gang_write_failed(self, setup: AxisSetup, rt: _AxisRuntime, why: str) -> None:
         """A write that failed on one drive of a ganged axis may leave the two
@@ -3690,7 +3728,8 @@ class AutotuneService:
             raise BadRequest(f"not in run {run_id}: {', '.join(unknown)}")
         if self._tune.running:
             raise ServiceError("a tuning run is in progress")
-        answers = self._answer_apply(pending, set(keep), "applied")
+        # Nothing kept is a discard: every axis gets its gains from before the run.
+        answers = self._answer_apply(pending, set(keep), "applied" if keep else "discarded")
         return {"run_id": run_id, "axes": answers, "pending": self._apply_view()}
 
     def _answer_apply(self, pending: Dict[str, Any], keep: set, how: str) -> Dict[str, str]:
@@ -3709,9 +3748,10 @@ class AutotuneService:
                 self._log("info", line(name, "apply", "new gains kept", f"run {pending['run_id']}"))
                 continue
             try:
-                self.restore_backup(name, backup)
+                res = self.restore_backup(name, backup)
                 answers[name] = "not applied"
-                self._log("info", line(name, "apply", "previous gains written back", f"backup {backup}"))
+                self._log("info", line(name, "apply", "previous gains written back", f"backup {backup}",
+                                       "drive left off, stop latched" if res.get("left_off") else ""))
             except Exception as exc:  # noqa: BLE001 - one axis must not hide the others
                 answers[name] = f"write-back failed: {exc}"
                 still[name] = backup
@@ -3867,6 +3907,136 @@ class AutotuneService:
             }
             out.append(data)
         return out
+
+    # ------------------------------------------------- gains of a past run
+
+    def run_gains(self, run_id: str) -> Dict[str, Any]:
+        """What History can put back on the drives from a run (issue #30):
+        per axis the backup of the run's result and the one from before it.
+        ``why`` says why nothing can be loaded now (another kind of machine,
+        not connected, a run in progress); per axis ``missing`` names a backup
+        that is gone or an axis that is not set up now. Reads only."""
+        run = self._run_record(run_id)
+        family = setup_family(str(run.get("interface") or ""))
+        rows: Dict[str, Dict[str, Any]] = {}
+        for name, entry in (run.get("summary") or {}).items():
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("backup_before") or entry.get("backup_after"):
+                rows[name] = {"axis": name, "before": entry.get("backup_before") or "",
+                              "result": entry.get("backup_after") or ""}
+            for axis, backup in (entry.get("backups") or {}).items():  # Circle: per drive, from before
+                rows.setdefault(axis, {"axis": axis, "before": backup, "result": ""})
+        why = ""
+        if not self._connected:
+            why = "not connected"
+        elif family != self._backup_family():
+            why = f"run on the {family} machine, this session is the {self._backup_family()} machine"
+        elif self._tune.running:
+            why = "a run is in progress"
+        names = {a.name: a for a in self._setup.axes}
+        for row in rows.values():
+            ax = names.get(row["axis"])
+            row["vertical"] = bool(ax and ax.vertical)
+            missing = []
+            if ax is None:
+                missing.append(f"axis {row['axis']} not set up")
+            else:
+                for which in ("before", "result"):
+                    bid = row[which]
+                    if bid and not os.path.isfile(os.path.join(self._backup_dir(row["axis"]), bid + ".json")):
+                        missing.append(f"backup {bid} not found")
+                        row[which] = ""
+            row["missing"] = missing
+        return {"run_id": run_id, "machine": family, "why": why,
+                "axes": sorted(rows.values(), key=lambda r: r["axis"])}
+
+    def _run_gain_values(self, run_id: str, axis: str, which: str) -> Tuple[str, Dict[str, float], bool]:
+        """The backup and the values that loading ``which`` of a run writes.
+
+        "before" is the whole backup taken before the run touched anything.
+        "result" is the tuning gains only (the profile's gain map): the result
+        backup is taken while the run still has its temporary settings on, such
+        as the widened following error window (0x6065), and those must never
+        go back on a drive. Returns (backup id, values, whole backup?)."""
+        if which not in ("result", "before"):
+            raise BadRequest('which must be "result" or "before"')
+        info = self.run_gains(run_id)
+        if info["why"]:
+            raise ServiceError(f"gains of run {run_id} not loaded: {info['why']}")
+        row = next((r for r in info["axes"] if r["axis"] == axis), None)
+        if row is None:
+            raise NotFound(f"run {run_id} holds no gains for axis {axis}")
+        backup = row[which]
+        if not backup:
+            raise NotFound(f"run {run_id} has no {'result' if which == 'result' else 'starting'} gains for axis {axis}"
+                           + (f" ({'; '.join(row['missing'])})" if row["missing"] else ""))
+        setup, rt, _ = self._require(axis)
+        data = self._backup_data(axis, backup)
+        self._check_backup_family(backup, data)
+        if data.get("profile") and data["profile"] != rt.profile.id:
+            raise ServiceError(f"backup {backup} is for drive profile {data['profile']}, axis {axis} is {rt.profile.id}")
+        if setup.followers or data.get("followers"):
+            if which == "result":
+                raise ServiceError(f"axis {axis} has two drives: load the result from Drive parameters, backup {backup}")
+            return backup, {}, True
+        if which == "before":
+            return backup, {}, True
+        by_key = rt.profile.param_by_key
+        gain_keys = set(rt.profile.tuning.as_dict().values()) if rt.profile.has_gain_map() else set()
+        values = {k: float(v) for k, v in (data.get("params") or {}).items()
+                  if k in gain_keys and k in by_key and by_key[k].writable and isinstance(v, (int, float))}
+        if not values:
+            raise ServiceError(f"backup {backup} holds no tuning gains for axis {axis}")
+        return backup, values, False
+
+    def preview_run_gains(self, run_id: str, axis: str, which: str) -> List[Dict[str, Any]]:
+        """What loading ``which`` of a run on ``axis`` would change. Reads only."""
+        backup, values, whole = self._run_gain_values(run_id, axis, which)
+        if whole:
+            return self.preview_gains(axis, backup_id=backup)
+        setup, rt, _ = self._require(axis)
+        by_key = rt.profile.param_by_key
+        now = self.read_params(axis)["params"]
+        cpu = setup.counts_per_unit
+        out = []
+        for key, value in values.items():
+            p = by_key[key]
+            if key in now and p.to_raw(value, cpu) == p.to_raw(float(now[key]), cpu):
+                continue
+            out.append({"key": key, "label": p.label, "unit": p.schema(setup.unit)["unit"], "old": now.get(key), "new": value})
+        return out
+
+    def load_run_gains(self, run_id: str, axis: str, which: str) -> Dict[str, Any]:
+        """Put the gains of a past run on an axis (issue #30): ``which`` is
+        "result" (the run's tuned gains) or "before" (the whole parameter set
+        the drive had before the run). A backup of the gains on the drive now
+        is saved first, as with any write."""
+        backup, values, whole = self._run_gain_values(run_id, axis, which)
+        if whole:
+            result = self.restore_backup(axis, backup)
+        else:
+            self._no_readout()
+            changes = {c["key"]: c["new"] for c in self.preview_run_gains(run_id, axis, which)}
+            if changes:
+                result = self._write_checked(axis, changes, "pre_load_run")
+            else:
+                result = {"params": self.read_params(axis)["params"], "backup_id": "", "written": [], "failed": []}
+            result["restored"] = result.pop("written")
+            self._restored_by_hand(axis, backup, False)
+        self._log("info", line(axis, "gains loaded", f"run {run_id}",
+                               "result of the run" if which == "result" else "gains from before the run",
+                               f"backup {backup}"))
+        return {**result, "run_id": run_id, "axis": axis, "which": which, "source_backup": backup}
+
+    def _run_record(self, run_id: str) -> Dict[str, Any]:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id or ""):
+            raise BadRequest("bad run id")
+        try:
+            with open(os.path.join(self.paths.runs_dir, run_id, "run.json"), "r", encoding="utf-8") as fh:
+                return json.load(fh)
+        except FileNotFoundError:
+            raise NotFound(f"no run {run_id!r}") from None
 
     def get_run(self, run_id: str) -> Dict[str, Any]:
         if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id or ""):
