@@ -2282,9 +2282,31 @@ class AutotuneService:
             "profile": rt.profile.describe(),
         }
 
+    def _backup_family(self) -> str:
+        """Which kind of machine the session is on: "real", "sim" or "gantry"."""
+        return setup_family(self._setup.interface or "")
+
     def _backup_dir(self, axis: str) -> str:
+        """Backups of an axis. The real machine, the standard simulator and the
+        gantry simulator each keep their own folder (like their setups), so a
+        simulator opened from the normal app never writes into the real
+        machine's backups (issue #30)."""
         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", axis) or "axis"
-        return os.path.join(self.paths.backups_dir, safe)
+        family = self._backup_family()
+        if family == ("sim" if self._force_sim else "real") or not self._setup.interface:
+            root = self.paths.backups_dir
+        else:
+            root = self.paths.backups_dir + "_" + family
+        return os.path.join(root, safe)
+
+    def _check_backup_family(self, backup_id: str, data: Dict[str, Any]) -> None:
+        """Refuse a backup saved on the other kind of machine. Backups from
+        before this check carry no interface and are allowed."""
+        saved = data.get("interface")
+        if saved and saved != self._backup_family():
+            raise ServiceError(
+                f"backup {backup_id} is from the {saved} machine, this session is the {self._backup_family()} machine"
+            )
 
     def _backup_params(self, axis: str, backup_id: str) -> Dict[str, float]:
         with open(os.path.join(self._backup_dir(axis), backup_id + ".json"), "r", encoding="utf-8") as fh:
@@ -2319,6 +2341,7 @@ class AutotuneService:
                 "axis": axis,
                 "slave": setup.slave,
                 "profile": rt.profile.id,
+                "interface": self._backup_family(),
                 "counts_per_unit": setup.counts_per_unit,
                 "params": values,
                 "unread": failed,
@@ -2808,6 +2831,7 @@ class AutotuneService:
         by_key = rt.profile.param_by_key
         if backup_id:
             data = self._backup_data(axis, backup_id)
+            self._check_backup_family(backup_id, data)
             if data.get("profile") and data["profile"] != rt.profile.id:
                 raise ServiceError(f"backup {backup_id} is for drive profile {data['profile']}")
             want = dict(data.get("params") or {})
@@ -2840,6 +2864,7 @@ class AutotuneService:
                 data = json.load(fh)
         except FileNotFoundError:
             raise NotFound(f"no backup {backup_id!r} for axis {axis}") from None
+        self._check_backup_family(backup_id, data)
         if data.get("profile") and data["profile"] != rt.profile.id:
             raise ServiceError(
                 f"backup {backup_id} is for drive profile {data['profile']}, "

@@ -91,3 +91,41 @@ def test_sim_session_keeps_setup_json(tmp_path):
         assert svc._setup_file("sim://gantry").endswith("setup_gantry.json")
     finally:
         svc.close()
+
+
+def test_simulator_backups_stay_out_of_the_real_machines_folder(tmp_path):
+    """Issue #30: a gantry simulator opened from the normal app wrote its gain
+    backups into backups/X of the real mill."""
+    import pytest
+    from djr_a6_autotune.service import ServiceError
+
+    svc = AutotuneService(home=str(tmp_path), disable_settle_s=0.0)
+    try:
+        svc.connect(_gantry())
+        backup_id = svc.save_backup("X", "from the gantry sim")["id"]
+        folder = svc._backup_dir("X")
+        assert folder.endswith(os.path.join("backups_gantry", "X"))
+        with open(os.path.join(folder, backup_id + ".json"), encoding="utf-8") as fh:
+            assert json.load(fh)["interface"] == "gantry"
+        assert not os.path.isdir(os.path.join(svc.paths.backups_dir, "X"))
+        # a backup that says it is from the real machine is refused here
+        real = os.path.join(folder, "real_one.json")
+        with open(os.path.join(folder, backup_id + ".json"), encoding="utf-8") as fh:
+            data = json.load(fh)
+        data.update(id="real_one", interface="real")
+        with open(real, "w", encoding="utf-8") as fh:
+            json.dump(data, fh)
+        with pytest.raises(ServiceError, match="real machine"):
+            svc.restore_backup("X", "real_one")
+        svc.disconnect()
+        svc.connect(MachineSetup(interface="sim://a6x4", axes=[AxisSetup("X", 0)]))
+        assert svc._backup_dir("X").endswith(os.path.join("backups_sim", "X"))
+        assert svc.list_backups("X") == []
+    finally:
+        svc.close()
+    forced = AutotuneService(home=str(tmp_path / "s"), force_sim=True, disable_settle_s=0.0)
+    try:
+        forced.connect(MachineSetup(interface="sim://a6x4", axes=[AxisSetup("X", 0)]))
+        assert forced._backup_dir("X") == os.path.join(forced.paths.backups_dir, "X")
+    finally:
+        forced.close()
