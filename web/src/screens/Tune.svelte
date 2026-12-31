@@ -109,7 +109,34 @@
   async function loadLearned() { try { learned = (await api.learnedLimits()).offers; learnedError = ''; } catch (e) { learned = []; learnedError = msg(e); } }
   $effect(() => { live.connected; live.tuneDone; if (live.connected) loadLearned(); });
   async function resetLearned(a: string) { try { await api.resetLearnedLimits(a); await loadLearned(); } catch (e) { learnedError = msg(e); } }
-  const learnedShown = $derived(rt ? [] : learned.filter((o) => cfg.axes.includes(o.axis)));
+  // Safe start check before the first arm (issue #6): reads only, writes only on request.
+  type StartCheck = Awaited<ReturnType<typeof api.startCheck>>;
+  let checks = $state.raw<Record<string, StartCheck>>({});
+  let checkedFor = '';
+  $effect(() => {
+    const names = live.axes.map((a) => a.name);
+    const key = `${live.connected}|${names.join(',')}|${live.tuneDone}`;
+    if (key === checkedFor || !live.connected || live.tuning) return;
+    checkedFor = key;
+    for (const a of names) api.startCheck(a).then((c) => (checks = { ...checks, [a]: c })).catch(() => {});
+  });
+  const outside = $derived(live.axes.map((a) => checks[a.name]).filter((c): c is StartCheck => !!c && c.checked && !c.ok));
+  let factoryFor = $state<StartCheck | null>(null);
+  let factoryOpen = $state(false);
+  let factoryWorking = $state(false);
+  let factoryError = $state('');
+  let factoryDone = $state('');
+  async function writeFactory() {
+    if (!factoryFor) return;
+    factoryWorking = true; factoryError = '';
+    try {
+      const out = await api.factoryStart(factoryFor.axis);
+      factoryDone = `${factoryFor.axis}: factory start written. Previous gains in backup ${out.backup_id}.`;
+      factoryOpen = false;
+      checks = { ...checks, [factoryFor.axis]: await api.startCheck(factoryFor.axis) };
+    } catch (e) { factoryError = msg(e); } finally { factoryWorking = false; }
+  }
+  const learnedShown = $derived(rt ? [] : learned);
   // The limits were worked out against the parent run's ceiling: the
   // ceiling field is not used for a re-tune.
   const rtAxis = $derived(!!rt && cfg.axes.length === 1 && cfg.axes[0] === rt.axis);
@@ -512,13 +539,28 @@
         {/if}
         {#if propError}<p class="note error">{propError}</p>{/if}
         {#if restored}<p class="note">{restored}</p>{/if}
+        {#if outside.length}
+          <section class="section retune start" aria-label="Start check">
+            <div class="section-head"><h2>Gains outside the safe start range</h2><span class="muted small">vendor critical limits, docs/ALGORITHM.md</span></div>
+            {#each outside as c (c.axis)}
+              <div class="offer">
+                <span class="ax">{c.axis}</span>
+                <span class="what">{c.findings.join('. ')}.</span>
+                <button class="btn sm" onclick={() => { factoryFor = c; factoryError = ''; factoryOpen = true; }}
+                  disabled={!!live.axis(c.axis)?.armed || live.tuning} title={live.axis(c.axis)?.armed ? `Disarm ${c.axis} first` : ''}>Write factory start…</button>
+                <span></span>
+              </div>
+            {/each}
+          </section>
+        {/if}
+        {#if factoryDone}<p class="note ok">{factoryDone}</p>{/if}
         {#if learnedShown.length}
           <section class="section retune learned" aria-label="Limits from earlier marks">
             <div class="section-head"><h2>Limits from earlier marks</h2><span class="muted small">not used unless picked</span></div>
             {#each learnedShown as o (o.axis)}
               <div class="offer">
                 <span class="ax">{o.axis}</span>
-                <span class="what">{o.limits.reasons.map((r) => r.text).join(' ')} <span class="muted small">Run <a class="num" href="#/runs/{encodeURIComponent(o.run_id)}">{o.run_id}</a>, step {o.limits.step}.</span></span>
+                <span class="what">{o.limits.reasons.map((r) => r.text).join('. ')}. <span class="muted small">Run <a class="num" href="#/runs/{encodeURIComponent(o.run_id)}">{o.run_id}</a>, step {o.limits.step}.</span></span>
                 <button class="btn sm" onclick={() => { retune.pending = { runId: o.run_id, axis: o.axis, limits: o.limits }; cfg.axes = [o.axis]; }}>Use on {o.axis}</button>
                 <button class="btn sm quiet" onclick={() => resetLearned(o.axis)}>Reset</button>
               </div>
@@ -701,15 +743,36 @@
 </Dialog>
 
 
+<Dialog bind:open={factoryOpen} title="Write factory start to {factoryFor?.axis ?? ''}">
+  {#if factoryFor}
+    <table class="data">
+      <thead><tr><th>Parameter</th><th class="r">On the drive</th><th class="r">Factory</th></tr></thead>
+      <tbody>
+        {#each Object.entries(factoryFor.factory) as [k, v]}
+          <tr><td>{factoryFor.labels?.[k] ?? k}</td><td class="r num">{factoryFor.gains[k] == null ? '' : trim(factoryFor.gains[k], 4)}</td><td class="r num"><strong>{trim(v, 4)}</strong></td></tr>
+        {/each}
+      </tbody>
+    </table>
+    <p>Soft loop gains, feedforward off: the tuner climbs from here. Backup of the present gains saved first, ready as a set on Compare. Written with the drive off; stored in the drive's EEPROM.</p>
+    {#if factoryFor.vertical}<p class="note warn"><strong>{factoryFor.axis} is vertical.</strong> Soft gains hold less against gravity: arm with the axis supported and watch it hold.</p>{/if}
+  {/if}
+  {#if factoryError}<p class="note error">{factoryError}</p>{/if}
+  {#snippet footer()}
+    <button class="btn" onclick={() => (factoryOpen = false)}>Back</button>
+    <button class="btn primary" onclick={writeFactory} disabled={factoryWorking}>{factoryWorking ? 'Writing…' : 'Write to drive'}</button>
+  {/snippet}
+</Dialog>
+
 <style>
   .cfg { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(360px, 1fr); gap: 28px; align-items: start; max-width: 1500px; }
   :global(.dlg) .nm { font-size: 22px; font-weight: 600; line-height: 1; }
   .retune { border-left: 4px solid var(--blue); padding-left: 12px; }
   .retune ul { margin: 4px 0 10px; padding-left: 18px; display: grid; gap: 2px; }
   .retune p { margin: 4px 0; }
-  .learned .offer { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 4px 0; }
-  .learned .ax { font-weight: 700; font-size: 20px; }
-  .learned .what { font-size: 14.5px; }
+  .start { border-left-color: var(--amber); }
+  .start .offer, .learned .offer { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 4px 0; }
+  .start .ax, .learned .ax { font-weight: 700; font-size: 20px; }
+  .start .what, .learned .what { font-size: 14.5px; }
   .adv { border-top: 1px solid var(--rule); padding-top: 8px; }
   .adv summary { cursor: pointer; font-weight: 500; width: max-content; padding: 2px 0; color: var(--ink-2); }
   .algo { max-width: 260px; margin-top: 10px; }

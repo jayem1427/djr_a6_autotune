@@ -9,6 +9,18 @@ Tested in the simulator only (including the real `serve --sim` process).
 
 ### Added
 
+- **Limits learned from earlier marks** (issue #11). Tune lists, per axis,
+  the newest run whose "this rang" marks give usable limits ("Speed gain max
+  60.13 Hz, step 11 marked"), with **Use** (runs as a re-tune of that run)
+  and **Reset** (hidden until a newer run is marked). Nothing is used unless
+  picked. `GET /api/learned_limits`, `POST /api/axes/{axis}/learned_limits/reset`.
+- **Safe start check** (issue #6). Tune names any axis whose gains break the
+  vendor's critical limits (position gain < 2π × speed gain, integral time >
+  1000 / (2π × speed gain), an active notch above 4 × the speed gain, manual
+  gain mode) and offers **Write factory start…**: the drive's factory loop
+  gains with feedforward off, written with the drive off after a backup.
+  Read-only until the key is pressed; the tuner itself is unchanged.
+  `GET /api/axes/{axis}/start_check`, `POST /api/axes/{axis}/factory_start`.
 - **Discard** on Apply changes? (issue #27): a plain second key, always in
   sight, that puts the gains from before the run back on every axis of it.
   The red stop band shows **Discard tune: previous gains back** while the

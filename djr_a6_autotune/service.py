@@ -4186,6 +4186,71 @@ class AutotuneService:
         result["warnings"] = self._feedback_warnings(name, result)
         return jsonable(result)
 
+    # ----------------------------------------- safe start point (issue #6)
+
+    # The keys a factory start writes, by role: the loop gains, the torque
+    # filter, manual mode and both feedforwards off. Inertia and notches stay.
+    FACTORY_ROLES = ("speed_gain_hz", "pos_gain_rad_s", "integral_ms", "torque_filter_hz",
+                     "manual_mode", "speed_ff_pct", "torque_ff_pct")
+
+    def start_check(self, axis: str) -> Dict[str, Any]:
+        """Compare the gains on a drive with a safe range before it is armed
+        (issue #6). The range is the vendor's critical limits (docs/ALGORITHM.md):
+        position gain < 2π × speed gain, integral time > 1000 / (2π × speed gain),
+        an active notch above 4 × the speed gain, and manual gain mode. (No
+        torque filter rule: the A6-EC's own factory point, 200 Hz at 20 Hz,
+        would fail the "8 × speed gain" one the plan suggested.) Reads only; nothing is
+        changed unless ``write_factory_start`` is called."""
+        setup, rt, _ = self._require(axis)
+        if not rt.profile.has_gain_map():
+            return {"axis": axis, "ok": True, "findings": [], "factory": {}, "gains": {}, "checked": False}
+        roles = rt.profile.tuning.as_dict()
+        now = self.read_params(axis)["params"]
+        g = {r: now.get(k) for r, k in roles.items() if now.get(k) is not None}
+        found: List[str] = []
+        sp = g.get("speed_gain_hz")
+        if sp and sp > 0:
+            kp, ti = g.get("pos_gain_rad_s"), g.get("integral_ms")
+            if kp is not None and kp >= 2 * math.pi * sp:
+                found.append(f"position gain {kp:g} rad/s not below 2π × speed gain ({2 * math.pi * sp:.0f})")
+            if ti is not None and 0 < ti <= 1000.0 / (2 * math.pi * sp):
+                found.append(f"integral time {ti:g} ms not above 1000 / (2π × speed gain) ({1000.0 / (2 * math.pi * sp):.2f} ms)")
+            nf, nd = g.get("notch_freq_hz"), g.get("notch_depth_pct")
+            if nf is not None and nd is not None and nd < 100 and 0 < nf < 4 * sp:
+                found.append(f"notch at {nf:g} Hz below 4 × speed gain ({4 * sp:.0f} Hz)")
+        mode = g.get("manual_mode")
+        if mode is not None and mode != 0:
+            found.append(f"auto gain mode {mode:g} (the tuner works in manual mode 0)")
+        by_key = rt.profile.param_by_key
+        factory = {}
+        for role in self.FACTORY_ROLES:
+            key = roles.get(role)
+            p = by_key.get(key) if key else None
+            if p is not None and p.writable and getattr(p, "default", None) is not None:
+                factory[key] = float(p.default)
+        labels = {k: by_key[k].label for k in factory}
+        return {"axis": axis, "ok": not found, "findings": found, "factory": factory, "gains": g,
+                "labels": labels, "vertical": setup.vertical, "checked": True}
+
+    def write_factory_start(self, axis: str) -> Dict[str, Any]:
+        """Write the profile's factory loop gains (feedforward off) with the
+        drive off, after a backup of the present gains (issue #6). The old
+        gains stay in that backup, ready as candidate A on Compare."""
+        setup, rt, _ = self._require(axis)
+        self._no_readout()
+        info = self.start_check(axis)
+        if not info["factory"]:
+            raise ServiceError(f"axis {axis}: this drive profile has no factory start point")
+        try:
+            on = {x.position: x.enabled for x in self._bus.snapshot().axes}
+        except Exception:  # noqa: BLE001
+            on = {setup.slave: True}
+        if rt.armed or any(on.get(sl, False) for sl in self._drives(setup)):
+            raise ServiceError(f"axis {axis} is on: disarm it before writing the factory start")
+        result = self._write_checked(axis, info["factory"], "before_factory_start")
+        self._log("info", line(axis, "factory start written", f"backup {result['backup_id']}"))
+        return result
+
     # ------------------------------------------- limits learned across runs
 
     def _learned_reset_file(self) -> str:

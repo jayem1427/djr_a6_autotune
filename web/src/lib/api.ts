@@ -102,6 +102,9 @@ export const api = {
     call<{ changes: { key: string; label: string; unit: string; old: number | null; new: number }[] }>('GET', `/api/runs/${encodeURIComponent(id)}/gains/preview?axis=${encodeURIComponent(axis)}&which=${which}`),
   loadRunGains: (id: string, axis: string, which: 'result' | 'before') =>
     call<{ backup_id: string; restored: string[]; left_off?: boolean }>('POST', `/api/runs/${encodeURIComponent(id)}/gains/load`, { axis, which }),
+  /** Gains on a drive against the vendor's critical limits, before the first arm (issue #6). Reads only. */
+  startCheck: (a: string) => call<{ axis: string; ok: boolean; checked: boolean; findings: string[]; factory: Record<string, number>; gains: Record<string, number>; labels?: Record<string, string>; vertical?: boolean }>('GET', `${ax(a)}/start_check`),
+  factoryStart: (a: string) => call<{ backup_id: string; written: string[] }>('POST', `${ax(a)}/factory_start`),
   /** Limits learned from marks on earlier runs, offered per axis (issue #11). */
   learnedLimits: () => call<{ offers: { axis: string; run_id: string; started: string; limits: FeedbackLimits }[] }>('GET', '/api/learned_limits'),
   resetLearnedLimits: (a: string) => call<{ axis: string; reset: boolean }>('POST', `${ax(a)}/learned_limits/reset`),
