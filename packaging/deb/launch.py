@@ -55,7 +55,27 @@ def _clear_ambient() -> None:
     _clear_inheritable()
 
 
+# Commands that only talk to the running app over HTTP (cli_client.py, the MCP
+# server) need no capability at all. They drop every one before any of their
+# code runs, so the MCP SDK (which may come from the user's own folder, see
+# ``mcp --install-sdk``) never runs with one.
+CLIENT_COMMANDS = {"status", "watch", "runs", "params", "backups", "preview", "marks", "limits",
+                   "propose", "proposal", "stop", "mcp"}
+
+
+def _drop_all() -> None:
+    """capset with every set empty (both 32-bit words)."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        header = _CapHeader(_LINUX_CAPABILITY_VERSION_3, 0)
+        libc.capset(ctypes.byref(header), (_CapData * 2)())
+    except Exception:  # noqa: BLE001 - never stop the app over this
+        pass
+
+
 _clear_ambient()
+if len(sys.argv) > 1 and sys.argv[1] in CLIENT_COMMANDS:
+    _drop_all()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from djr_a6_autotune.cli import main  # noqa: E402

@@ -1,6 +1,7 @@
 """The command-line commands that talk to the running app (client.py).
 
     djr_a6_autotune status
+    djr_a6_autotune watch [--all] [--until-run-ends]
     djr_a6_autotune runs list [--axis X] [--limit N]
     djr_a6_autotune runs show RUN
     djr_a6_autotune runs step RUN AXIS STEP [--trace]
@@ -26,13 +27,14 @@ Exit codes: 0 done, 1 the app refused, 2 bad usage, 3 the app is not running.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import sys
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
-from .client import DEFAULT_PORT, KINDS, SEVERITIES, AppClient, AppError, Tools
+from .client import DEFAULT_PORT, KINDS, SEVERITIES, AppClient, AppError, Tools, event_json, event_line
 
-COMMANDS = ("status", "runs", "params", "backups", "preview", "marks", "limits", "propose", "proposal", "stop")
+COMMANDS = ("status", "watch", "runs", "params", "backups", "preview", "marks", "limits", "propose", "proposal", "stop")
 
 
 # --------------------------------------------------------------------------
@@ -48,6 +50,9 @@ def add_commands(sub: Any) -> None:
     kw = {"parents": [common]}
 
     sub.add_parser("status", help="app: connection, axes, stop latch, run in progress", **kw)
+    p = sub.add_parser("watch", help="app: follow events live, one line each (--json: one JSON object each)", **kw)
+    p.add_argument("--all", action="store_true", help="every event, status ticks and traces included")
+    p.add_argument("--until-run-ends", action="store_true", help="exit when the next run finishes")
 
     runs = sub.add_parser("runs", help="app: past runs").add_subparsers(dest="action", required=True, metavar="list|show|step")
     p = runs.add_parser("list", help="past runs, newest first", **kw)
@@ -117,6 +122,11 @@ class UsageError(Exception):
 
 def run(args: argparse.Namespace, tools: Optional[Tools] = None) -> int:
     tools = tools or Tools(AppClient(args.port, client="cli"))
+    if args.command == "watch":
+        try:
+            return asyncio.run(_watch(args, tools.client))
+        except AppError as exc:
+            return _fail(args, str(exc), exc.code)
     try:
         data, text = _dispatch(args, tools)
     except UsageError as exc:
@@ -128,6 +138,24 @@ def run(args: argparse.Namespace, tools: Optional[Tools] = None) -> int:
     else:
         print(text(data))
     return 0
+
+
+async def _watch(args: argparse.Namespace, client: AppClient) -> int:
+    """Print events as they come. Ends on Ctrl-C, when the app quits (3), or
+    with --until-run-ends at the next tune.finished (0)."""
+    from datetime import datetime  # noqa: PLC0415
+
+    async for ev in client.events():
+        if args.json:
+            if args.all or event_line(ev) or ev.get("type") == "tune.measurement":
+                print(json.dumps(ev if args.all else event_json(ev), ensure_ascii=False), flush=True)
+        else:
+            line = event_line(ev) or (ev.get("type", "") if args.all else "")
+            if line:
+                print(f"{datetime.now().strftime('%H:%M:%S')}  {line}", flush=True)
+        if args.until_run_ends and ev.get("type") == "tune.finished":
+            return 0 if ev.get("status") in ("improved", "margin_limited", "no_change", "dry_run") else 1
+    return 3
 
 
 def _fail(args: argparse.Namespace, message: str, code: int) -> int:

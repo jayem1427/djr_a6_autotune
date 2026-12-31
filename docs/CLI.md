@@ -27,6 +27,7 @@ shape the MCP tools return).
 | Command | What it does | Effect |
 |---|---|---|
 | `status` | connection, axes, stop latch, run in progress | none |
+| `watch [--all] [--until-run-ends]` | follows the app live: one line per event (steps, log, stops, proposals); `--json` gives one JSON object per line | none |
 | `runs list [--axis X] [--limit N]` | past runs, newest first, with rms error before and after | none |
 | `runs show RUN` | one run: result, changed gains, every step | none |
 | `runs step RUN AXIS STEP [--trace]` | one step: metrics, spectrum peaks, the trace (200 points at most) | none |
@@ -82,7 +83,7 @@ Allow the read commands without a prompt in `.claude/settings.json`:
 {"permissions": {"allow": [
   "Bash(djr_a6_autotune status*)", "Bash(djr_a6_autotune runs *)",
   "Bash(djr_a6_autotune params *)", "Bash(djr_a6_autotune limits *)",
-  "Bash(djr_a6_autotune proposal *)"
+  "Bash(djr_a6_autotune proposal *)", "Bash(djr_a6_autotune watch*)"
 ]}}
 ```
 
@@ -100,6 +101,7 @@ djr_a6_autotune limits 20261226-101500 --json
 djr_a6_autotune propose retune Y 20261226-101500   # appears on the Tune screen
 # at the machine: read it, tick, Start run
 djr_a6_autotune proposal 3fa9c1d2e8b0 --json       # gives new_run_id
+djr_a6_autotune watch --until-run-ends             # follow it; exits when it ends
 djr_a6_autotune runs show <new run> --json         # compare
 ```
 
@@ -125,5 +127,9 @@ against a hostile program on the same PC ([PERMISSIONS.md](PERMISSIONS.md)).
 - `djr_a6_autotune/mcp_server.py`: each MCP tool is one `Tools` call.
 - A new command: add the route to `ROUTES` and `CLIENT_ROUTES` (a test checks
   they match), a `Tools` method, then the CLI command and the MCP tool.
-- Later: `watch`, one JSON line per app event (`/ws`, read-only), so an
-  assistant can follow a run live instead of polling.
+- `watch` and the MCP wait tools read the app's event stream (`GET /ws`,
+  on the client list). The server marks such a connection as a watcher: it is
+  never counted as an open window and gets no scope data. Messages from it are
+  ignored except `ping`.
+- `tests/server/test_real_process.py` runs the real `serve --sim` (real core,
+  simulated drives) and drives it with the CLI, `watch` and `mcp` on stdio.

@@ -105,7 +105,7 @@
               {dateTime(detail.started)}{detail.machine ? `, ${detail.machine}` : ''}{detail.speed_ceiling_hz ? `, speed gain ≤ ${detail.speed_ceiling_hz} Hz` : ''}{detail.mode === 'simultaneous' ? ', simultaneous' : detail.mode === 'interpolation' ? (detail.request?.options?.match ? ', circle, match lags' : ', circle, measure only') : ''}
             </span>
           </div>
-          {#if detail.proposed_by === 'mcp'}<p class="chain">Source: MCP proposal</p>{/if}
+          {#if detail.proposed_by === 'mcp' || detail.proposed_by === 'cli'}<p class="chain">Source: {detail.proposed_by.toUpperCase()} proposal</p>{/if}
           {#if detail.parent_run || children.length}
             <p class="chain">
               {#if detail.parent_run}Re-tune of <a class="num" href={runHref(detail.parent_run)}>{detail.parent_run}</a>, limits from marked steps.{/if}

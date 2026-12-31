@@ -165,3 +165,54 @@ def test_a_refusal_is_exit_1_and_json_on_stderr(capsys):
             err = json.loads(out.err)
             assert err["code"] == 1 and err["error"] and out.out == ""
     run(go())
+
+
+def test_watch_follows_a_run_and_is_not_a_window(capsys):
+    from djr_a6_autotune.server.app import _HUB
+
+    async def go():
+        async with Harness() as h:
+            await h.connect(arm=["X"])
+            port = str(h.client.port)
+            watcher = asyncio.create_task(asyncio.to_thread(cli.main, ["watch", "--json", "--until-run-ends", "--port", port]))
+            hub = h.app[_HUB]
+            for _ in range(200):
+                if hub._clients:
+                    break
+                await asyncio.sleep(0.01)
+            assert hub._clients and hub.empty, "a watcher is not a page"
+            rid = (await h.post("/api/tune", {"axes": ["X"]}))["run_id"]
+            assert await asyncio.wait_for(watcher, 30) == 0
+            lines = [json.loads(x) for x in capsys.readouterr().out.splitlines()]
+            kinds = {e["type"] for e in lines}
+            assert {"tune.started", "tune.finished", "log"} <= kinds and not {"state", "scope"} & kinds
+            assert all("trace" not in e for e in lines if e["type"] == "tune.measurement")
+            assert lines[-1]["run_id"] == rid
+            await h.finish_run()
+
+            watcher = asyncio.create_task(asyncio.to_thread(cli.main, ["watch", "--until-run-ends", "--port", port]))
+            for _ in range(200):
+                if hub._clients:
+                    break
+                await asyncio.sleep(0.01)
+            await h.post("/api/tune", {"axes": ["X"]})
+            assert await asyncio.wait_for(watcher, 30) == 0
+            text = capsys.readouterr().out
+            assert "started" in text and "finished" in text and "{" not in text
+    run(go())
+
+
+def test_watch_without_the_app_is_exit_3(capsys):
+    assert cli.main(["watch", "--port", "1"]) == 3
+    assert "not answering" in capsys.readouterr().err
+
+
+def test_the_launcher_drops_capabilities_for_every_client_command():
+    import ast
+    import os
+
+    launch = os.path.join(os.path.dirname(__file__), "..", "..", "packaging", "deb", "launch.py")
+    tree = ast.parse(open(launch, encoding="utf-8").read())
+    found = next(ast.literal_eval(n.value) for n in ast.walk(tree)
+                 if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "CLIENT_COMMANDS")
+    assert found == set(cli_client.COMMANDS) | {"mcp"}

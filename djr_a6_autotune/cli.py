@@ -7,7 +7,7 @@
     djr_a6_autotune tune --sim --axis X [--axis Y] [--simultaneous] [--ceiling HZ] [--dry-run] [--apply all|none|X,Y]
     djr_a6_autotune import-linuxcnc PATH [--save]
     djr_a6_autotune bus status|take|give  hand the EtherCAT port over from / back to LinuxCNC
-    djr_a6_autotune mcp [--port P]       MCP server on stdio for the app running on this PC
+    djr_a6_autotune mcp [--port P] [--config|--check|--install-sdk]   MCP server on stdio for the app on this PC
     djr_a6_autotune check                is this PC set up for real drives? Changes nothing
     djr_a6_autotune --version
 
@@ -82,6 +82,11 @@ def _parser() -> argparse.ArgumentParser:
 
     mcp = sub.add_parser("mcp", help="MCP server on stdio, for the app already running on this PC")
     mcp.add_argument("--port", type=int, default=8765, help="the port the app listens on (default 8765)")
+    setup = mcp.add_mutually_exclusive_group()
+    setup.add_argument("--config", action="store_true", help="print the lines that add this server to Claude Code or Desktop")
+    setup.add_argument("--check", action="store_true", help="is the SDK installed and the app answering?")
+    setup.add_argument("--install-sdk", action="store_true",
+                       help="install the MCP SDK into a venv in your own data folder (for the .deb)")
 
     imp = sub.add_parser("import-linuxcnc", help="read a LinuxCNC INI into a setup")
     imp.add_argument("path")
@@ -365,6 +370,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.command == "mcp":
             from . import mcp_server  # noqa: PLC0415
 
+            if args.config:
+                print(mcp_server.config_text(args.port))
+                return 0
+            if args.check:
+                return mcp_server.check(args.port)
+            if args.install_sdk:
+                return mcp_server.install_sdk()
             return mcp_server.main(args.port)
         if args.command in cli_client.COMMANDS:
             return cli_client.run(args)

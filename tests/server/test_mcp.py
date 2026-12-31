@@ -1,6 +1,8 @@
 """The MCP server's tools against the app on synthetic drives, with the SDK's in-memory client."""
 
+import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -18,7 +20,7 @@ from server_harness import Harness, run  # noqa: E402
 TOOLS = {
     "status", "list_runs", "get_run", "get_step", "get_params", "list_backups", "list_feedback",
     "mark_step", "remove_mark", "limits_from_feedback", "preview_gains",
-    "propose_retune", "propose_restore", "get_proposal", "stop",
+    "propose_retune", "propose_restore", "get_proposal", "stop", "wait_for_run", "wait_for_proposal",
 }
 
 
@@ -137,3 +139,54 @@ def test_without_the_sdk_it_says_what_to_install(monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "mcp.server.mcpserver", None)
     assert mcp_server.main() == 2
     assert "pip install" in capsys.readouterr().err
+
+
+def test_wait_for_proposal_and_run_follow_the_person_at_the_machine():
+    async def go():
+        async with Harness() as h:
+            async with Client(_server(h)) as c:
+                quiet = await _use(c, "wait_for_run", timeout_s=2)
+                assert quiet["run_id"] is None and quiet["reason"] == "no run in progress" and not quiet["timed_out"]
+                await h.connect(arm=["X"])
+                rid = (await h.post("/api/tune", {"axes": ["X"]}))["run_id"]
+                done = await _use(c, "wait_for_run", run_id=rid, timeout_s=30)
+                assert done["result"]["run_id"] == rid and not done["running"] and done["events"]
+                again = await _use(c, "wait_for_run", run_id=rid, timeout_s=5)  # already over: answers at once
+                assert again["result"]["status"] == done["result"]["status"] and again["events"] == []
+                await h.finish_run()  # the person answers Apply changes
+
+                step = next(s["step"] for s in (await _use(c, "get_run", run_id=rid))["steps"] if s["step"] and s["step"] > 4)
+                await _use(c, "mark_step", run_id=rid, axis="X", step=step)
+                p = await _use(c, "propose_retune", axis="X", run_id=rid)
+                waiting = await _use(c, "wait_for_proposal", proposal_id=p["id"], timeout_s=1)
+                assert waiting["status"] == "pending" and waiting["timed_out"]
+
+                async def person():
+                    await asyncio.sleep(0.5)
+                    await h.post(f"/api/proposals/{p['id']}/accept", {"at_machine": True})
+                task = asyncio.create_task(person())
+                got = await _use(c, "wait_for_proposal", proposal_id=p["id"], timeout_s=20)
+                await task
+                assert got["status"] == "accepted" and got["new_run_id"] and not got["timed_out"]
+                after = await _use(c, "wait_for_run", run_id=got["new_run_id"], timeout_s=30)
+                assert after["result"]["parent_run"] == rid
+    run(go())
+
+
+def test_setup_helpers(monkeypatch, tmp_path, capsys):
+    text = mcp_server.config_text(8770)
+    assert "claude mcp add djr-a6-autotune --" in text and '"args": ["mcp", "--port", "8770"]' in text
+    # the SDK from `mcp --install-sdk`, found when this Python has none
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    site = mcp_server._sdk_site(mcp_server.sdk_dir())
+    assert site.startswith(str(tmp_path / "djr_a6_autotune" / "mcp-sdk-py"))
+    real = mcp_server.importlib.util.find_spec
+    monkeypatch.setattr(mcp_server.importlib.util, "find_spec",
+                        lambda name, *a: real(name, *a) if name != "mcp" or site in sys.path else None)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    assert mcp_server.use_private_sdk() is False
+    os.makedirs(site)
+    assert mcp_server.use_private_sdk() is True and sys.path[0] == site
+    assert mcp_server.check(1) == 1
+    out = capsys.readouterr().out
+    assert "MCP SDK   ok" in out and "not answering" in out

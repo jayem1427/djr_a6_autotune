@@ -20,11 +20,12 @@ add fields, never rename them.
 from __future__ import annotations
 
 import asyncio
+from contextlib import aclosing
 import http.client
 import json
 import re
 import socket
-from typing import Any, Dict, List, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 from urllib.parse import quote, urlencode
 
 DEFAULT_PORT = 8765
@@ -46,9 +47,13 @@ ROUTES = {
     ("DELETE", "/api/runs/{id}/feedback/{axis}/{step}"),
     ("POST", "/api/proposals"),
     ("POST", "/api/stop"),
+    ("GET", "/ws"),  # the event stream, read-only (watch, wait_for_run, wait_for_proposal)
 }
 
 TRACE_POINTS = 200
+WAIT_DEFAULT_S = 50.0  # under the usual 60 s tool-call limit of an MCP client
+WAIT_MAX_S = 600.0
+WAIT_EVENTS = 40
 SPECTRUM_PEAKS = 8
 RUNS_MAX = 100
 KINDS = ("ringing", "hiss", "whine", "rough", "fine")
@@ -108,6 +113,37 @@ class AppClient:
         if resp.status >= 400:
             raise AppError(str((data if isinstance(data, dict) else {}).get("error") or f"refused ({resp.status})"))
         return data
+
+    async def events(self, ready: Optional[Callable[[], Any]] = None) -> AsyncIterator[Dict[str, Any]]:
+        """Every app event, in order, from the read-only stream. The first one
+        is a ``state`` (the status now). ``ready`` runs once the stream is open,
+        so a check made in it cannot miss an event that follows."""
+        if ("GET", "/ws") not in ROUTES:  # pragma: no cover - the list is fixed
+            raise AppError("the event stream is not available")
+        import aiohttp  # noqa: PLC0415 - a dependency of the app
+
+        url = f"{self.base}/ws"
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.ws_connect(url, headers={"X-DJR-Client": self.client}, heartbeat=10.0,
+                                              max_msg_size=16 * 1024 * 1024) as ws:
+                    if ready is not None:
+                        await asyncio.to_thread(ready)
+                    async for msg in ws:
+                        if msg.type == aiohttp.WSMsgType.TEXT:
+                            try:
+                                event = json.loads(msg.data)
+                            except ValueError:
+                                continue
+                            if isinstance(event, dict):
+                                yield event
+                        elif msg.type in (aiohttp.WSMsgType.ERROR, aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSE):
+                            break
+        except aiohttp.WSServerHandshakeError as exc:
+            raise AppError(f"the app refused the event stream ({exc.status})") from None
+        except (aiohttp.ClientError, OSError) as exc:
+            raise AppNotRunning(f"the app is not answering on {self.base} ({exc.__class__.__name__}). Start it first.") from None
+        raise AppNotRunning("the app closed the event stream (it quit, or this reader fell behind)")
 
     async def acall(self, method: str, route: str, body: Any = None, query: Optional[Dict[str, Any]] = None, **parts: Any) -> Any:
         return await asyncio.to_thread(self.call, method, route, body, query, **parts)
@@ -304,3 +340,131 @@ class Tools:
     def stop(self) -> Dict[str, Any]:
         self._ask("POST", "/api/stop")
         return {"stopped": True}
+
+    # -- waiting on the person at the machine (MCP cannot stream) -------------
+
+    def wait_for_run(self, run_id: str = "", timeout_s: float = WAIT_DEFAULT_S) -> Dict[str, Any]:
+        return asyncio.run(self._wait_run(run_id, _clamp_wait(timeout_s)))
+
+    def wait_for_proposal(self, proposal_id: str, timeout_s: float = WAIT_DEFAULT_S) -> Dict[str, Any]:
+        return asyncio.run(self._wait_proposal(proposal_id, _clamp_wait(timeout_s)))
+
+    async def _wait_run(self, run_id: str, timeout_s: float) -> Dict[str, Any]:
+        seen: List[Dict[str, Any]] = []
+        start: Dict[str, Any] = {}
+        box: Dict[str, Any] = {"run_id": run_id, "finished": None}
+
+        async def follow() -> None:
+            first = True
+            async with aclosing(self.client.events(ready=lambda: start.update(self.status()))) as stream:
+                async for ev in stream:
+                    if first:  # the stream is open and the status was read after it opened
+                        first = False
+                        run = start.get("run")
+                        if not box["run_id"] and run is not None:
+                            box["run_id"] = run["run_id"]
+                        if run is None or run.get("run_id") != box["run_id"]:
+                            return  # not running: finished already, or never started
+                    if ev.get("run_id") in (None, box["run_id"]):
+                        line = event_line(ev)
+                        if line:
+                            seen.append({"type": ev.get("type"), "text": line})
+                    if _is(ev, "tune.finished", box["run_id"]):
+                        box["finished"] = ev
+                        return
+
+        timed_out = False
+        try:
+            await asyncio.wait_for(follow(), timeout_s)
+        except asyncio.TimeoutError:
+            timed_out = True
+        run_id = box["run_id"]
+        out: Dict[str, Any] = {"run_id": run_id or None, "running": timed_out, "timed_out": timed_out,
+                               "events": seen[-WAIT_EVENTS:]}
+        if not run_id:
+            out["reason"] = "no run in progress"
+        elif not timed_out:
+            try:
+                out["result"] = run_head(self._ask("GET", "/api/runs/{id}", id=run_id))
+            except AppError as exc:
+                out["reason"] = str(exc)
+        return out
+
+    async def _wait_proposal(self, proposal_id: str, timeout_s: float) -> Dict[str, Any]:
+        box: Dict[str, Any] = {}
+
+        async def follow() -> None:
+            async with aclosing(self.client.events(ready=lambda: box.update(p=self.get_proposal(proposal_id)))) as stream:
+                async for ev in stream:
+                    if ev.get("type") == "proposal" and ev.get("id") == proposal_id:
+                        box["p"] = await asyncio.to_thread(self.get_proposal, proposal_id)
+                    if box["p"].get("status") not in ("pending", "starting"):
+                        return
+
+        timed_out = False
+        try:
+            await asyncio.wait_for(follow(), timeout_s)
+        except asyncio.TimeoutError:
+            timed_out = True
+        out = dict(box.get("p") or self.get_proposal(proposal_id))
+        out["timed_out"] = timed_out
+        return out
+
+
+def _clamp_wait(value: Any) -> float:
+    try:
+        return max(1.0, min(float(value), WAIT_MAX_S))
+    except (TypeError, ValueError):
+        return WAIT_DEFAULT_S
+
+
+def _is(ev: Dict[str, Any], kind: str, run_id: str) -> bool:
+    return ev.get("type") == kind and ev.get("run_id") == run_id
+
+
+# --------------------------------------------------------------------------
+# One line per event (watch, and the events a wait returns)
+# --------------------------------------------------------------------------
+
+QUIET = ("state", "scope", "pong")
+
+
+def event_line(ev: Dict[str, Any]) -> str:
+    """The event as one line in the log's voice, or '' for one that says
+    nothing to a reader (status ticks, plot data)."""
+    kind = ev.get("type", "")
+    if kind in QUIET or not kind:
+        return ""
+    if kind == "log":
+        level = ev.get("level", "info")
+        return (level.upper() + "  " if level in ("warn", "error") else "") + str(ev.get("message", ""))
+    if kind == "stop":
+        return f"STOP  {ev.get('reason') or ''}".rstrip()
+    if kind == "tune.started":
+        req = ev.get("request") or {}
+        return f"run {ev.get('run_id')}  started  axes {', '.join(req.get('axes') or [])}  max {ev.get('estimate_s')} s"
+    if kind == "tune.progress":
+        step = f"  step {ev['step']}/{ev['of']}" if ev.get("step") and ev.get("of") else ""
+        return f"{ev.get('axis')}  {ev.get('phase') or ''}{step}  {ev.get('message') or ''}".rstrip()
+    if kind == "tune.measurement":
+        return ""  # the run's log line for the step says it already; --json keeps the event
+    if kind == "tune.finished":
+        return f"run {ev.get('run_id')}  finished  {str(ev.get('status') or '').upper()}"
+    if kind == "tune.apply":
+        axes = ev.get("axes") or {}
+        return "apply  " + ", ".join(f"{a} {v}" for a, v in axes.items())
+    if kind == "proposal":
+        return f"proposal {ev.get('id')}  {ev.get('status')}"
+    if kind == "limit":
+        return f"{ev.get('axis')}  limit {ev.get('side')}  {'on' if ev.get('active') else 'off'}"
+    if kind.endswith(".progress"):
+        return f"{kind.split('.')[0]}  {ev.get('message') or ev.get('phase') or ''}".rstrip()
+    return kind
+
+
+def event_json(ev: Dict[str, Any]) -> Dict[str, Any]:
+    """The event for --json: traces and spectra left out (``runs step`` has them)."""
+    if ev.get("type") == "tune.measurement":
+        return {"type": "tune.measurement", "run_id": ev.get("run_id"), **step_row(ev, {}),
+                "why": ev.get("why") or "", "resonance": ev.get("resonance")}
+    return ev

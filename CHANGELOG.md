@@ -5,6 +5,30 @@ version is set in `djr_a6_autotune/__init__.py`.
 
 ## Unreleased
 
+Tested in the simulator only (including the real `serve --sim` process).
+
+### Added
+
+- `djr_a6_autotune watch`: follows the running app live, one line per event
+  (steps, log, stops, proposals), `--json` for one JSON object per line,
+  `--until-run-ends` to exit when the next run finishes. Read-only.
+- MCP tools `wait_for_proposal` and `wait_for_run`: return when the person at
+  the machine starts or refuses a proposal, and when a run ends (with its
+  result and the last 40 event lines). They time out after 50 s by default so
+  the client's call limit is not hit; call again to keep waiting.
+- `djr_a6_autotune mcp --config` prints the Claude Code and Claude Desktop
+  setup lines with the full path; `mcp --check` says whether the SDK is found
+  and the app answers; `mcp --install-sdk` installs the SDK into a venv in the
+  user's own folder, for the .deb.
+- History says "Source: CLI proposal" for a run started from a CLI proposal.
+
+### Changed
+
+- The .deb launcher drops every capability for the commands that only talk
+  to the app (the CLI client commands and `mcp`).
+- The app's event stream is on the CLI/MCP route list; such a connection is a
+  watcher, never counted as an open window, and gets no scope data.
+
 ## 0.2.0 (2026-12-31)
 
 Everything that was on the `mill-test` branch, merged into `main`. The first full machine test (Lemontart

@@ -96,6 +96,9 @@ CLIENT_ROUTES = {
     ("DELETE", "/api/runs/{id}/feedback/{axis}/{step}"),
     ("POST", "/api/proposals"),
     ("POST", "/api/stop"),
+    # The event stream, read-only: `djr_a6_autotune watch` and the MCP wait
+    # tools. Such a client is a watcher, not a window (EventHub.add).
+    ("GET", "/ws"),
 }
 # Routes that start motion also need {"at_machine": true} in the body: the
 # page sends it only when "I am at the machine" is ticked.
@@ -285,8 +288,9 @@ class _Client:
     """One WebSocket. 'state' keeps only the newest, 'scope' keeps the last few,
     everything else is queued in order up to MAX_QUEUE."""
 
-    def __init__(self, window: str = "") -> None:
+    def __init__(self, window: str = "", watcher: bool = False) -> None:
         self.window = window
+        self.watcher = watcher  # the CLI or MCP following events: never counts as a window
         self.state: Optional[str] = None
         self.scope: List[str] = []
         self.queue: List[str] = []
@@ -374,6 +378,8 @@ class EventHub:
             return
         kind = event.get("type", "") if isinstance(event, dict) else ""
         for c in self._clients:
+            if c.watcher and kind == "scope":
+                continue  # 50 Hz plot data: of no use to a watcher
             c.push(kind, text)
 
     def has_window(self, window: str) -> bool:
@@ -381,10 +387,11 @@ class EventHub:
 
     @property
     def empty(self) -> bool:
-        return not self._clients
+        """No page open. A CLI or MCP watcher is not a page."""
+        return not any(not c.watcher for c in self._clients)
 
-    def add(self, window: str = "") -> _Client:
-        c = _Client(window)
+    def add(self, window: str = "", watcher: bool = False) -> _Client:
+        c = _Client("" if watcher else window, watcher)
         self._clients.append(c)
         return c
 
@@ -1220,7 +1227,8 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
     ws = web.WebSocketResponse(heartbeat=5.0, compress=False, max_msg_size=64 * 1024)
     await ws.prepare(request)
     hub: EventHub = request.app[_HUB]
-    client = hub.add(request.query.get("window", ""))
+    watcher = bool(_client(request))
+    client = hub.add(request.query.get("window", ""), watcher=watcher)
 
     async def sender() -> None:
         while not ws.closed and not hub.closed:
@@ -1250,7 +1258,7 @@ async def websocket(request: web.Request) -> web.WebSocketResponse:
                 break
     finally:
         hub.remove(client)
-        if not hub.closed:  # on shutdown the service stops everything itself
+        if not hub.closed and not watcher:  # on shutdown the service stops everything itself
             _window_gone(request, hub, client.window)
         task.cancel()
         try:
