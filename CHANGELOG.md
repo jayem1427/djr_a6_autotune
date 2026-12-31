@@ -13,8 +13,11 @@ Tested in the simulator only (including the real `serve --sim` process).
   sight, that puts the gains from before the run back on every axis of it.
   The red stop band shows **Discard tune: previous gains back** while the
   question is open, and **Switch Z off (brake holds)** for a vertical axis
-  that STOP left powered (issue #26; what STOP itself does to such an axis is
-  not changed yet).
+  that STOP left powered (issue #26).
+- **Vertical axis with a brake** (issue #26): a "brake, off on STOP" tick next
+  to Vertical on the Machine page (`brake` in the axis setup). Ticked, STOP
+  switches that axis off like the others and the brake holds it. Unticked
+  (the default), STOP leaves it powered and holding, as before.
 - **History: load a run's gains** (issue #30). Per axis, **Load result** (the
   run's tuning gains) or **Load previous** (the whole parameter set from
   before the run), with a preview of what is written and a backup of the

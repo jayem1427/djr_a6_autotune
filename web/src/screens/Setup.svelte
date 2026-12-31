@@ -354,7 +354,7 @@
     if (!draft || !ax || !f) return;
     const used = new Set(draft.axes.map((a) => a.name));
     const nb: AxisSetup = blankAxis(AXIS_NAMES.find((n) => !used.has(n)) ?? `J${draft.axes.length}`, f.slave);
-    nb.unit = ax.unit; nb.counts_per_unit = ax.counts_per_unit; nb.vertical = ax.vertical;
+    nb.unit = ax.unit; nb.counts_per_unit = ax.counts_per_unit; nb.vertical = ax.vertical; nb.brake = ax.brake;
     nb.limit_inputs = f.limit_inputs.map((l) => ({ ...l }));
     ax.followers = [];
     draft.axes.splice(i + 1, 0, nb);
@@ -485,7 +485,11 @@
             </span>
           </span>
           <span role="cell" class="with-unit scale"><input class="input num" type="number" step="any" min="0" bind:value={a.counts_per_unit} aria-label="Encoder counts per {a.unit === 'mm' ? 'mm' : 'degree'}" /><span class="unit">counts/{ua}</span></span>
-          <span role="cell" class="vert"><input type="checkbox" bind:checked={a.vertical} aria-label="Vertical axis {a.name}" /></span>
+          <span role="cell" class="vert">
+            <input type="checkbox" bind:checked={a.vertical} aria-label="Vertical axis {a.name}" />
+            <!-- issue #26: a vertical axis with a brake is switched off by STOP -->
+            {#if a.vertical}<label class="brake" title="Holding brake: STOP switches {a.name} off and the brake holds it. Unticked: STOP leaves {a.name} powered and holding."><input type="checkbox" bind:checked={a.brake} aria-label="Axis {a.name} has a brake: STOP switches it off" /> brake, off on STOP</label>{/if}
+          </span>
           <span role="cell" class="end">
             {#if a.followers?.length}<button class="btn sm" onclick={() => splitGang(i)} title="Drive {a.slave} and drive {a.followers[0].slave} become two separate axes">Split</button>{/if}
             <button class="btn sm more-btn" aria-expanded={expanded === i} onclick={() => toggle(i)}>
@@ -836,7 +840,9 @@
   .input.nm { font-size: 20px; font-weight: 600; text-align: center; padding: 0 4px; }
   .seg { width: 100%; }
   .seg button { flex: 1; padding: 0 6px; }
-  .vert { justify-self: center; }
+  .vert { justify-self: center; position: relative; display: flex; align-items: center; }
+  .vert .brake { position: absolute; left: 32px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 5px; font-size: 13.5px; color: var(--ink-2); white-space: nowrap; cursor: pointer; }
+  .vert .brake input { width: 16px; height: 16px; }
   .vert input { width: 20px; height: 20px; margin: 0; accent-color: var(--blue); cursor: pointer; }
   .end { display: flex; justify-content: flex-end; gap: 6px; }
   .more-btn { width: 92px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }

@@ -54,6 +54,8 @@ class Live {
   rigidity = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
   fastCapture = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
   h2h = $state.raw<{ axis: string; message: string; step: number; of: number } | null>(null);
+  /** Answers to Apply changes? as the server reports them, from any key (panel, stop band, a restore). */
+  applied = $state.raw<{ run_id: string; axes: Record<string, string> } | null>(null);
   stopping = $state(false);
   /** A re-tune or restore asked for over MCP, waiting on the Tune screen. */
   proposal = $state.raw<Proposal | null>(null);
@@ -237,6 +239,12 @@ class Live {
         break;
       case 'compare.progress':
         this.compare = ev.of ? { axis: ev.axis, message: ev.message, step: ev.step, of: ev.of } : null;
+        break;
+      case 'tune.apply':
+      {
+        const prev = this.applied;
+        this.applied = { run_id: ev.run_id, axes: { ...(prev && prev.run_id === ev.run_id ? prev.axes : {}), ...ev.axes } };
+      }
         break;
       case 'h2h.progress':
         this.h2h = ev.of ? { axis: ev.axis, message: ev.message, step: ev.step, of: ev.of } : null;

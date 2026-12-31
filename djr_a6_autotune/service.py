@@ -1283,6 +1283,7 @@ class AutotuneService:
                     "armed": rt.armed,
                     "enabled": a.enabled,
                     "vertical": axis.vertical,
+                    "brake": axis.vertical and axis.brake,
                     "fault": a.fault,
                     "pos": round((a.pos_counts - zero) * k, 6),
                     "origin": 0.0 if rt.armed else None,
@@ -2091,7 +2092,9 @@ class AutotuneService:
            re-enable one.
 
         A vertical axis stays powered and holding, because switching it off
-        could let it fall. It is named in the log; disarm it by hand once it
+        could let it fall, unless its setup says it has a brake (``brake``,
+        issue #26): then it is switched off like the others and the brake
+        holds it. The stop band offers a key to switch a held one off. It is named in the log; disarm it by hand once it
         is supported. The machine's E-stop is still the real stop.
         """
         fast = self._fast
@@ -2131,7 +2134,7 @@ class AutotuneService:
                 powered = rt.armed or on is None or any(on.get(s, False) for s in self._drives(axis))
                 if not powered:
                     continue
-                if axis.vertical:
+                if axis.vertical and not axis.brake:
                     held.append(name)
                     continue
                 try:

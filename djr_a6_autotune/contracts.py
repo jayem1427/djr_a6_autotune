@@ -256,6 +256,11 @@ class AxisSetup:
     # (axis units) before the core stops both.
     followers: List[Follower] = field(default_factory=list)
     racking_limit: float = 0.2
+    # Last on purpose: some callers build AxisSetup positionally.
+    # A vertical axis with a holding brake: STOP switches it off like the
+    # others and the brake holds it (issue #26). Without it, STOP leaves a
+    # vertical axis powered and holding. Ignored on a non-vertical axis.
+    brake: bool = False
 
 
 # How far a jog may take an axis from its zero, per unit (mm, deg). Separate

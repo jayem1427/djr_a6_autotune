@@ -88,3 +88,21 @@ def test_the_stop_line_names_its_source_and_the_reason_stays_user_stop(harness):
     h.svc.stop("button")  # not connected any more: still on record
     lines = [e["message"] for e in h.of("log") if e["message"].startswith("stop  ")]
     assert lines[-1] == "stop  STOP key  not connected  nothing to stop", lines
+
+
+def test_stop_switches_a_vertical_axis_with_a_brake_off(harness):
+    """Issue #26: a vertical axis ticked as having a brake goes off on STOP
+    (the brake holds it); one without the tick stays powered and holding."""
+    from djr_a6_autotune.contracts import AxisSetup, MachineSetup
+    setup = MachineSetup(name="rig", interface="sim://a6x4", cycle_us=1000,
+                         axes=[AxisSetup("X", 0, vertical=True), AxisSetup("Z", 2, vertical=True, brake=True)],
+                         source="manual")
+    h = harness(setup).connect()
+    for a in ("X", "Z"):
+        h.svc.arm(a)
+    assert h.axis("Z")["brake"] and not h.axis("X")["brake"]
+    h.svc.stop("button")
+    assert h.axis("X")["enabled"], "vertical without a brake stays powered"
+    assert not h.axis("Z")["enabled"] and not h.axis("Z")["armed"]
+    msgs = [e["message"] for e in h.of("log") if e["message"].startswith("stop")]
+    assert any("X still powered" in m for m in msgs) and not any("Z still powered" in m for m in msgs)

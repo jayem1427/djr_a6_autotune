@@ -280,8 +280,10 @@ pictures come from" says exactly what is real in each.
   disarmed, and only then is a running tune,
   compare or readout told to end, so its restore writes find the drives off.
   A drive is never switched off while it still moves, which would let it
-  coast. A vertical axis stays powered and holding, so it cannot fall; the stop
-  band offers one key to switch it off onto its brake. Gains written back with
+  coast. A vertical axis stays powered and holding, so it cannot fall, unless
+  it is ticked "brake, off on STOP" on the Machine page: then STOP switches it
+  off too and the brake holds it. The stop band offers one key to switch a
+  held vertical axis off onto its brake. Gains written back with
   a stop latched (Discard, Apply changes?, a restore) reach the drive and leave
   it off: that counts as done, not as a failed re-enable. After a
   stop: clear it, then arm the axes again. Escape only

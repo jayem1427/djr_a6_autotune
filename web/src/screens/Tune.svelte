@@ -170,7 +170,10 @@
   const pend = $derived(live.status?.apply ?? null);
   const applyOpen = $derived(!!pend && !!run && !running && pend.run_id === run.runId);
   let answers = $state<{ runId: string; axes: Record<string, string> } | null>(null);
-  const answered = $derived(answers && answers.runId === run?.runId ? answers.axes : null);
+  const answered = $derived(
+    answers && answers.runId === run?.runId ? answers.axes
+      : live.applied && live.applied.run_id === run?.runId ? live.applied.axes : null,
+  );
   const applyRows = $derived.by(() => {
     const out: Record<string, string> = {};
     for (const [ax, sm] of Object.entries<any>(run?.finished?.summary ?? {})) {
