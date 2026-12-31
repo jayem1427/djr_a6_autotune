@@ -13,7 +13,7 @@
   import ModeIcon from '../components/ModeIcon.svelte';
   import ApplyChanges from '../components/ApplyChanges.svelte';
   import { jog } from '../lib/jog.svelte';
-  import type { ContourPlan } from '../lib/types';
+  import type { ContourPlan, FeedbackLimits } from '../lib/types';
 
   const _props: { arg?: string } = $props();
 
@@ -103,6 +103,13 @@
   const rt = $derived(retune.pending ?? (prop?.kind === 'retune' && prop.limits && prop.run_id
     ? { runId: prop.run_id, axis: prop.axis, limits: prop.limits } : null));
   const rtProp = $derived(!retune.pending && prop?.kind === 'retune' ? prop : null);
+  // Limits learned from marks on earlier runs (issue #11): offered, never used unless picked.
+  let learned = $state.raw<{ axis: string; run_id: string; started: string; limits: FeedbackLimits }[]>([]);
+  let learnedError = $state('');
+  async function loadLearned() { try { learned = (await api.learnedLimits()).offers; learnedError = ''; } catch (e) { learned = []; learnedError = msg(e); } }
+  $effect(() => { live.connected; live.tuneDone; if (live.connected) loadLearned(); });
+  async function resetLearned(a: string) { try { await api.resetLearnedLimits(a); await loadLearned(); } catch (e) { learnedError = msg(e); } }
+  const learnedShown = $derived(rt ? [] : learned.filter((o) => cfg.axes.includes(o.axis)));
   // The limits were worked out against the parent run's ceiling: the
   // ceiling field is not used for a re-tune.
   const rtAxis = $derived(!!rt && cfg.axes.length === 1 && cfg.axes[0] === rt.axis);
@@ -505,6 +512,20 @@
         {/if}
         {#if propError}<p class="note error">{propError}</p>{/if}
         {#if restored}<p class="note">{restored}</p>{/if}
+        {#if learnedShown.length}
+          <section class="section retune learned" aria-label="Limits from earlier marks">
+            <div class="section-head"><h2>Limits from earlier marks</h2><span class="muted small">not used unless picked</span></div>
+            {#each learnedShown as o (o.axis)}
+              <div class="offer">
+                <span class="ax">{o.axis}</span>
+                <span class="what">{o.limits.reasons.map((r) => r.text).join(' ')} <span class="muted small">Run <a class="num" href="#/runs/{encodeURIComponent(o.run_id)}">{o.run_id}</a>, step {o.limits.step}.</span></span>
+                <button class="btn sm" onclick={() => { retune.pending = { runId: o.run_id, axis: o.axis, limits: o.limits }; cfg.axes = [o.axis]; }}>Use on {o.axis}</button>
+                <button class="btn sm quiet" onclick={() => resetLearned(o.axis)}>Reset</button>
+              </div>
+            {/each}
+            {#if learnedError}<p class="note error">{learnedError}</p>{/if}
+          </section>
+        {/if}
         {#if rt}
           <section class="section retune">
             <div class="section-head">
@@ -686,6 +707,9 @@
   .retune { border-left: 4px solid var(--blue); padding-left: 12px; }
   .retune ul { margin: 4px 0 10px; padding-left: 18px; display: grid; gap: 2px; }
   .retune p { margin: 4px 0; }
+  .learned .offer { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 4px 0; }
+  .learned .ax { font-weight: 700; font-size: 20px; }
+  .learned .what { font-size: 14.5px; }
   .adv { border-top: 1px solid var(--rule); padding-top: 8px; }
   .adv summary { cursor: pointer; font-weight: 500; width: max-content; padding: 2px 0; color: var(--ink-2); }
   .algo { max-width: 260px; margin-top: 10px; }

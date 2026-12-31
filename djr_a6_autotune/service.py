@@ -4186,6 +4186,74 @@ class AutotuneService:
         result["warnings"] = self._feedback_warnings(name, result)
         return jsonable(result)
 
+    # ------------------------------------------- limits learned across runs
+
+    def _learned_reset_file(self) -> str:
+        return os.path.join(self.paths.state_dir, f"learned_limits_{self._backup_family()}.json")
+
+    def _learned_resets(self) -> Dict[str, str]:
+        try:
+            with open(self._learned_reset_file(), "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def learned_limits(self) -> List[Dict[str, Any]]:
+        """Limits learned from the marks on earlier runs (issue #11), per axis
+        of the present setup: the newest run of the same kind of machine with
+        a problem mark on that axis whose limits can be used. They are only
+        offered: nothing uses them unless the page picks one, as a re-tune of
+        that run. Reset hides an axis' offer until a newer run is marked. Reads only."""
+        resets = self._learned_resets()
+        family = self._backup_family()
+        names = [a.name for a in self._setup.axes]
+        out: List[Dict[str, Any]] = []
+        root = self.paths.runs_dir
+        if not names or not os.path.isdir(root):
+            return out
+        left = set(names)
+        for run_id in sorted(os.listdir(root), reverse=True):
+            if not left:
+                break
+            run_dir = os.path.join(root, run_id)
+            marks = feedback.load_marks(run_dir)
+            bad = {m.get("axis") for m in marks if m.get("kind") != "fine"} & left
+            if not bad:
+                continue
+            try:
+                with open(os.path.join(run_dir, "run.json"), "r", encoding="utf-8") as fh:
+                    head = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            if setup_family(str(head.get("interface") or "")) != family:
+                continue
+            for axis in sorted(bad):
+                if resets.get(axis) and run_id <= resets[axis]:
+                    left.discard(axis)  # reset after this run: older marks stay hidden too
+                    continue
+                try:
+                    limits = self.feedback_limits(run_id, axis)
+                except (ServiceError, NotFound, BadRequest):
+                    continue
+                if not limits.get("usable"):
+                    continue
+                left.discard(axis)
+                out.append({"axis": axis, "run_id": run_id, "started": head.get("started", ""), "limits": limits})
+        return sorted(out, key=lambda r: names.index(r["axis"]))
+
+    def reset_learned_limits(self, axis: str) -> Dict[str, Any]:
+        """Stop offering the learned limits of ``axis`` until a newer run is marked."""
+        self._axis(axis)
+        offer = next((o for o in self.learned_limits() if o["axis"] == axis), None)
+        if offer is None:
+            return {"axis": axis, "reset": False}
+        resets = self._learned_resets()
+        resets[axis] = offer["run_id"]
+        _write_json(self._learned_reset_file(), resets)
+        self._log("info", line(axis, "learned limits reset", f"marks up to run {offer['run_id']} not offered"))
+        return {"axis": axis, "reset": True, "run_id": offer["run_id"]}
+
     def _feedback_warnings(self, axis: str, result: Dict[str, Any]) -> List[str]:
         """A ceiling under what the drive holds now does nothing: the tuner never lowers a gain to a cap."""
         out: List[str] = []

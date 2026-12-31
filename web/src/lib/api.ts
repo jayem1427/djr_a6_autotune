@@ -102,6 +102,9 @@ export const api = {
     call<{ changes: { key: string; label: string; unit: string; old: number | null; new: number }[] }>('GET', `/api/runs/${encodeURIComponent(id)}/gains/preview?axis=${encodeURIComponent(axis)}&which=${which}`),
   loadRunGains: (id: string, axis: string, which: 'result' | 'before') =>
     call<{ backup_id: string; restored: string[]; left_off?: boolean }>('POST', `/api/runs/${encodeURIComponent(id)}/gains/load`, { axis, which }),
+  /** Limits learned from marks on earlier runs, offered per axis (issue #11). */
+  learnedLimits: () => call<{ offers: { axis: string; run_id: string; started: string; limits: FeedbackLimits }[] }>('GET', '/api/learned_limits'),
+  resetLearnedLimits: (a: string) => call<{ axis: string; reset: boolean }>('POST', `${ax(a)}/learned_limits/reset`),
   runs: () => call<RunSummary[]>('GET', '/api/runs'),
   run: (id: string) => call<RunDetail>('GET', `/api/runs/${encodeURIComponent(id)}`),
   feedback: (id: string) => call<{ marks: Mark[] }>('GET', `/api/runs/${encodeURIComponent(id)}/feedback`),

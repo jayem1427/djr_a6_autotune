@@ -1055,6 +1055,15 @@ async def run_detail(request):
     return _json(await _call(request, _svc(request).get_run, request.match_info["id"]))
 
 
+async def learned_limits(request):
+    fn = getattr(_svc(request), "learned_limits", None)
+    return _json({"offers": await _call(request, fn) if fn else []})
+
+
+async def learned_limits_reset(request):
+    return _json(await _call(request, _svc(request).reset_learned_limits, _axis(request)))
+
+
 async def run_gains(request):
     return _json(await _call(request, _svc(request).run_gains, request.match_info["id"]))
 
@@ -1418,6 +1427,8 @@ def create_app(
     r.add_get("/api/runs", runs)
     r.add_get("/api/runs/{id}", run_detail)
     r.add_get("/api/runs/{id}/gains", run_gains)
+    r.add_get("/api/learned_limits", learned_limits)
+    r.add_post("/api/axes/{axis}/learned_limits/reset", learned_limits_reset)
     r.add_get("/api/runs/{id}/gains/preview", run_gains_preview)
     r.add_post("/api/runs/{id}/gains/load", run_gains_load)
     r.add_get("/api/runs/{id}/feedback", feedback_list)

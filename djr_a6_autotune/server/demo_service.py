@@ -1538,6 +1538,36 @@ class DemoService:
             run["feedback"] = marks
             return list(marks)
 
+    def learned_limits(self) -> List[Dict[str, Any]]:
+        """As the real service: the newest marked run per axis whose limits can be used."""
+        resets = getattr(self, "_learned_resets", {})
+        out: List[Dict[str, Any]] = []
+        left = {a.name for a in self._setup.axes}
+        with self._lock:
+            runs = sorted(((r["run_id"], list(r.get("feedback") or []), r.get("started", "")) for r in self._runs
+                           if r.get("status") != "running"), reverse=True)
+        for run_id, marks, started in runs:
+            for axis in sorted({m.get("axis") for m in marks if m.get("kind") != "fine"} & left):
+                left.discard(axis)
+                if resets.get(axis) and run_id <= resets[axis]:
+                    continue
+                try:
+                    limits = self.feedback_limits(run_id, axis)
+                except Exception:  # noqa: BLE001
+                    continue
+                if limits.get("usable"):
+                    out.append({"axis": axis, "run_id": run_id, "started": started, "limits": limits})
+        names = [a.name for a in self._setup.axes]
+        return sorted(out, key=lambda r: names.index(r["axis"]) if r["axis"] in names else 99)
+
+    def reset_learned_limits(self, axis: str) -> Dict[str, Any]:
+        offer = next((o for o in self.learned_limits() if o["axis"] == axis), None)
+        if offer is None:
+            return {"axis": axis, "reset": False}
+        self._learned_resets = {**getattr(self, "_learned_resets", {}), axis: offer["run_id"]}
+        self._log("info", line(axis, "learned limits reset", f"marks up to run {offer['run_id']} not offered"))
+        return {"axis": axis, "reset": True, "run_id": offer["run_id"]}
+
     def feedback_limits(self, run_id: str, axis: Optional[str] = None) -> Dict[str, Any]:
         run = self.get_run(run_id)
         if axis is not None and axis not in (run.get("axes") or []):
