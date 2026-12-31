@@ -5,7 +5,9 @@ version is set in `djr_a6_autotune/__init__.py`.
 
 ## Unreleased
 
-Changes on `mill-test` since `main`. The first full machine test (Lemontart
+## 0.2.0 (2026-12-31)
+
+Everything that was on the `mill-test` branch, merged into `main`. The first full machine test (Lemontart
 mill, 2026-12-30: X, Y, Z one at a time, Simultaneous dry runs, Circle) ran
 everything up to "A simulator setup no longer reaches the real machine";
 README "What has run on a real machine" lists what it covered. The changes

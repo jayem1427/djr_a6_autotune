@@ -9,7 +9,7 @@ its list is done.
 
 | What | Where |
 |---|---|
-| Code | branch `mill-test` (ahead of `main`; `main` is the last release) |
+| Code | `main`, release 0.2.0 (tag `v0.2.0`, 2026-12-31): `mill-test` merged into it |
 | The work list | issues #15 to #25, in the table below |
 | Today's run logs from the mill | branch `field-data/mill-2026-12-30` (its README lists every run) |
 | Older mill data | branch `field-data/mill-2026-12-09`, issue #2 |
@@ -60,6 +60,9 @@ The owner's verdict: "overall looks good", "pretty thrilled with the system",
 ready to drop the untested flags and work toward a new release (#15).
 
 ## The work list
+
+Status 2026-12-31: #15 to #22, #24 and #25 done (the changes after the mill test
+ran in the simulator only). #23: the owner chose to leave Z tuning as it is.
 
 Owner's notes from the test, one issue each. His words are quoted in the issues.
 
