@@ -3,6 +3,36 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 version is set in `djr_a6_autotune/__init__.py`.
 
+## 0.3.0rc2 (2027-01-01, pre-release)
+
+Tested on the simulator and on an EtherCAT slave emulator only. No real
+Beckhoff hardware yet.
+
+### Added
+
+- **I/O modules on the bus** (issue #31, [docs/IO_MODULES.md](docs/IO_MODULES.md)).
+  Couplers and terminals (EK1100, EL2004, EL1088, EL1904 ...) are listed in bus
+  order and never offered as axes (drives are told apart by the CiA402 device
+  type). The scan no longer stops at the first modules.
+- **Drive power output**: drives behind a contactor switched by a module output
+  are found and connected. The modules are brought up first, the output is
+  switched on, the drives are added without resetting the modules, and the
+  output stays on while connected. New outputs need the at-the-machine tick on
+  real hardware.
+- **Brake output** per axis: released only while the drive holds, closed before
+  it switches off, at once on a fault or lost process data, never reopened
+  under a latched stop.
+- **I/O modules panel** on the Machine screen: outputs with their role and
+  inputs, live; spare outputs switchable at the machine, off while a stop is
+  latched. `GET /api/io`, `POST /api/io/set`.
+- **I/O simulator**: `sim://a6x4?io=3&power=1`, simulator choice **I/O**.
+
+### Changed
+
+- C API ABI 5 (`rd_scan_powered`, `rd_io_list`, `rd_io_set`, power and brake
+  options). `SlaveInfo` carries `is_drive`, `has_coe`, `device_type`,
+  `out_bits`, `in_bits`.
+
 ## 0.3.0rc1 (2027-01-01, pre-release)
 
 Tested in the simulator only (including the real `serve --sim` process).

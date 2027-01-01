@@ -1,4 +1,5 @@
-# Release: push a tag and this builds the .deb, tests it, and publishes a
+# Release: push a tag and this builds the .deb (amd64 and arm64, e.g. a
+# Raspberry Pi 4/5 on 64-bit Raspberry Pi OS 13), tests each, and publishes a
 # GitHub release with the .deb, SHA256SUMS and the notes in
 # packaging/release-notes/<tag>.md. A tag with a dash (v0.3.0-rc1) makes a
 # pre-release; a plain one (v0.3.0) a full release marked latest. The tag must
@@ -13,9 +14,11 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  meta:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    outputs:
+      pre: ${{ steps.meta.outputs.pre }}
+      notes: ${{ steps.meta.outputs.notes }}
     steps:
       - uses: actions/checkout@v5
       - name: Tag matches the version, notes exist
@@ -29,6 +32,16 @@ jobs:
           [ -s "$notes" ] || { echo "missing $notes"; exit 1; }
           case "$tag" in *-*) echo "pre=--prerelease" >> "$GITHUB_OUTPUT" ;; *) echo "pre=--latest" >> "$GITHUB_OUTPUT" ;; esac
           echo "notes=$notes" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: meta
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
       - name: Build the package
         run: packaging/build-deb.sh dist
       - name: Capability launcher keeps its capabilities to itself
@@ -40,18 +53,33 @@ jobs:
           sudo apt-get install -y --no-install-recommends "$GITHUB_WORKSPACE"/dist/djr-a6-autotune_*.deb
           djr_a6_autotune --version
           djr_a6_autotune tune --sim --dry-run --axis X
-      - name: Checksums
+      - name: Asset name
         # GitHub turns "~" in an asset name into ".", which would break
         # SHA256SUMS: 0.3.0~rc1 is uploaded as 0.3.0-rc1 (the name only; the
         # package inside keeps dpkg's 0.3.0~rc1).
         working-directory: dist
-        run: |
-          for f in djr-a6-autotune_*~*.deb; do if [ -e "$f" ]; then mv "$f" "${f//\~/-}"; fi; done
-          sha256sum djr-a6-autotune_*.deb > SHA256SUMS && cat SHA256SUMS
+        run: for f in djr-a6-autotune_*~*.deb; do if [ -e "$f" ]; then mv "$f" "${f//\~/-}"; fi; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-${{ matrix.runner }}
+          path: dist/djr-a6-autotune_*.deb
+
+  publish:
+    needs: [meta, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: sha256sum djr-a6-autotune_*.deb > SHA256SUMS && cat SHA256SUMS
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/djr-a6-autotune_*.deb dist/SHA256SUMS \
-            --title "DJR A6 Autotune ${GITHUB_REF_NAME#v}" --notes-file "${{ steps.meta.outputs.notes }}" \
-            --verify-tag ${{ steps.meta.outputs.pre }}
+            --title "DJR A6 Autotune ${GITHUB_REF_NAME#v}" --notes-file "${{ needs.meta.outputs.notes }}" \
+            --verify-tag ${{ needs.meta.outputs.pre }}

@@ -1,3 +1,3 @@
 """DJR A6 Autotune: standalone EtherCAT servo tuning for CiA402 drives."""
 
-__version__ = "0.3.0rc1"
+__version__ = "0.3.0rc2"
