@@ -46,6 +46,7 @@ from .contracts import (
     BusSnapshot,
     Event,
     Follower,
+    IoOutput,
     LimitInput,
     MachineSetup,
     MotionBus,
@@ -157,7 +158,10 @@ def setup_family(interface: str) -> str:
     joined in the simulator are never joined on the real machine."""
     if not interface.startswith(SIM_PREFIX):
         return "real"
-    return "gantry" if interface.startswith(SIM_PREFIX + "gantry") else "sim"
+    if interface.startswith(SIM_PREFIX + "gantry"):
+        return "gantry"
+    # Drives behind I/O modules (issue #31): other bus positions, drive power.
+    return "io" if re.search(r"[?&]io=", interface) else "sim"
 
 
 def default_paths(home: Optional[str] = None, sim: bool = False) -> Paths:
@@ -235,10 +239,36 @@ def setup_from_dict(data: Dict[str, Any]) -> MachineSetup:
             })
             for f in raw.get("followers") or []
         ]
+        brake = raw.get("brake_output")
+        fields_["brake_output"] = _io_output(brake) if brake else None
         axes.append(AxisSetup(**fields_))
     top = _pick(MachineSetup, data)
     top["axes"] = axes
+    top["power_outputs"] = [_io_output(o) for o in data.get("power_outputs") or []]
     return MachineSetup(**top)
+
+
+def _io_output(raw: Any) -> IoOutput:
+    """An I/O module output from {"position", "bit", "label"} or [position, bit]."""
+    if isinstance(raw, IoOutput):
+        return raw
+    if isinstance(raw, (list, tuple)) and len(raw) == 2:
+        raw = {"position": raw[0], "bit": raw[1]}
+    if not isinstance(raw, dict):
+        raise BadRequest("an I/O output is {\"position\": N, \"bit\": N}")
+    try:
+        return IoOutput(int(raw["position"]), int(raw["bit"]), str(raw.get("label") or ""))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise BadRequest("an I/O output needs a whole-number position and bit") from exc
+
+
+def has_brake(axis: AxisSetup) -> bool:
+    """STOP may switch this axis off: a brake holds it (drive's or an I/O output)."""
+    return bool(axis.brake or axis.brake_output is not None)
+
+
+def power_pairs(setup: MachineSetup) -> List[Tuple[int, int]]:
+    return [(int(o.position), int(o.bit)) for o in setup.power_outputs]
 
 
 def tune_request_from(req: Any) -> TuneRequest:
@@ -301,6 +331,17 @@ def validate_setup(setup: MachineSetup) -> List[str]:
     slaves = slaves + followers
     if not 250 <= int(setup.cycle_us) <= 20000:
         raise BadRequest("cycle time must be between 250 and 20000 us")
+    power = power_pairs(setup)
+    if len(power) > 8:
+        raise BadRequest("at most 8 drive power outputs")
+    if len(set(power)) != len(power):
+        raise BadRequest("a drive power output is listed twice")
+    brakes: List[Tuple[int, int]] = []
+    for pos, bit in power:
+        if not 0 <= pos <= 255 or not 0 <= bit < 32:
+            raise BadRequest(f"drive power output {pos}.{bit}: position 0-255, output 0-31")
+        if pos in slaves:
+            raise BadRequest(f"drive power output {pos}.{bit} is on a drive, not on an I/O module")
     for a in setup.axes:
         where = f"axis {a.name}: "
         if a.slave < 0:
@@ -355,6 +396,22 @@ def validate_setup(setup: MachineSetup) -> List[str]:
                     where + f"limit input '{inp.label}' is on slave {other}, which is not "
                     "an axis in this setup: it cannot be read and will be ignored"
                 )
+        if a.brake_output is not None:
+            b = (int(a.brake_output.position), int(a.brake_output.bit))
+            if not 0 <= b[0] <= 255 or not 0 <= b[1] < 32:
+                raise BadRequest(where + f"brake output {b[0]}.{b[1]}: position 0-255, output 0-31")
+            if b[0] in slaves:
+                raise BadRequest(where + f"brake output {b[0]}.{b[1]} is on a drive, not on an I/O module")
+            if b in power:
+                raise BadRequest(where + f"brake output {b[0]}.{b[1]} is also a drive power output")
+            if b in brakes:
+                raise BadRequest(where + f"brake output {b[0]}.{b[1]} is used by another axis")
+            if a.followers:
+                raise BadRequest(where + "a brake output on a ganged axis is not supported")
+            for ms in (a.brake_release_ms, a.brake_engage_ms):
+                if not 0 <= int(ms) <= 5000:
+                    raise BadRequest(where + "brake release and engage times must be 0-5000 ms")
+            brakes.append(b)
         if a.travel_neg + a.travel_pos == 0:
             warnings.append(where + "tuning window is 0: the axis cannot be tuned")
         # No warning for "no limit inputs" or "vertical" here (issue #21): the
@@ -526,7 +583,8 @@ class AutotuneService:
         self._h2h_cancel = threading.Event()
         self._fast = _FastCapture()
         self._cycle_override: Optional[int] = None  # bus cycle of a fast capture; never saved
-        self._bus_positions: List[int] = []  # every slave found at connect
+        self._bus_positions: List[int] = []  # every drive found at connect (not I/O modules)
+        self._io_names: Dict[int, str] = {}  # I/O modules found at connect, by bus position
         self._readout_cancel = threading.Event()
         self._readout_settle_s = 0.05
         self._t0 = time.monotonic()
@@ -617,23 +675,50 @@ class AutotuneService:
             out = [i for i in out if i.get("is_sim")] or out
         return out
 
-    def _scan(self, interface: str) -> List[Tuple[Any, DriveProfile]]:
+    def _scan(self, interface: str, power: Sequence[Tuple[int, int]] = ()) -> List[Tuple[Any, Optional[DriveProfile]]]:
         bus = self._get_bus()
-        infos = bus.scan(interface)
+        if power:
+            if not callable(getattr(bus, "io_list", None)):
+                raise ServiceError(
+                    "drive power outputs need the real-time core (core/build.sh): "
+                    "this bus cannot switch I/O module outputs"
+                )
+            infos = bus.scan(interface, power_outputs=list(power))
+        else:
+            infos = bus.scan(interface)
         return [(info, match_slave(info)) for info in infos]
 
-    def scan(self, interface: str) -> List[Dict[str, Any]]:
+    def scan(self, interface: str, power_outputs: Optional[Sequence[Any]] = None) -> List[Dict[str, Any]]:
+        """Slaves on the bus, in order. ``power_outputs`` (I/O module outputs
+        that switch on the drives' power) are switched on for the scan and off
+        after it; None = those of the saved setup for this interface."""
         if not interface:
             raise ServiceError("no interface given")
         self._no_fast_capture()
         self._check_coexistence(interface)
+        if power_outputs is None:
+            power = power_pairs(self.setup_for(interface))
+        else:
+            power = [(o.position, o.bit) for o in (_io_output(x) for x in power_outputs)]
+            if len(set(power)) != len(power) or len(power) > 8:
+                raise BadRequest("drive power outputs: at most 8, none twice")
+        if self._connected:
+            power = []  # the open bus keeps the drives powered; scan() only reads
         out = []
-        for info, profile in self._scan(interface):
+        for info, profile in self._scan(interface, power):
             row = asdict(info)
-            row["profile_id"] = profile.id
-            row["profile_name"] = profile.name
-            row["tunable"] = profile.has_gain_map()
-            row["di_labels"] = profile.di_labels()
+            row["is_drive"] = profile is not None
+            if profile is None:
+                # A coupler or I/O terminal: listed in bus order, never an axis.
+                row["profile_id"] = ""
+                row["profile_name"] = ""
+                row["tunable"] = False
+                row["di_labels"] = []
+            else:
+                row["profile_id"] = profile.id
+                row["profile_name"] = profile.name
+                row["tunable"] = profile.has_gain_map()
+                row["di_labels"] = profile.di_labels()
             out.append(row)
         return out
 
@@ -814,8 +899,23 @@ class AutotuneService:
                     f"axis {ganged[0].name} is ganged (two drives), and this bus cannot tie two "
                     "drives together. Ganged axes need the real-time core (core/build.sh)."
                 )
-            infos = self._scan(interface)
-            scanned = {info.position: profile for info, profile in infos}
+            power = power_pairs(setup)
+            if power and not callable(getattr(bus, "io_list", None)):
+                raise ServiceError(
+                    "drive power outputs need the real-time core (core/build.sh): "
+                    "this bus cannot switch I/O module outputs"
+                )
+            brake_axes = [a for a in setup.axes if a.brake_output is not None]
+            if brake_axes and not callable(getattr(bus, "io_list", None)):
+                raise ServiceError(
+                    f"axis {brake_axes[0].name}: a brake output needs the real-time core (core/build.sh)"
+                )
+            # Scanned with the power outputs on, so the drives behind them answer.
+            infos = self._scan(interface, power)
+            # Only drives: couplers and I/O terminals on the same bus stay
+            # untouched, in their own PDO mapping, outputs at zero (issue #31).
+            scanned = {info.position: profile for info, profile in infos if profile is not None}
+            not_drives = {info.position: info.name for info, profile in infos if profile is None}
             revisions = {info.position: getattr(info, "revision", None) for info, _ in infos}
             cycle_us = self._cycle_override or setup.cycle_us
             dt = cycle_us * 1e-6
@@ -825,6 +925,11 @@ class AutotuneService:
             configs: List[SlaveConfig] = []
             runtime: Dict[str, _AxisRuntime] = {}
             for axis in setup.axes:
+                if axis.slave in not_drives:
+                    raise ServiceError(
+                        f"axis {axis.name}: bus position {axis.slave} is {not_drives[axis.slave]!r}, "
+                        "not a servo drive. Scan again and pick a drive."
+                    )
                 if axis.slave not in scanned:
                     raise ServiceError(
                         f"axis {axis.name}: no drive at bus position {axis.slave} "
@@ -842,10 +947,21 @@ class AutotuneService:
                         limit_inputs=own,
                         max_step_counts=axis.max_vel * axis.counts_per_unit * dt * 1.25 + 2.0,
                         ferr_trip_counts=axis.ferr_trip * axis.counts_per_unit,
+                        brake_output=(
+                            (int(axis.brake_output.position), int(axis.brake_output.bit))
+                            if axis.brake_output is not None else None
+                        ),
+                        brake_release_ms=int(axis.brake_release_ms),
+                        brake_engage_ms=int(axis.brake_engage_ms),
                     )
                 )
                 runtime[axis.name] = _AxisRuntime(profile=profile)
                 for f in axis.followers:
+                    if f.slave in not_drives:
+                        raise ServiceError(
+                            f"axis {axis.name}: bus position {f.slave} is {not_drives[f.slave]!r}, "
+                            "not a servo drive. Scan again and pick a drive."
+                        )
                     if f.slave not in scanned:
                         raise ServiceError(
                             f"axis {axis.name}: no second drive at bus position {f.slave} "
@@ -869,7 +985,10 @@ class AutotuneService:
                             ferr_trip_counts=axis.ferr_trip * axis.counts_per_unit,
                         )
                     )
-            bus.open(interface, configs, cycle_us)
+            if power:
+                bus.open(interface, configs, cycle_us, power_outputs=power)
+            else:
+                bus.open(interface, configs, cycle_us)
             try:
                 for axis in ganged:
                     f = axis.followers[0]
@@ -890,6 +1009,7 @@ class AutotuneService:
             self._ifname = interface
             self._rt = runtime
             self._bus_positions = sorted(scanned)
+            self._io_names = dict(not_drives)
             self._connected = True
             self._last_stop = False
             self._alarms.clear()
@@ -942,6 +1062,71 @@ class AutotuneService:
         if "axes" in data:
             out["axes"] = axes
         return out
+
+    # ------------------------------------------------------ I/O modules (#31)
+
+    def _io_view(self, raw: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """I/O modules for the screen: each bit with its state and role."""
+        names = getattr(self, "_io_names", {})
+        roles: Dict[Tuple[int, int], str] = {}
+        for o in self._setup.power_outputs:
+            roles[(o.position, o.bit)] = "drive power"
+        for a in self._setup.axes:
+            if a.brake_output is not None:
+                roles[(a.brake_output.position, a.brake_output.bit)] = f"{a.name} brake"
+        out = []
+        for m in raw:
+            pos = int(m["position"])
+            out.append({
+                "position": pos,
+                "name": names.get(pos, ""),
+                "outputs": [
+                    {
+                        "bit": b,
+                        "on": bool(int(m["outputs"]) >> b & 1),
+                        "role": roles.get((pos, b), ""),
+                        "locked": bool((int(m["power_mask"]) | int(m["brake_mask"])) >> b & 1),
+                    }
+                    for b in range(min(int(m["out_bits"]), 32))
+                ],
+                "inputs": [
+                    {"bit": b, "on": bool(int(m["inputs"]) >> b & 1)}
+                    for b in range(min(int(m["in_bits"]), 32))
+                ],
+            })
+        return out
+
+    def io_list(self) -> List[Dict[str, Any]]:
+        """I/O modules on the open bus with their outputs and inputs."""
+        with self._lock:
+            if not self._connected or self._bus is None:
+                raise ServiceError("not connected")
+            bus = self._bus
+        if not callable(getattr(bus, "io_list", None)):
+            return []
+        return self._io_view(bus.io_list())
+
+    def io_set(self, position: int, bit: int, on: bool) -> None:
+        """Switch one output of an I/O module. Drive power and brake outputs
+        belong to the core and are refused."""
+        try:
+            position, bit = int(position), int(bit)
+        except (TypeError, ValueError) as exc:
+            raise BadRequest("position and bit must be whole numbers") from exc
+        if not isinstance(on, bool):
+            raise BadRequest("on must be true or false")
+        with self._lock:
+            if not self._connected or self._bus is None:
+                raise ServiceError("not connected")
+            bus = self._bus
+        if not callable(getattr(bus, "io_set", None)):
+            raise ServiceError("this bus has no I/O module outputs")
+        try:
+            bus.io_set(position, bit, on)
+        except Exception as exc:  # noqa: BLE001
+            raise ServiceError(f"output {position}.{bit} not switched: {exc}") from exc
+        name = getattr(self, "_io_names", {}).get(position, "")
+        self._log("info", line("io", f"module {position}", name, f"output {bit}", "on" if on else "off"))
 
     def disconnect(self) -> None:
         if self._fast.owner and self._fast.owner != threading.get_ident():
@@ -1227,6 +1412,7 @@ class AutotuneService:
             "stop_reason": snap.stop_reason,
             "stop_slave": stop_slave(snap),  # the drive whose fault latched it, else None
         }
+        brake_state: Dict[int, bool] = {}
         extra_fn = getattr(self._bus, "snapshot_extra", None)
         if callable(extra_fn):
             try:
@@ -1234,6 +1420,10 @@ class AutotuneService:
                 # False = the cyclic loop runs without real-time scheduling.
                 event["bus"]["realtime"] = bool(extra.get("rt_scheduled", True))
                 event["bus"]["realtime_note"] = str(extra.get("rt_note", ""))
+                brake_state = {
+                    pos: bool(v.get("brake_released")) for pos, v in (extra.get("axes") or {}).items()
+                }
+                event["io"] = self._io_view(extra.get("io") or [])
             except Exception:  # noqa: BLE001
                 pass
         by_slave = {a.position: a for a in snap.axes}
@@ -1283,7 +1473,8 @@ class AutotuneService:
                     "armed": rt.armed,
                     "enabled": a.enabled,
                     "vertical": axis.vertical,
-                    "brake": axis.vertical and axis.brake,
+                    "brake": axis.vertical and has_brake(axis),
+                    "brake_released": bool(brake_state.get(axis.slave, False)),
                     "fault": a.fault,
                     "pos": round((a.pos_counts - zero) * k, 6),
                     "origin": 0.0 if rt.armed else None,
@@ -2134,7 +2325,7 @@ class AutotuneService:
                 powered = rt.armed or on is None or any(on.get(s, False) for s in self._drives(axis))
                 if not powered:
                     continue
-                if axis.vertical and not axis.brake:
+                if axis.vertical and not has_brake(axis):
                     held.append(name)
                     continue
                 try:
@@ -2287,7 +2478,7 @@ class AutotuneService:
         }
 
     def _backup_family(self) -> str:
-        """Which kind of machine the session is on: "real", "sim" or "gantry"."""
+        """Which kind of machine the session is on: "real", "sim", "gantry" or "io"."""
         return setup_family(self._setup.interface or "")
 
     def _backup_dir(self, axis: str) -> str:

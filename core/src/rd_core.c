@@ -45,6 +45,7 @@ int rd_sizeof(int which)
     case 7: return (int)sizeof(rd_startup_sdo);
     case 9: return (int)sizeof(rd_gang_status);
     case 8: return (int)sizeof(rd_limit_input);
+    case 10: return (int)sizeof(rd_io_status);
     default: return -1;
     }
 }
@@ -124,6 +125,15 @@ int rd_list_interfaces(rd_interface_info *out, int max)
         out[n].is_sim = 1;
         n++;
     }
+    if (n < max) {
+        /* issue #31: drives behind a contactor that an EL2004 output switches */
+        memset(&out[n], 0, sizeof out[n]);
+        snprintf(out[n].name, sizeof out[n].name, "sim://a6x4?io=3&power=1");
+        snprintf(out[n].description, sizeof out[n].description,
+                 "Simulator: 3 I/O modules, then 4 A6-EC drives powered by module 1 output 0 (no hardware)");
+        out[n].is_sim = 1;
+        n++;
+    }
     return n;
 }
 
@@ -179,6 +189,33 @@ int rd_scan(const char *ifname, rd_slave_info *out, int max)
 #endif
 }
 
+static int fix_options(rd_open_options *o, const rd_open_options *in);
+
+int rd_scan_powered(const char *ifname, const rd_open_options *opt, rd_slave_info *out, int max)
+{
+    rd_open_options o;
+    int rc;
+    if (!opt || opt->n_power_outputs == 0) return rd_scan(ifname, out, max);
+    if (!ifname || !out || max <= 0) {
+        rd_set_error("rd_scan_powered: bad arguments");
+        return RD_ERR_ARG;
+    }
+    if (fix_options(&o, opt) != RD_OK) return RD_ERR_ARG;
+    if (strncmp(ifname, "sim://", 6) == 0) return rd_sim_scan_powered(ifname, &o, out, max);
+#if defined(RD_WITH_SOEM)
+    if (no_packet_driver()) return RD_ERR_UNSUPPORTED;
+    if (refuse_other_master(ifname)) return RD_ERR_REFUSED;
+    if ((rc = reg_claim(ifname)) != RD_OK) return rc;
+    rc = rd_soem_scan_powered(ifname, &o, out, max);
+    reg_release(ifname);
+    return rc;
+#else
+    (void)rc;
+    rd_set_error("this build has no EtherCAT support (simulator only)");
+    return RD_ERR_UNSUPPORTED;
+#endif
+}
+
 /* ---- options ----------------------------------------------------------- */
 void rd_default_options(rd_open_options *opt)
 {
@@ -220,7 +257,33 @@ static int fix_options(rd_open_options *o, const rd_open_options *in)
         if (o->dc_lock_window_ns <= 0) o->dc_lock_window_ns = 100000;
         if (o->dc_lock_timeout_ms <= 0) o->dc_lock_timeout_ms = 5000;
         if (o->state_timeout_ms <= 0) o->state_timeout_ms = 10000;
+        if (o->power_wait_ms <= 0) o->power_wait_ms = 20000;
+        if (o->power_settle_ms <= 0) o->power_settle_ms = 1500;
+    } else {
+        o->power_wait_ms = 20000;
+        o->power_settle_ms = 1500;
     }
+    if (o->n_power_outputs < 0 || o->n_power_outputs > RD_MAX_POWER_OUTPUTS) {
+        rd_set_error("n_power_outputs must be 0..%d", RD_MAX_POWER_OUTPUTS);
+        return RD_ERR_ARG;
+    }
+    {
+        int i, j;
+        for (i = 0; i < o->n_power_outputs; i++) {
+            const rd_io_bit *p = &o->power_outputs[i];
+            if (p->position < 0 || p->position >= 256 || p->bit < 0 || p->bit > 31) {
+                rd_set_error("power output %d: position 0..255 and bit 0..31 (got %d, %d)", i, p->position, p->bit);
+                return RD_ERR_ARG;
+            }
+            for (j = 0; j < i; j++)
+                if (o->power_outputs[j].position == p->position && o->power_outputs[j].bit == p->bit) {
+                    rd_set_error("power output slave %d bit %d given twice", p->position, p->bit);
+                    return RD_ERR_ARG;
+                }
+        }
+    }
+    if (o->power_wait_ms > 120000) o->power_wait_ms = 120000;
+    if (o->power_settle_ms > 30000) o->power_settle_ms = 30000;
     if (o->cycle_us < 250 || o->cycle_us > 20000) {
         rd_set_error("cycle_us must be 250..20000 (got %d)", o->cycle_us);
         return RD_ERR_ARG;
@@ -440,6 +503,43 @@ rd_bus *rd_open(const char *ifname, const rd_slave_config *slaves, int n_slaves,
                 return NULL;
             }
         }
+        if (slaves[i].brake_enable &&
+            (slaves[i].brake_output.position < 0 || slaves[i].brake_output.position >= 256 ||
+             slaves[i].brake_output.bit < 0 || slaves[i].brake_output.bit > 31 || slaves[i].brake_release_ms < 0 ||
+             slaves[i].brake_release_ms > 10000 || slaves[i].brake_engage_ms < 0 || slaves[i].brake_engage_ms > 10000)) {
+            rd_set_error("slave %d: bad brake output (position 0..255, bit 0..31, times 0..10000 ms)",
+                         slaves[i].position);
+            return NULL;
+        }
+        for (j = 0; j < i && slaves[i].brake_enable; j++) {
+            if (slaves[j].brake_enable && slaves[j].brake_output.position == slaves[i].brake_output.position &&
+                slaves[j].brake_output.bit == slaves[i].brake_output.bit) {
+                rd_set_error("slaves %d and %d name the same brake output", slaves[j].position, slaves[i].position);
+                return NULL;
+            }
+        }
+        for (j = 0; j < o.n_power_outputs && slaves[i].brake_enable; j++) {
+            if (o.power_outputs[j].position == slaves[i].brake_output.position &&
+                o.power_outputs[j].bit == slaves[i].brake_output.bit) {
+                rd_set_error("slave %d: its brake output is also a drive power output", slaves[i].position);
+                return NULL;
+            }
+        }
+        for (j = 0; j < o.n_power_outputs; j++) {
+            if (o.power_outputs[j].position == slaves[i].position) {
+                rd_set_error("power output on slave %d, which is configured as a drive", slaves[i].position);
+                return NULL;
+            }
+        }
+        if (slaves[i].brake_enable) {
+            int k;
+            for (k = 0; k < n_slaves; k++)
+                if (slaves[k].position == slaves[i].brake_output.position) {
+                    rd_set_error("slave %d: brake output on slave %d, which is configured as a drive",
+                                 slaves[i].position, slaves[k].position);
+                    return NULL;
+                }
+        }
         if (slaves[i].max_step_counts < 0 || slaves[i].ferr_trip_counts < 0 || slaves[i].stop_decel_counts_s2 < 0 ||
             (slaves[i].has_soft_min && slaves[i].has_soft_max &&
              !(slaves[i].soft_min_counts <= slaves[i].soft_max_counts))) {
@@ -499,6 +599,7 @@ rd_bus *rd_open(const char *ifname, const rd_slave_config *slaves, int n_slaves,
         s->stall_tq_floor = 20; /* 2 % rated in 0x6077 units */
         s->mode_disp = -128;
         s->tracking = 1;
+        s->brake_io = -1;
         b->shadow[i].has_min = s->has_min;
         b->shadow[i].has_max = s->has_max;
         b->shadow[i].soft_min = s->soft_min;
@@ -524,8 +625,38 @@ rd_bus *rd_open(const char *ifname, const rd_slave_config *slaves, int n_slaves,
     }
     if (!b->tr) goto fail;
 
-    /* PREOP: startup SDOs, PDO mapping, CSP, process image. */
+    /* PREOP: startup SDOs, PDO mapping, CSP, process image. With drive
+     * power outputs the transport may first bring the I/O modules to OP and
+     * wait for the drives (rd_open_options.power_outputs). */
     if ((rc = b->tr->ops->start(b->tr, b)) != RD_OK) goto fail;
+    /* The I/O table is known now: brake outputs. */
+    for (i = 0; i < n_slaves; i++) {
+        rd_slave *s = &b->slaves[i];
+        int k, found = -1;
+        if (!slaves[i].brake_enable) continue;
+        for (k = 0; k < b->n_io; k++)
+            if (b->io[k].position == slaves[i].brake_output.position) found = k;
+        if (found < 0) {
+            rd_set_error("slave %d: its brake output names slave %d, which is not an I/O module on this bus",
+                         slaves[i].position, slaves[i].brake_output.position);
+            goto fail;
+        }
+        if (slaves[i].brake_output.bit >= b->io[found].out_bits) {
+            rd_set_error("slave %d: brake output bit %d, but slave %d has %d outputs", slaves[i].position,
+                         slaves[i].brake_output.bit, slaves[i].brake_output.position, b->io[found].out_bits);
+            goto fail;
+        }
+        s->brake_io = found;
+        s->brake_bit = slaves[i].brake_output.bit;
+        s->brake_release_cycles =
+            (int)(((int64_t)(slaves[i].brake_release_ms > 0 ? slaves[i].brake_release_ms : 200) * 1000000LL +
+                   b->cycle_ns - 1) / b->cycle_ns);
+        s->brake_engage_cycles =
+            (int)(((int64_t)(slaves[i].brake_engage_ms > 0 ? slaves[i].brake_engage_ms : 200) * 1000000LL +
+                   b->cycle_ns - 1) / b->cycle_ns);
+        if (s->brake_release_cycles < 1) s->brake_release_cycles = 1;
+        b->io[found].brake_mask |= 1u << s->brake_bit;
+    }
     for (i = 0; i < n_slaves; i++) {
         b->cfg[i].startup_sdos = NULL; /* caller's memory: not kept */
         b->cfg[i].n_startup_sdos = 0;
@@ -669,6 +800,61 @@ int rd_reset_stats(rd_bus *b)
     return simple_cmd(b, &c);
 }
 
+/* ---- I/O modules ------------------------------------------------------- */
+int rd_io_list(rd_bus *b, rd_io_status *out, int max)
+{
+    rd_bus_snapshot *snap;
+    int i, n;
+    if (!b || !out || max < 0) {
+        rd_set_error("rd_io_list: bad arguments");
+        return RD_ERR_ARG;
+    }
+    snap = (rd_bus_snapshot *)malloc(sizeof *snap);
+    if (!snap) {
+        rd_set_error("out of memory");
+        return RD_ERR_NOMEM;
+    }
+    rd_snapshot(b, snap);
+    n = snap->n_io < max ? snap->n_io : max;
+    for (i = 0; i < n; i++) out[i] = snap->io[i];
+    free(snap);
+    return n;
+}
+
+int rd_io_set(rd_bus *b, int position, int bit, int value)
+{
+    int k;
+    rd_io *io = NULL;
+    if (!b) return RD_ERR_ARG;
+    for (k = 0; k < b->n_io; k++)
+        if (b->io[k].position == position) io = &b->io[k];
+    if (!io) {
+        rd_set_error("slave %d is not an I/O module on this bus", position);
+        return RD_ERR_ARG;
+    }
+    if (bit < 0 || bit >= io->out_bits || bit > 31) {
+        rd_set_error("slave %d has %d outputs (bit %d asked)", position, io->out_bits < 32 ? io->out_bits : 32, bit);
+        return RD_ERR_ARG;
+    }
+    if (io->power_mask & (1u << bit)) {
+        rd_set_error("slave %d output %d is the drive power output: on while connected", position, bit);
+        return RD_ERR_REFUSED;
+    }
+    if (io->brake_mask & (1u << bit)) {
+        rd_set_error("slave %d output %d is a brake output: follows its drive", position, bit);
+        return RD_ERR_REFUSED;
+    }
+    rd_mutex_lock(&b->api_mutex);
+    {
+        uint32_t v = (uint32_t)rd_atomic_load(&io->user);
+        if (value) v |= 1u << bit;
+        else v &= ~(1u << bit);
+        rd_atomic_store(&io->user, (int64_t)v);
+    }
+    rd_mutex_unlock(&b->api_mutex);
+    return RD_OK;
+}
+
 /* ---- SDO --------------------------------------------------------------- */
 /* An SDO that the drive is slow to answer, or never answers, blocks its
  * caller for SOEM's mailbox timeout (700 ms), which is longer than the host
@@ -780,6 +966,8 @@ static int gang_partner_locked(rd_bus *b, int idx, int *leader)
     return out;
 }
 
+static int wait_axis(rd_bus *b, int idx, int timeout_ms, int want_fault_clear);
+
 int rd_enable(rd_bus *b, int slave, int timeout_ms)
 {
     rd_cmd c;
@@ -858,6 +1046,12 @@ int rd_enable(rd_bus *b, int slave, int timeout_ms)
         c.type = RD_CMD_DISABLE;
         c.slave = idx;
         (void)simple_cmd(b, &c);
+        /* and wait until it is off, as rd_disable does: an enable sent while
+         * the core still sees it enabled would read its switching off as
+         * "left operation enabled on its own". A drive that was still coming
+         * up, or whose brake was not open yet, takes a few cycles. */
+        (void)wait_axis(b, idx, 1000, 0);
+        if (partner >= 0) (void)wait_axis(b, partner, 1000, 0);
         rd_set_error("%s", keep);
     }
     free(snap);

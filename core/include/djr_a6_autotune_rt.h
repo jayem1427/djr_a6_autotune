@@ -36,7 +36,7 @@ extern "C" {
 #  define RD_API __attribute__((visibility("default")))
 #endif
 
-#define RD_ABI_VERSION 4
+#define RD_ABI_VERSION 5
 
 #define RD_MAX_SLAVES 16       /* configured drives per bus */
 #define RD_MAX_PDO_ENTRIES 24  /* per direction, per drive */
@@ -44,6 +44,8 @@ extern "C" {
 #define RD_MAX_GANGS 4         /* ganged axes (two drives on one machine axis) per bus */
 #define RD_MAX_RACKING_COUNTS 1e7 /* largest racking limit accepted (76 turns of a 17-bit encoder) */
 #define RD_MAX_STARTUP_SDO_BYTES 32
+#define RD_MAX_IO 32           /* I/O modules (couplers, terminals) tracked per bus */
+#define RD_MAX_POWER_OUTPUTS 8 /* outputs held on while the bus is open (drive power) */
 #define RD_NAME_LEN 128
 #define RD_REASON_LEN 160
 
@@ -124,6 +126,13 @@ typedef struct rd_limit_input {
                           * configured on this bus with digital_inputs mapped. */
 } rd_limit_input;
 
+/* One output bit of an I/O module (EL2004 ...): bus position of the module
+ * and the bit number in its own output image (0 = first output). */
+typedef struct rd_io_bit {
+    int32_t position;
+    int32_t bit;
+} rd_io_bit;
+
 typedef struct rd_slave_config {
     int32_t position; /* 0-based bus position */
     int32_t n_rx;
@@ -142,6 +151,16 @@ typedef struct rd_slave_config {
     double max_step_counts;      /* max |command change| per cycle, 0 = no check */
     double ferr_trip_counts;     /* host following-error trip, 0 = off */
     double stop_decel_counts_s2; /* decel of the stop ramp, 0 = derive from the trajectory */
+    /* Holding brake released by an I/O module output (issue #31). The output
+     * is on only while the drive is in operation enabled, was asked to be,
+     * and has been for brake_release_ms; until then the drive does not count
+     * as enabled (rd_enable waits, rd_play refuses). A commanded disable turns
+     * the output off first and keeps the drive holding for brake_engage_ms.
+     * A stop, fault or loss of the bus turns it off at once. */
+    int32_t brake_enable;        /* 1 = brake_output is this drive's brake release */
+    rd_io_bit brake_output;
+    int32_t brake_release_ms;    /* 0 = 200 */
+    int32_t brake_engage_ms;     /* 0 = 200 */
 } rd_slave_config;
 
 typedef struct rd_open_options {
@@ -161,6 +180,17 @@ typedef struct rd_open_options {
     int32_t sim_fast;             /* sim only: run captures/moves as fast as possible */
     int32_t limit_debounce_us;    /* limit input filter time, 0 = default 5000 (at least 2 cycles) */
     int32_t no_enable;            /* 1 = bus check: go to OP and exchange data, refuse every enable */
+    /* Outputs of I/O modules held on for as long as the bus is open, typically
+     * the contactor that powers the drives (issue #31). When a configured
+     * drive is not on the bus yet, rd_open first brings the modules that are
+     * there to OP, switches these outputs on and waits up to power_wait_ms for
+     * the drives to appear (the slave count steady for power_settle_ms). The
+     * drives are then added without resetting the modules, so the outputs
+     * stay on. rd_close switches them off (the modules leave OP). */
+    int32_t n_power_outputs;
+    rd_io_bit power_outputs[RD_MAX_POWER_OUTPUTS];
+    int32_t power_wait_ms;        /* 0 = default 20000 */
+    int32_t power_settle_ms;      /* 0 = default 1500 */
     int32_t reserved[6];
 } rd_open_options;
 
@@ -180,7 +210,24 @@ typedef struct rd_slave_info {
     int32_t has_dc;
     int32_t al_state; /* EtherCAT AL state: 1 INIT, 2 PREOP, 3 BOOT, 4 SAFEOP, 8 OP (+0x10 = error) */
     char name[64];
+    int32_t has_coe;      /* 1 = has a CoE mailbox (every CiA402 drive has one) */
+    uint32_t device_type; /* 0x1000 device type, 0 = not read (no CoE or no answer);
+                           * low 16 bits 402 (0x192) = CiA402 drive */
+    int32_t out_bits;     /* size of its output image in bits (I/O modules), 0 = none or unknown */
+    int32_t in_bits;
 } rd_slave_info;
+
+/* An I/O module on an open bus: every slave that is not a configured drive. */
+typedef struct rd_io_status {
+    int32_t position;
+    int32_t out_bits;     /* bits in its output image (only the first 32 are reachable) */
+    int32_t in_bits;
+    uint32_t outputs;     /* output bits as last sent, bit 0 = first output */
+    uint32_t inputs;      /* input bits as last received */
+    uint32_t power_mask;  /* outputs held on (rd_open_options.power_outputs) */
+    uint32_t brake_mask;  /* outputs driven by a drive's brake (rd_slave_config.brake_output) */
+    uint32_t user_mask;   /* outputs set with rd_io_set */
+} rd_io_status;
 
 typedef struct rd_axis_snapshot {
     int32_t position;     /* bus position */
@@ -197,6 +244,8 @@ typedef struct rd_axis_snapshot {
     int32_t pos_counts;
     int32_t torque_raw;
     int32_t ferr_counts;  /* 0x60F4 if mapped, else delayed command - position */
+    int32_t brake_released; /* 1 = its brake output is on (always 0 without one) */
+    int32_t axis_reserved;
     double cmd_counts;
     double vel_counts_s;
     char last_error[RD_REASON_LEN];
@@ -232,6 +281,9 @@ typedef struct rd_bus_snapshot {
     char stop_reason[RD_REASON_LEN];
     char rt_note[RD_REASON_LEN]; /* why real-time setup was not complete, "" if fine */
     rd_axis_snapshot axes[RD_MAX_SLAVES];
+    int32_t n_io;
+    int32_t io_reserved;
+    rd_io_status io[RD_MAX_IO];
 } rd_bus_snapshot;
 
 typedef enum rd_play_state { RD_PLAY_NONE = 0, RD_PLAY_ACTIVE = 1, RD_PLAY_DONE = 2 } rd_play_state;
@@ -270,7 +322,7 @@ RD_API int rd_has_ethercat(void);        /* 0 = built sim-only */
 RD_API const char *rd_last_error(void);  /* message of the last failure in this thread */
 /* which: 0 rd_slave_config, 1 rd_open_options, 2 rd_bus_snapshot, 3 rd_axis_snapshot,
  * 4 rd_play_status, 5 rd_interface_info, 6 rd_slave_info, 7 rd_startup_sdo, 8 rd_limit_input,
- * 9 rd_gang_status */
+ * 9 rd_gang_status, 10 rd_io_status */
 RD_API int rd_sizeof(int which);
 
 /* ---- discovery -------------------------------------------------------- */
@@ -280,6 +332,12 @@ RD_API int rd_list_interfaces(rd_interface_info *out, int max);
 /* Brings the slaves to PREOP, reads their identity, puts them back to INIT.
  * Never goes to OP. Returns the slave count or a negative rd_status. */
 RD_API int rd_scan(const char *ifname, rd_slave_info *out, int max);
+/* rd_scan with the drive power on: brings the modules that answer to OP,
+ * switches opt->power_outputs on, waits for more slaves to appear (as
+ * rd_open does), lists every slave, then takes the bus back to INIT, which
+ * switches the outputs off again. opt may be NULL or have no power outputs:
+ * then it is rd_scan. */
+RD_API int rd_scan_powered(const char *ifname, const rd_open_options *opt, rd_slave_info *out, int max);
 /* Is another EtherCAT master (IgH / LinuxCNC) holding the bus? Returns 1 and
  * fills msg with what was found and how to release it, 0 when clear.
  * rd_scan and rd_open call this themselves and fail with RD_ERR_REFUSED.
@@ -396,6 +454,15 @@ RD_API int rd_gang_rebase(rd_bus *bus, int leader);
 RD_API int rd_gang_status_get(rd_bus *bus, int leader, rd_gang_status *out);
 /* Every registered gang. Returns the number written. */
 RD_API int rd_gang_list(rd_bus *bus, rd_gang_status *out, int max);
+
+/* ---- I/O modules ------------------------------------------------------ */
+
+/* Couplers and I/O terminals on the bus (every slave that is not a
+ * configured drive). Returns the number written. */
+RD_API int rd_io_list(rd_bus *bus, rd_io_status *out, int max);
+/* Switches one output of an I/O module. Refused for a drive-power output or a
+ * brake output: those belong to the core. */
+RD_API int rd_io_set(rd_bus *bus, int position, int bit, int value);
 
 /* ---- motion + capture ------------------------------------------------- */
 

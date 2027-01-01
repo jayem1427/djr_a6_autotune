@@ -74,6 +74,8 @@ typedef struct sim_drive {
     double coulomb;      /* torque fraction, on the load */
     double gravity;      /* torque fraction pulling the load negative */
     double brake;        /* 1 = holding brake while the drive is off */
+    const uint8_t *ext_brake; /* brake on an I/O output (EL2004 byte): closed while that bit is 0 */
+    uint8_t ext_brake_mask;
     double enc_noise;    /* counts of dither before quantisation */
     double speed_noise;  /* rad/s rms on the speed feedback */
     double torque_noise; /* torque fraction rms */
@@ -107,9 +109,27 @@ typedef struct sim_drive {
     sim_switch sw[SIM_SWITCHES];
 } sim_drive;
 
+/* I/O modules ahead of the drives (sim://a6xN?io=K, issue #31): position
+ * 0 an EK1100-like coupler, 1 an EL2004-like 4-output terminal, 2 an
+ * EL1088-like 8-input terminal. With power=1 the drives only answer when
+ * output 0 of the EL2004 is held on (rd_open_options.power_outputs). */
+#define SIM_MAX_IO 3
+static const struct {
+    const char *name;
+    uint32_t product;
+    int out_bits, in_bits;
+} SIM_IO[SIM_MAX_IO] = {
+    {"EK1100 (simulated)", 0x044C2C52u, 0, 0},
+    {"EL2004 (simulated)", 0x07D43052u, 4, 0},
+    {"EL1088 (simulated)", 0x04403052u, 0, 8},
+};
+
 typedef struct sim_t {
     rd_transport base;
     int n;
+    int n_io;        /* I/O modules at positions 0 .. n_io-1; drive i is at n_io + i */
+    int power;       /* drives need EL2004 output 0 */
+    uint8_t io_out[SIM_MAX_IO], io_in[SIM_MAX_IO];
     sim_drive *d;
     int64_t cycle_ns;
     double cycle_s, dt_sub;
@@ -175,22 +195,82 @@ int rd_sim_parse(const char *ifname, int *n_drives)
     return RD_OK;
 }
 
-int rd_sim_scan(const char *ifname, rd_slave_info *out, int max)
+static int sim_n_io(const char *ifname)
 {
-    int n, i;
+    int k = rd_sim_url_flag(ifname, "io", 0);
+    if (k < 0) k = 0;
+    if (k > SIM_MAX_IO) k = SIM_MAX_IO;
+    /* power needs the output terminal */
+    if (rd_sim_url_flag(ifname, "power", 0) && k < 2) k = 2;
+    return k;
+}
+
+static int sim_power_on(const char *ifname, const rd_open_options *opt)
+{
+    int i;
+    if (!rd_sim_url_flag(ifname, "power", 0)) return 1;
+    for (i = 0; opt && i < opt->n_power_outputs; i++)
+        if (opt->power_outputs[i].position == 1 && opt->power_outputs[i].bit == 0) return 1;
+    return 0;
+}
+
+static int sim_scan_common(const char *ifname, const rd_open_options *opt, rd_slave_info *out, int max)
+{
+    int n, i, k, m = 0;
     if (rd_sim_parse(ifname, &n) != RD_OK) return RD_ERR_ARG;
-    for (i = 0; i < n && i < max; i++) {
-        memset(&out[i], 0, sizeof out[i]);
-        out[i].position = i;
-        out[i].vendor_id = 0x00400000u;
-        out[i].product_code = 0x00000715u;
-        out[i].revision = 0x00010000u;
-        out[i].serial = 0x51A60000u + (uint32_t)i;
-        out[i].has_dc = 1;
-        out[i].al_state = 2;
-        snprintf(out[i].name, sizeof out[i].name, "A6-EC servo (simulated)");
+    k = sim_n_io(ifname);
+    for (i = 0; i < k && m < max; i++, m++) {
+        memset(&out[m], 0, sizeof out[m]);
+        out[m].position = m;
+        out[m].vendor_id = 0x00000002u;
+        out[m].product_code = SIM_IO[i].product;
+        out[m].revision = 0x00100000u;
+        out[m].al_state = 2;
+        out[m].out_bits = SIM_IO[i].out_bits;
+        out[m].in_bits = SIM_IO[i].in_bits;
+        snprintf(out[m].name, sizeof out[m].name, "%s", SIM_IO[i].name);
     }
-    return n < max ? n : max;
+    if (!sim_power_on(ifname, opt)) return m; /* the drives have no power: the line ends here */
+    for (i = 0; i < n && m < max; i++, m++) {
+        memset(&out[m], 0, sizeof out[m]);
+        out[m].position = m;
+        out[m].vendor_id = 0x00400000u;
+        out[m].product_code = 0x00000715u;
+        out[m].revision = 0x00010000u;
+        out[m].serial = 0x51A60000u + (uint32_t)i;
+        out[m].has_dc = 1;
+        out[m].al_state = 2;
+        out[m].has_coe = 1;
+        out[m].device_type = 0x00020192u;
+        snprintf(out[m].name, sizeof out[m].name, "A6-EC servo (simulated)");
+    }
+    return m;
+}
+
+int rd_sim_scan(const char *ifname, rd_slave_info *out, int max) { return sim_scan_common(ifname, NULL, out, max); }
+
+int rd_sim_scan_powered(const char *ifname, const rd_open_options *opt, rd_slave_info *out, int max)
+{
+    int i;
+    if (rd_sim_url_flag(ifname, "power", 0)) {
+        int found = 0;
+        for (i = 0; i < opt->n_power_outputs; i++) {
+            const rd_io_bit *p = &opt->power_outputs[i];
+            if (p->position >= sim_n_io(ifname) || p->bit >= SIM_IO[p->position].out_bits) {
+                rd_set_error("drive power output: slave %d has %d outputs, bit %d asked", p->position,
+                             p->position < sim_n_io(ifname) ? SIM_IO[p->position].out_bits : 0, p->bit);
+                return RD_ERR_ARG;
+            }
+            if (p->position == 1 && p->bit == 0) found = 1;
+        }
+        if (!found) {
+            rd_set_error("no more slaves appeared within %d ms of switching on the power outputs: check the "
+                         "contactor and the drive power",
+                         opt->power_wait_ms);
+            return RD_ERR_TIMEOUT;
+        }
+    }
+    return sim_scan_common(ifname, opt, out, max);
 }
 
 /* ---- object dictionary ------------------------------------------------- */
@@ -761,7 +841,11 @@ static void drive_control(sim_t *S, sim_drive *d, int j)
     d->pos_meas_d = pos_meas;
 }
 
-static int drive_braked(const sim_drive *d) { return !d->powered && d->brake != 0.0; }
+static int drive_braked(const sim_drive *d)
+{
+    if (d->ext_brake) return !(*d->ext_brake & d->ext_brake_mask);
+    return !d->powered && d->brake != 0.0;
+}
 
 /* One plant step of dtp. coupled = 0 leaves the load equation exactly as it
  * is for an independent drive; t_ext is the torque from the other end of a
@@ -953,15 +1037,27 @@ static void sim_destroy(rd_transport *tr)
     free(S);
 }
 
+/* The drive at bus position pos, NULL (with the error set) for an I/O module or no slave. */
+static sim_drive *sim_drive_at(sim_t *S, int pos)
+{
+    if (pos >= 0 && pos < S->n_io) {
+        rd_set_error("slave %d is an I/O module (%s), not a drive", pos, SIM_IO[pos].name);
+        return NULL;
+    }
+    if (pos < S->n_io || pos >= S->n_io + S->n) {
+        rd_set_error("slave %d is not on this bus (%d simulated drives)", pos, S->n);
+        return NULL;
+    }
+    return &S->d[pos - S->n_io];
+}
+
 static int sim_sdo_write(rd_transport *tr, int pos, uint16_t idx, uint8_t sub, const void *data, int size)
 {
     sim_t *S = (sim_t *)tr;
     uint32_t ab = 0;
-    if (pos < 0 || pos >= S->n) {
-        rd_set_error("slave %d is not on this bus (%d simulated drives)", pos, S->n);
-        return RD_ERR_ARG;
-    }
-    if (od_write(&S->d[pos], idx, sub, (const uint8_t *)data, size, &ab) != RD_OK) {
+    sim_drive *d = sim_drive_at(S, pos);
+    if (!d) return RD_ERR_ARG;
+    if (od_write(d, idx, sub, (const uint8_t *)data, size, &ab) != RD_OK) {
         rd_set_error("slave %d: SDO write 0x%04X:%02X failed: %s (abort 0x%08X)", pos, idx, sub, abort_text(ab), ab);
         return RD_ERR_SDO;
     }
@@ -972,11 +1068,9 @@ static int sim_sdo_read(rd_transport *tr, int pos, uint16_t idx, uint8_t sub, vo
 {
     sim_t *S = (sim_t *)tr;
     uint32_t ab = 0;
-    if (pos < 0 || pos >= S->n) {
-        rd_set_error("slave %d is not on this bus (%d simulated drives)", pos, S->n);
-        return RD_ERR_ARG;
-    }
-    if (od_read(&S->d[pos], idx, sub, (uint8_t *)buf, size, &ab) != RD_OK) {
+    sim_drive *d = sim_drive_at(S, pos);
+    if (!d) return RD_ERR_ARG;
+    if (od_read(d, idx, sub, (uint8_t *)buf, size, &ab) != RD_OK) {
         rd_set_error("slave %d: SDO read 0x%04X:%02X failed: %s (abort 0x%08X)", pos, idx, sub, abort_text(ab), ab);
         return RD_ERR_SDO;
     }
@@ -986,15 +1080,17 @@ static int sim_sdo_read(rd_transport *tr, int pos, uint16_t idx, uint8_t sub, vo
 static int sim_start(rd_transport *tr, rd_bus *bus)
 {
     sim_t *S = (sim_t *)tr;
-    int i, rc;
+    int i, k, rc;
+    if (S->power && !sim_power_on(bus->ifname, &bus->opt)) {
+        rd_set_error("no more slaves appeared within %d ms of switching on the power outputs (%d slaves answer): "
+                     "check the contactor and the drive power",
+                     bus->opt.power_wait_ms, S->n_io);
+        return RD_ERR_TIMEOUT;
+    }
     for (i = 0; i < bus->n_slaves; i++) {
         rd_slave *s = &bus->slaves[i];
-        sim_drive *d;
-        if (s->position >= S->n) {
-            rd_set_error("slave %d is not on this bus (%d simulated drives)", s->position, S->n);
-            return RD_ERR_ARG;
-        }
-        d = &S->d[s->position];
+        sim_drive *d = sim_drive_at(S, s->position);
+        if (!d) return RD_ERR_ARG;
         if ((rc = rd_configure_drive(tr, &bus->cfg[i], 0x00400000u, 0x00000715u)) != RD_OK) return rc;
         if (map_resolve(d) != 0 || d->out_bytes != s->lay.out_bytes || d->in_bytes != s->lay.in_bytes) {
             rd_set_error("slave %d: PDO mapping mismatch (drive %d/%d bytes, expected %d/%d)", s->position,
@@ -1004,6 +1100,42 @@ static int sim_start(rd_transport *tr, rd_bus *bus)
         s->out = d->out;
         s->in = d->in;
         pdo_pack(d);
+    }
+    /* I/O table: the modules, and the drives nobody configured are not
+     * listed (a real bus would list them; the simulator has none). */
+    bus->n_io = 0;
+    for (k = 0; k < S->n_io; k++) {
+        rd_io *io = &bus->io[bus->n_io++];
+        memset(io, 0, sizeof *io);
+        io->position = k;
+        if (SIM_IO[k].out_bits) {
+            io->out = &S->io_out[k];
+            io->out_bits = SIM_IO[k].out_bits;
+        }
+        if (SIM_IO[k].in_bits) {
+            io->in = &S->io_in[k];
+            io->in_bits = SIM_IO[k].in_bits;
+        }
+    }
+    for (k = 0; k < bus->opt.n_power_outputs; k++) {
+        const rd_io_bit *p = &bus->opt.power_outputs[k];
+        if (p->position >= S->n_io || p->bit >= SIM_IO[p->position].out_bits) {
+            rd_set_error("drive power output: slave %d is not an I/O module with an output %d on this bus",
+                         p->position, p->bit);
+            return RD_ERR_ARG;
+        }
+        bus->io[p->position].power_mask |= 1u << p->bit;
+    }
+    /* A brake on an EL2004 output holds the simulated load while that output is off. */
+    for (i = 0; i < bus->n_slaves; i++) {
+        const rd_slave_config *c = &bus->cfg[i];
+        sim_drive *d = sim_drive_at(S, bus->slaves[i].position);
+        if (!c->brake_enable || !d) continue;
+        if (c->brake_output.position >= 0 && c->brake_output.position < S->n_io &&
+            c->brake_output.bit < SIM_IO[c->brake_output.position].out_bits) {
+            d->ext_brake = &S->io_out[c->brake_output.position];
+            d->ext_brake_mask = (uint8_t)(1u << c->brake_output.bit);
+        }
     }
     return RD_OK;
 }
@@ -1147,11 +1279,15 @@ static void sim_rt_cmd(rd_transport *tr, rd_cmd *c)
     size_t k;
     c->result = RD_OK;
     if (c->i[0] != RD_SIM_DROP) {
-        if (c->slave < 0 || c->slave >= S->n) {
+        if (c->i[0] == RD_SIM_SET_PARAM && c->slave >= 0 && c->slave < S->n_io && strcmp(c->text, "inputs") == 0) {
+            S->io_in[c->slave] = (uint8_t)c->d[0]; /* the EL1088's inputs */
+            return;
+        }
+        if (c->slave < S->n_io || c->slave >= S->n_io + S->n) {
             fail(c, RD_ERR_ARG, "no such simulated drive", 0);
             return;
         }
-        d = &S->d[c->slave];
+        d = &S->d[c->slave - S->n_io];
     }
     switch (c->i[0]) {
     case RD_SIM_SDO_READ:
@@ -1332,7 +1468,9 @@ rd_transport *rd_sim_create(const char *ifname, const rd_open_options *opt)
     S->base.is_sim = 1;
     S->base.sdo_in_rt = 1;
     S->base.expected_wkc = 3 * n;
-    S->base.n_bus_slaves = n;
+    S->n_io = sim_n_io(ifname);
+    S->power = rd_sim_url_flag(ifname, "power", 0) != 0;
+    S->base.n_bus_slaves = S->n_io + n;
     S->n = n;
     S->cycle_ns = (int64_t)opt->cycle_us * 1000;
     S->cycle_s = (double)S->cycle_ns * 1e-9;

@@ -1,12 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
- * Test-only emulated EtherCAT segment: N CiA402 drives behind one fake
+ * Test-only emulated EtherCAT segment: N CiA402 drives (or a mixed line of
+ * Beckhoff-style I/O terminals and drives, rd_emu_layout) behind one fake
  * network socket. See rd_esc_emu.c. Not part of libdjr_a6_autotune_rt. */
 #ifndef RD_ESC_EMU_H
 #define RD_ESC_EMU_H
 
 #include <stdint.h>
 
-#define RD_EMU_MAX_SLAVES 8
+#define RD_EMU_MAX_SLAVES 16
 
 typedef struct rd_emu_stats {
     int64_t frames;             /* frames the master sent */
@@ -33,17 +34,28 @@ typedef struct rd_emu_stats {
     int32_t sync0_shift_ns[RD_EMU_MAX_SLAVES]; /* SYNC0 start time modulo its cycle */
     int32_t max_target_step[RD_EMU_MAX_SLAVES]; /* largest |target change| between two frames while enabled */
     int32_t enables[RD_EMU_MAX_SLAVES];   /* times the drive entered operation enabled */
+    int32_t present;                      /* slaves answering frames now (power gating, rd_emu_set power_*) */
+    int32_t io_out[RD_EMU_MAX_SLAVES];    /* output byte a do4 terminal drives (0 outside OP), 0 for other kinds */
 } rd_emu_stats;
 
 enum { RD_EMU_DROP_PD = 0, RD_EMU_DROP_MBX_REPLY = 1, RD_EMU_DROP_MBX_REQUEST = 2 };
 
 #define RD_EMU_API __attribute__((visibility("default")))
 
-/* Back to defaults: 4 drives, no faults. Call before opening "emu0". */
+/* Back to defaults: n_slaves drives, no faults. Call before opening "emu0". */
 RD_EMU_API void rd_emu_reset(int n_slaves);
+/* Back to defaults with a mixed line, one kind per slave in bus order,
+ * comma separated: drive, coupler (EK1100), do4 (EL2004), di8 (EL1088),
+ * coeio (EL1904-like CoE terminal without process data). Like rd_emu_reset it
+ * takes effect at the next socket open, and resets every option, so call it
+ * first. Returns 0, or -1 for an unknown kind or too many slaves. */
+RD_EMU_API int rd_emu_layout(const char *spec);
 /* slave -1 = all. Names: fmmu_count, ignore_pdo_remap, refuse_safeop,
  * require_sync0, watchdog_ms, di, position, fault, sdo_silent_index,
- * clear_stats. Returns 0, or -1 for an unknown name. */
+ * clear_stats. Bus-wide (slave ignored): power_slave (a do4 slave, -1 = no
+ * gating), power_bit (0..3), power_from (first slave behind the contactor),
+ * boot_ms (time from power to answering frames). Returns 0, or -1 for an
+ * unknown name or a bad power option. */
 RD_EMU_API int rd_emu_set(int slave, const char *name, int64_t value);
 /* Lose the next `count` frames of one kind (RD_EMU_DROP_*). */
 RD_EMU_API void rd_emu_drop(int kind, int count);

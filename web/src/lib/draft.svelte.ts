@@ -75,7 +75,7 @@ export function blankAxis(name: string, slave: number) {
 }
 
 /** Which saved setup an interface uses; mirrors setup_family in service.py. */
-export const setupFamily = (iface = '') => (!iface.startsWith('sim://') ? 'real' : iface.startsWith('sim://gantry') ? 'gantry' : 'sim');
+export const setupFamily = (iface = '') => (!iface.startsWith('sim://') ? 'real' : iface.startsWith('sim://gantry') ? 'gantry' : /[?&]io=/.test(iface) ? 'io' : 'sim');
 
 /** What the first-time path has got through, remembered across visits. */
 class Progress {

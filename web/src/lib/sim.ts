@@ -6,12 +6,16 @@ import { AXIS_NAMES, blankAxis, scanCache } from './draft.svelte';
 import type { MachineSetup } from './types';
 
 export async function openSim(name: string): Promise<void> {
-  const found = await api.scan(name);
+  const base: MachineSetup = await api.getSetup(name);
+  // The I/O simulator (issue #31): its drives answer only with output 0 of
+  // module 1 on. A first visit has no saved drive power output yet.
+  const power = /[?&]power=1/.test(name) && !base.power_outputs?.length ? [{ position: 1, bit: 0, label: 'drive power' }] : undefined;
+  const found = await api.scan(name, power);
   scanCache.iface = name;
   scanCache.slaves = found;
   const drives = found.filter((s) => s.profile_id);
-  const base: MachineSetup = await api.getSetup(name);
   base.interface = name;
+  if (power) base.power_outputs = power;
   const have = new Set(drives.map((d) => d.position));
   base.axes = base.axes.filter((a) => have.has(a.slave));
   if (!base.axes.length) base.axes = drives.map((d, i) => blankAxis(AXIS_NAMES[i] ?? `J${i}`, d.position));

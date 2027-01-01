@@ -481,7 +481,7 @@ class DemoService:
     def interfaces(self) -> List[Dict[str, Any]]:
         return copy.deepcopy(self._interface_list())
 
-    def scan(self, interface: str) -> List[Dict[str, Any]]:
+    def scan(self, interface: str, power_outputs: Any = None) -> List[Dict[str, Any]]:
         time.sleep(min(0.5, self._step_s))
         if interface not in [i["name"] for i in self._interface_list()]:
             raise ValueError(f"No network interface named {interface}")

@@ -32,6 +32,16 @@
  * And it can misbehave on request (rd_emu_set / rd_emu_drop): lose process
  * data frames, lose mailbox requests or replies, never answer one object,
  * ignore a PDO remap, have only two FMMUs, refuse SAFEOP.
+ *
+ * Mixed lines (rd_emu_layout): a machine can have Beckhoff terminals ahead of
+ * the drives, e.g. EK1100 - EL2004 - EL1088 - EL1904 - 4 drives, where an
+ * EL2004 output pulls in the contactor that powers the drives. The terminal
+ * kinds are modelled as far as a master sees them: SII identity and PDOs with
+ * no mailbox (so SOEM maps them from the SII, bit-sized), bit-granular FMMUs,
+ * outputs that only act in OP and drop on an SM watchdog, and a CoE terminal
+ * that is not a drive. With power gating (power_slave ...) the slaves behind
+ * the contactor do not exist for the master until the output has been on for
+ * boot_ms, and fall back to power-on state the moment it goes off.
  */
 #define _GNU_SOURCE
 #include "rd_esc_emu.h"
@@ -78,7 +88,14 @@
 #define SM3_START 0x1400
 #define MBX_LEN 0x80
 
+/* process data of the mailbox-less terminals: where a real EL2004 / EL1088 has it */
+#define DO4_SM_START 0x0F00
+#define DI8_SM_START 0x1000
+
 enum { AL_INIT = 1, AL_PREOP = 2, AL_SAFEOP = 4, AL_OP = 8 };
+enum { K_DRIVE = 0, K_COUPLER, K_DO4, K_DI8, K_COEIO };
+
+static const char *const KIND_NAME[] = {"drive", "coupler", "do4", "di8", "coeio"};
 enum { CIA_SOD = 0, CIA_READY, CIA_ON, CIA_OE, CIA_FAULT };
 
 typedef struct od_entry {
@@ -96,6 +113,7 @@ typedef struct map_entry {
 } map_entry;
 
 typedef struct emu_slave {
+    int kind, index;
     uint8_t mem[MEM];
     uint16_t eeprom[512];
     od_entry od[OD_MAX];
@@ -119,6 +137,8 @@ typedef struct emu_slave {
     int8_t mode;
     uint32_t di;
     double vel;
+    /* do4: what the output terminals drive (only ever non-zero in OP) */
+    uint8_t out;
 } emu_slave;
 
 static struct {
@@ -137,6 +157,12 @@ static struct {
         o_sync0[RD_EMU_MAX_SLAVES], o_wd[RD_EMU_MAX_SLAVES], o_silent[RD_EMU_MAX_SLAVES];
     uint32_t o_di[RD_EMU_MAX_SLAVES];
     int32_t o_pos[RD_EMU_MAX_SLAVES];
+    int o_kind[RD_EMU_MAX_SLAVES];
+    /* power gating: options, then the live state */
+    int o_power_slave, o_power_bit, o_power_from, o_boot_ms;
+    int powered;           /* the slaves behind the contactor have booted */
+    int64_t power_since_ns; /* when the output was first seen on, 0 = off */
+    int pres[RD_EMU_MAX_SLAVES]; /* slave answers frames */
     int configured;
 } E = {.lock = PTHREAD_MUTEX_INITIALIZER, .fd = -1};
 
@@ -202,10 +228,33 @@ static int mappable(uint32_t v, int rx)
     return 0;
 }
 
+/* EL1904-like: a CoE terminal the master must not take for a drive. Device
+ * type 0x1389 (5001, a Beckhoff terminal), and no PDO assigned, so CoE
+ * mapping finds nothing and SOEM falls back to an SII without PDOs. */
+static void od_init_coeio(emu_slave *s, int index)
+{
+    int i;
+    od_add(s, 0x1000, 0, 4, 1, 0x00001389);
+    od_add(s, 0x1018, 0, 1, 1, 4);
+    od_add(s, 0x1018, 1, 4, 1, 0x00000002);
+    od_add(s, 0x1018, 2, 4, 1, 0x07703052);
+    od_add(s, 0x1018, 3, 4, 1, 0x00100000);
+    od_add(s, 0x1018, 4, 4, 1, 0x1904000u + (uint32_t)index);
+    od_add(s, 0x1C00, 0, 1, 1, 4);
+    for (i = 1; i <= 4; i++) od_add(s, 0x1C00, (uint8_t)i, 1, 1, (uint32_t)i);
+    od_add(s, 0x1C12, 0, 1, 0, 0);
+    od_add(s, 0x1C13, 0, 1, 0, 0);
+}
+
 static void od_init(emu_slave *s, int index)
 {
     int i;
     s->n_od = 0;
+    if (s->kind == K_COEIO) {
+        od_init_coeio(s, index);
+        return;
+    }
+    if (s->kind != K_DRIVE) return; /* no mailbox, no object dictionary to reach */
     od_add(s, 0x1000, 0, 4, 1, 0x00020192);
     od_add(s, 0x1018, 0, 1, 1, 4);
     od_add(s, 0x1018, 1, 4, 1, 0x00400000);
@@ -258,42 +307,110 @@ static void sii_cat(emu_slave *s, int *word, uint16_t type, const uint8_t *data,
     sii_bytes(s, word, data, n);
 }
 
+/* identity and SII name per kind: what SOEM reads back at scan */
+static const struct {
+    uint32_t vendor, product, revision;
+    const char *name;
+} IDENT[] = {
+    [K_DRIVE] = {0x00400000, 0x00000715, 0x00010000, "A6-EC (emulated)"},
+    [K_COUPLER] = {0x00000002, 0x044C2C52, 0x00120000, "EK1100"},
+    [K_DO4] = {0x00000002, 0x07D43052, 0x00100000, "EL2004"},
+    [K_DI8] = {0x00000002, 0x04403052, 0x00100000, "EL1088"},
+    [K_COEIO] = {0x00000002, 0x07703052, 0x00100000, "EL1904"},
+};
+
+static int has_mbx(const emu_slave *s) { return s->kind == K_DRIVE || s->kind == K_COEIO; }
+
+/* One SII PDO category (50 TxPDO, 51 RxPDO) the way Beckhoff digital
+ * terminals describe themselves: one PDO per channel, one BOOL entry each,
+ * all on SM0. SOEM only learns the process data size of a mailbox-less
+ * slave from this, so it has to add up: n bits on SM0. */
+static void sii_bool_pdos(emu_slave *s, int *word, uint16_t type, uint16_t pdo0, uint16_t obj0, int n)
+{
+    uint8_t buf[16 * 16];
+    int k, m = 0;
+    for (k = 0; k < n; k++) {
+        p16(buf + m, (uint16_t)(pdo0 + k));
+        buf[m + 2] = 1;    /* entries */
+        buf[m + 3] = 0;    /* sync manager */
+        buf[m + 4] = 0;    /* DC sync */
+        buf[m + 5] = 0;    /* name string */
+        p16(buf + m + 6, 0);
+        m += 8;
+        p16(buf + m, (uint16_t)(obj0 + 0x10 * k));
+        buf[m + 2] = 1;    /* subindex */
+        buf[m + 3] = 0;    /* name string */
+        buf[m + 4] = 0x01; /* BOOL */
+        buf[m + 5] = 1;    /* bits */
+        p16(buf + m + 6, 0);
+        m += 8;
+    }
+    sii_cat(s, word, type, buf, m);
+}
+
 static void eeprom_init(emu_slave *s, int index)
 {
-    static const char name[] = "A6-EC (emulated)";
+    const char *name = IDENT[s->kind].name;
+    int name_len = (int)strlen(name);
+    uint32_t serial = s->kind == K_DRIVE ? 0x51A60000u + (uint32_t)index : (uint32_t)index;
     uint8_t buf[64];
     int w = 0x40, n;
     memset(s->eeprom, 0xFF, sizeof s->eeprom);
     memset(s->eeprom, 0, 0x40 * sizeof(uint16_t));
-    s->eeprom[0x08] = 0x0000; s->eeprom[0x09] = 0x0040; /* vendor 0x00400000 */
-    s->eeprom[0x0A] = 0x0715; s->eeprom[0x0B] = 0x0000; /* product 0x00000715 */
-    s->eeprom[0x0C] = 0x0000; s->eeprom[0x0D] = 0x0001; /* revision */
-    s->eeprom[0x0E] = (uint16_t)index; s->eeprom[0x0F] = 0x51A6; /* serial */
-    s->eeprom[0x18] = SM0_START; s->eeprom[0x19] = MBX_LEN;
-    s->eeprom[0x1A] = SM1_START; s->eeprom[0x1B] = MBX_LEN;
-    s->eeprom[0x1C] = 0x0004; /* CoE */
+    s->eeprom[0x08] = (uint16_t)IDENT[s->kind].vendor; s->eeprom[0x09] = (uint16_t)(IDENT[s->kind].vendor >> 16);
+    s->eeprom[0x0A] = (uint16_t)IDENT[s->kind].product; s->eeprom[0x0B] = (uint16_t)(IDENT[s->kind].product >> 16);
+    s->eeprom[0x0C] = (uint16_t)IDENT[s->kind].revision; s->eeprom[0x0D] = (uint16_t)(IDENT[s->kind].revision >> 16);
+    s->eeprom[0x0E] = (uint16_t)serial; s->eeprom[0x0F] = (uint16_t)(serial >> 16);
+    if (has_mbx(s)) {
+        s->eeprom[0x18] = SM0_START; s->eeprom[0x19] = MBX_LEN;
+        s->eeprom[0x1A] = SM1_START; s->eeprom[0x1B] = MBX_LEN;
+        s->eeprom[0x1C] = 0x0004; /* CoE */
+    } /* else mailbox sizes and protocols stay 0: SOEM then never touches a mailbox */
     /* strings: one string, the device name */
     n = 0;
     buf[n++] = 1;
-    buf[n++] = (uint8_t)(sizeof name - 1);
-    memcpy(buf + n, name, sizeof name - 1);
-    n += (int)sizeof name - 1;
+    buf[n++] = (uint8_t)name_len;
+    memcpy(buf + n, name, (size_t)name_len);
+    n += name_len;
     sii_cat(s, &w, 10, buf, n);
     /* general: name string 1, CoE with SDO + PDO assign + PDO config */
     memset(buf, 0, 32);
     buf[3] = 1;
-    buf[5] = 0x0D;
+    buf[5] = has_mbx(s) ? 0x0D : 0;
     sii_cat(s, &w, 30, buf, 32);
-    /* FMMU functions: outputs, inputs, mailbox state */
-    buf[0] = 1; buf[1] = 2; buf[2] = 3; buf[3] = 0xFF;
-    sii_cat(s, &w, 40, buf, 4);
-    /* sync managers: start, length, control, status, activate, type */
-    n = 0;
-    p16(buf + n, SM0_START); p16(buf + n + 2, MBX_LEN); buf[n + 4] = 0x26; buf[n + 5] = 0; buf[n + 6] = 1; buf[n + 7] = 1; n += 8;
-    p16(buf + n, SM1_START); p16(buf + n + 2, MBX_LEN); buf[n + 4] = 0x22; buf[n + 5] = 0; buf[n + 6] = 1; buf[n + 7] = 2; n += 8;
-    p16(buf + n, SM2_START); p16(buf + n + 2, 0);       buf[n + 4] = 0x64; buf[n + 5] = 0; buf[n + 6] = 1; buf[n + 7] = 3; n += 8;
-    p16(buf + n, SM3_START); p16(buf + n + 2, 0);       buf[n + 4] = 0x20; buf[n + 5] = 0; buf[n + 6] = 1; buf[n + 7] = 4; n += 8;
-    sii_cat(s, &w, 41, buf, n);
+    switch (s->kind) {
+    case K_DRIVE:
+    case K_COEIO:
+        /* FMMU functions: outputs, inputs, mailbox state */
+        buf[0] = 1; buf[1] = 2; buf[2] = 3; buf[3] = 0xFF;
+        sii_cat(s, &w, 40, buf, 4);
+        /* sync managers: start, length, control, status, activate, type */
+        n = 0;
+        p16(buf + n, SM0_START); p16(buf + n + 2, MBX_LEN); buf[n + 4] = 0x26; buf[n + 5] = 0; buf[n + 6] = 1; buf[n + 7] = 1; n += 8;
+        p16(buf + n, SM1_START); p16(buf + n + 2, MBX_LEN); buf[n + 4] = 0x22; buf[n + 5] = 0; buf[n + 6] = 1; buf[n + 7] = 2; n += 8;
+        p16(buf + n, SM2_START); p16(buf + n + 2, 0);       buf[n + 4] = 0x64; buf[n + 5] = 0; buf[n + 6] = 1; buf[n + 7] = 3; n += 8;
+        p16(buf + n, SM3_START); p16(buf + n + 2, 0);       buf[n + 4] = 0x20; buf[n + 5] = 0; buf[n + 6] = 1; buf[n + 7] = 4; n += 8;
+        sii_cat(s, &w, 41, buf, n);
+        break;
+    case K_DO4:
+        /* one FMMU for outputs; SM0 is the process data output SM (buffered, ECAT writes, watchdog on) */
+        buf[0] = 1; buf[1] = 0xFF; buf[2] = 0xFF; buf[3] = 0xFF;
+        sii_cat(s, &w, 40, buf, 4);
+        p16(buf, DO4_SM_START); p16(buf + 2, 1); buf[4] = 0x44; buf[5] = 0; buf[6] = 1; buf[7] = 3;
+        sii_cat(s, &w, 41, buf, 8);
+        sii_bool_pdos(s, &w, 51, 0x1600, 0x7000, 4);
+        break;
+    case K_DI8:
+        /* one FMMU for inputs; SM0 is the process data input SM (buffered, ECAT reads) */
+        buf[0] = 2; buf[1] = 0xFF; buf[2] = 0xFF; buf[3] = 0xFF;
+        sii_cat(s, &w, 40, buf, 4);
+        p16(buf, DI8_SM_START); p16(buf + 2, 1); buf[4] = 0x00; buf[5] = 0; buf[6] = 1; buf[7] = 4;
+        sii_cat(s, &w, 41, buf, 8);
+        sii_bool_pdos(s, &w, 50, 0x1A00, 0x6000, 8);
+        break;
+    default: /* coupler: identity and name only */
+        break;
+    }
     s->eeprom[w] = 0xFFFF;
 }
 
@@ -307,9 +424,12 @@ static void set_al(emu_slave *s, int state, int err, int code)
     p16(s->mem + R_ALCODE, (uint16_t)code);
 }
 
-static void slave_reset(emu_slave *s, int index, int n)
+/* Power-on state: INIT, station address 0, fresh OD and SII. */
+static void slave_reset(emu_slave *s, int index)
 {
     memset(s, 0, sizeof *s);
+    s->kind = E.o_kind[index];
+    s->index = index;
     s->fmmu_count = E.o_fmmu[index];
     s->ignore_pdo_remap = E.o_ignore[index];
     s->refuse_safeop = E.o_refuse[index];
@@ -325,8 +445,9 @@ static void slave_reset(emu_slave *s, int index, int n)
     s->mem[0x0005] = 4;
     s->mem[0x0006] = 8;
     s->mem[0x0007] = 0x0F;
-    p16(s->mem + 0x0008, 0x000C); /* distributed clocks, 64 bit */
-    p16(s->mem + R_DLSTAT, (uint16_t)(0x0200 | (index < n - 1 ? 0x0800 : 0)));
+    /* distributed clocks, 64 bit; only the drives have DC (terminals without DC are why SOEM checks) */
+    p16(s->mem + 0x0008, s->kind == K_DRIVE ? 0x000C : 0x0000);
+    p16(s->mem + R_DLSTAT, 0x0200); /* port 1 follows the next slave: dl_status() */
     p16(s->mem + 0x0140, 0x0005);
     od_init(s, index);
     eeprom_init(s, index);
@@ -339,7 +460,12 @@ static void defaults(int n)
     if (n < 1) n = 1;
     if (n > RD_EMU_MAX_SLAVES) n = RD_EMU_MAX_SLAVES;
     E.cfg_n = n;
+    E.o_power_slave = -1;
+    E.o_power_bit = 0;
+    E.o_power_from = 0;
+    E.o_boot_ms = 300;
     for (i = 0; i < RD_EMU_MAX_SLAVES; i++) {
+        E.o_kind[i] = K_DRIVE;
         E.o_fmmu[i] = 3;
         E.o_ignore[i] = 0;
         E.o_refuse[i] = 0;
@@ -352,12 +478,52 @@ static void defaults(int n)
     E.configured = 1;
 }
 
+/* Whether slave i should answer frames, given the contactor. */
+static int want_present(int i)
+{
+    if (E.o_power_slave < 0 || i < E.o_power_from) return 1;
+    return E.powered;
+}
+
+/* Power gating, looked at before every datagram: the boot delay is time
+ * based, and switching the output off must take the drives away before the
+ * master's next datagram reaches them. A slave that appears or vanishes
+ * starts again from power-on state, so it returns unconfigured. */
+static void power_eval(void)
+{
+    int i;
+    if (E.o_power_slave >= 0 && E.o_power_slave < E.n) {
+        const emu_slave *ps = &E.s[E.o_power_slave];
+        int on = E.pres[E.o_power_slave] && ps->kind == K_DO4 && ps->al == AL_OP && ((ps->out >> E.o_power_bit) & 1);
+        if (!on) {
+            E.power_since_ns = 0;
+            E.powered = 0;
+        } else {
+            int64_t t = now_ns();
+            if (!E.power_since_ns) E.power_since_ns = t;
+            if (t - E.power_since_ns >= (int64_t)E.o_boot_ms * 1000000LL) E.powered = 1;
+        }
+    }
+    for (i = 0; i < E.n; i++) {
+        int w = want_present(i);
+        if (w != E.pres[i]) {
+            slave_reset(&E.s[i], i);
+            E.pres[i] = w;
+        }
+    }
+}
+
 static void bus_reset(void)
 {
     int i;
     if (!E.configured) defaults(4);
     E.n = E.cfg_n;
-    for (i = 0; i < E.n; i++) slave_reset(&E.s[i], i, E.n);
+    E.powered = 0;
+    E.power_since_ns = 0;
+    for (i = 0; i < E.n; i++) {
+        slave_reset(&E.s[i], i);
+        E.pres[i] = want_present(i);
+    }
     E.qhead = E.qtail = 0;
     E.last_pd_all_ns = 0;
     memset(E.drop, 0, sizeof E.drop);
@@ -384,6 +550,25 @@ static int build_map(emu_slave *s, uint16_t assign, map_entry *out, int *n_out)
 }
 
 /* ---- AL state machine --------------------------------------------------------- */
+/* PREOP -> SAFEOP for a mailbox-less terminal: its one process data SM (SM0)
+ * has to be set up the way its SII says, 1 byte and enabled. Returns the AL
+ * status code to refuse with, 0 = fine. */
+static int terminal_sm_check(const emu_slave *s)
+{
+    int len = g16(s->mem + R_SM + 2), start = g16(s->mem + R_SM), on = s->mem[R_SM + 6] & 1;
+    if (s->kind == K_DO4 && (start != DO4_SM_START || len != 1 || !on)) return 0x001D; /* invalid output configuration */
+    if (s->kind == K_DI8 && (start != DI8_SM_START || len != 1 || !on)) return 0x001E; /* invalid input configuration */
+    return 0;
+}
+
+/* Below OP a digital output terminal switches its outputs off. */
+static void outputs_off(emu_slave *s)
+{
+    if (s->kind != K_DO4) return;
+    s->out = 0;
+    s->mem[DO4_SM_START] = 0;
+}
+
 static void al_request(emu_slave *s)
 {
     int req = s->mem[R_ALCTL] & 0x0F, ack = s->mem[R_ALCTL] & 0x10;
@@ -398,6 +583,13 @@ static void al_request(emu_slave *s)
         break;
     case AL_SAFEOP:
         if (s->al == AL_OP || s->al == AL_SAFEOP) {
+            cur = AL_SAFEOP;
+        } else if (s->al == AL_PREOP && !has_mbx(s)) {
+            int code = s->refuse_safeop ? s->refuse_safeop : terminal_sm_check(s);
+            if (code) {
+                set_al(s, AL_PREOP, 1, code);
+                return;
+            }
             cur = AL_SAFEOP;
         } else if (s->al == AL_PREOP) {
             int sm2 = g16(s->mem + R_SM + 16 + 2), sm3 = g16(s->mem + R_SM + 24 + 2);
@@ -415,7 +607,7 @@ static void al_request(emu_slave *s)
                 set_al(s, AL_PREOP, 1, 0x001E); /* invalid input configuration */
                 return;
             }
-            if (s->require_sync0 && (s->mem[R_DCSYNCACT] & 0x03) != 0x03) {
+            if (s->kind == K_DRIVE && s->require_sync0 && (s->mem[R_DCSYNCACT] & 0x03) != 0x03) {
                 set_al(s, AL_PREOP, 1, 0x0030); /* invalid DC sync configuration */
                 return;
             }
@@ -441,6 +633,7 @@ static void al_request(emu_slave *s)
     if (cur != AL_OP) {
         s->cia = s->fault ? CIA_FAULT : CIA_SOD; /* power stage off outside OP */
         s->have_target = 0;
+        outputs_off(s);
     }
     set_al(s, cur, s->al_err, s->al_code);
 }
@@ -457,7 +650,7 @@ static void sdo_abort(uint8_t *r, uint32_t code)
 /* Returns 1 when a reply was written to r. */
 static int sdo_handle(emu_slave *s, const uint8_t *q, uint8_t *r)
 {
-    static const char devname[] = "A6-EC (emulated)";
+    const char *devname = IDENT[s->kind].name;
     uint16_t idx = g16(q + 9);
     uint8_t sub = q[11], cmd = q[8];
     od_entry *e;
@@ -475,7 +668,7 @@ static int sdo_handle(emu_slave *s, const uint8_t *q, uint8_t *r)
     e = od_find(s, idx, sub);
     if ((cmd & 0xE0) == 0x40) { /* upload */
         if (idx == 0x1008 && sub == 0) {
-            int n = (int)sizeof devname - 1;
+            int n = (int)strlen(devname);
             p16(r + 0, (uint16_t)(10 + n));
             p16(r + 6, 3 << 12);
             r[8] = 0x41; /* normal transfer, size indicated */
@@ -664,10 +857,21 @@ static void count_mbx(frame_ctx *fc)
     if (E.st.pd_thread_id && fc->tid == E.st.pd_thread_id) E.st.mbx_from_pd_thread++;
 }
 
+/* DL status: port 0 faces the master; port 1 has a link only while the next
+ * slave is there (powered), which is how a master sees where the line ends. */
+static void dl_status(emu_slave *s)
+{
+    int next = s->index + 1;
+    int link1 = next < E.n && E.pres[next];
+    p16(s->mem + R_DLSTAT, (uint16_t)(0x0200 | (link1 ? 0x0800 : 0)));
+}
+
 /* Returns 1 if the read happened (working counter counts). */
 static int reg_read(emu_slave *s, int ado, uint8_t *data, int len, frame_ctx *fc)
 {
     if (ado < 0 || ado + len > MEM) return 0;
+    if (ado <= R_DLSTAT + 1 && ado + len > R_DLSTAT) dl_status(s);
+    if (!has_mbx(s)) goto plain; /* no mailbox: 0x1000.. is plain memory (or an EL1088's inputs) */
     if (ado == SM1_START) { /* fetch the reply from the read mailbox */
         count_mbx(fc);
         if (!(s->mem[R_SM + 8 + 5] & 0x08)) return 0; /* empty */
@@ -681,6 +885,7 @@ static int reg_read(emu_slave *s, int ado, uint8_t *data, int len, frame_ctx *fc
     }
     if (ado > SM1_START && ado < SM1_START + MBX_LEN) return 0;
     if (is_mbx_reg(ado, len)) count_mbx(fc);
+plain:
     if (ado < R_DCSYSTIME + 16 && ado + len > 0x0900) {
         /* receive times and system time: this emulator's clock is the PC's */
         uint64_t t = (uint64_t)now_ns();
@@ -698,7 +903,7 @@ static int reg_write(emu_slave *s, int ado, const uint8_t *data, int len, frame_
     uint8_t keep_info[16], keep_al[6], keep_sm[4], keep_dl[2], keep_fmmu[16 * 8];
     int fmmu_end;
     if (ado < 0 || ado + len > MEM) return 0;
-    if (ado == SM0_START) { /* a mailbox request */
+    if (has_mbx(s) && ado == SM0_START) { /* a mailbox request */
         uint8_t reply[MBX_LEN];
         count_mbx(fc);
         if (s->al < AL_PREOP) return 0;
@@ -716,8 +921,8 @@ static int reg_write(emu_slave *s, int ado, const uint8_t *data, int len, frame_
         }
         return 1;
     }
-    if (ado >= SM0_START && ado < SM1_START + MBX_LEN) return 0;
-    if (is_mbx_reg(ado, len)) count_mbx(fc);
+    if (has_mbx(s) && ado >= SM0_START && ado < SM1_START + MBX_LEN) return 0;
+    if (has_mbx(s) && is_mbx_reg(ado, len)) count_mbx(fc);
     memcpy(keep_info, s->mem, 16);
     memcpy(keep_dl, s->mem + R_DLSTAT, 2);
     memcpy(keep_al, s->mem + R_ALSTAT, 6);
@@ -762,10 +967,41 @@ static int reg_write(emu_slave *s, int ado, const uint8_t *data, int len, frame_
     return 1;
 }
 
+/* One bit-granular FMMU (the terminals). SOEM packs bit-sized slaves: an
+ * EL2004's 4 outputs can sit in bits 4..7 of a logical byte shared with the
+ * next terminal, so the logical start bit (+6), end bit (+7) and physical
+ * start bit (+10) matter and only those bits may move. Returns 1 when any
+ * bit of the datagram fell into this FMMU. */
+static int fmmu_bits(emu_slave *s, const uint8_t *r, int is_read, uint32_t adr, uint8_t *data, int len)
+{
+    uint64_t ls = g32(r), ll = g16(r + 4);
+    uint64_t l0 = ls * 8 + (r[6] & 7), l1 = (ls + ll - 1) * 8 + (r[7] & 7) + 1; /* logical bits [l0, l1) */
+    uint64_t d0 = (uint64_t)adr * 8, d1 = ((uint64_t)adr + (uint64_t)len) * 8;
+    uint64_t lo = l0 > d0 ? l0 : d0, hi = l1 < d1 ? l1 : d1, b;
+    uint64_t p0 = (uint64_t)g16(r + 8) * 8 + (r[10] & 7);
+    if (lo >= hi) return 0;
+    for (b = lo; b < hi; b++) {
+        uint64_t pb = p0 + (b - l0), db = b - d0;
+        uint8_t *m, *d;
+        int pm, dm;
+        if (pb / 8 >= MEM) return 0;
+        m = s->mem + pb / 8;
+        d = data + db / 8;
+        pm = 1 << (int)(pb % 8);
+        dm = 1 << (int)(db % 8);
+        if (is_read) *d = (uint8_t)((*m & pm) ? (*d | dm) : (*d & ~dm));
+        else *m = (uint8_t)((*d & dm) ? (*m | pm) : (*m & ~pm));
+    }
+    return 1;
+}
+
 /* LRD / LWR / LRW through the FMMUs. Returns the working counter increment. */
 static int logical(emu_slave *s, int cmd, uint32_t adr, uint8_t *data, int len)
 {
     int f, did_read = 0, did_write = 0, refreshed = 0;
+    int bits = s->kind == K_DO4 || s->kind == K_DI8;
+    /* the inputs are what the EL1088's terminals see right now */
+    if (s->kind == K_DI8) s->mem[DI8_SM_START] = (uint8_t)s->di;
     for (f = 0; f < s->fmmu_count && f < 8; f++) {
         const uint8_t *r = s->mem + R_FMMU + 16 * f;
         uint32_t ls = g32(r), ll = g16(r + 4);
@@ -773,6 +1009,13 @@ static int logical(emu_slave *s, int cmd, uint32_t adr, uint8_t *data, int len)
         uint32_t lo, hi;
         int p, n;
         if (!active || ll == 0) continue;
+        if (bits) {
+            /* both SMs of a terminal carry process data: off before SAFEOP */
+            if (s->al < AL_SAFEOP) continue;
+            if ((type & 1) && cmd != 11 && fmmu_bits(s, r, 1, adr, data, len)) did_read = 1;
+            if ((type & 2) && cmd != 10 && fmmu_bits(s, r, 0, adr, data, len)) did_write = 1;
+            continue;
+        }
         lo = ls > adr ? ls : adr;
         hi = (ls + ll) < (adr + (uint32_t)len) ? (ls + ll) : (adr + (uint32_t)len);
         if (lo >= hi) continue;
@@ -782,7 +1025,7 @@ static int logical(emu_slave *s, int cmd, uint32_t adr, uint8_t *data, int len)
         if ((type & 1) && cmd != 11) { /* read */
             if (p >= SM3_START) {
                 if (s->al < AL_SAFEOP) continue; /* input sync manager is off before SAFEOP */
-                if (!refreshed) {
+                if (!refreshed && s->kind == K_DRIVE) {
                     drive_inputs(s);
                     refreshed = 1;
                 }
@@ -797,7 +1040,8 @@ static int logical(emu_slave *s, int cmd, uint32_t adr, uint8_t *data, int len)
         }
     }
     if (did_write && s->al == AL_OP) {
-        drive_step(s);
+        if (s->kind == K_DRIVE) drive_step(s);
+        if (s->kind == K_DO4) s->out = s->mem[DO4_SM_START] & 0x0F; /* outputs act in OP only */
         s->last_pd_ns = now_ns();
     }
     if (cmd == 12) return did_read + 2 * did_write;
@@ -810,10 +1054,14 @@ static void watchdogs(void)
     int i;
     for (i = 0; i < E.n; i++) {
         emu_slave *s = &E.s[i];
+        if (!E.pres[i] || (s->kind != K_DRIVE && s->kind != K_DO4)) continue; /* only output SMs have a watchdog */
         if (s->al == AL_OP && s->watchdog_ms > 0 && t - s->last_pd_ns > (int64_t)s->watchdog_ms * 1000000LL) {
             set_al(s, AL_SAFEOP, 1, 0x001B); /* sync manager watchdog */
-            s->fault = 1;
-            s->cia = CIA_FAULT;
+            if (s->kind == K_DRIVE) {
+                s->fault = 1;
+                s->cia = CIA_FAULT;
+            }
+            outputs_off(s);
             E.st.wd_trips++;
         }
     }
@@ -834,11 +1082,13 @@ static void process_frame(uint8_t *f, int flen, frame_ctx *fc)
         uint8_t brd[FRAME_MAX];
         more = (lw & 0x8000) != 0;
         if (off + 10 + len + 2 > flen) return;
+        power_eval();
         wkc = g16(data + len);
         if (cmd == 7 || cmd == 9) memset(brd, 0, (size_t)len);
         for (i = 0; i < E.n; i++) {
             emu_slave *s = &E.s[i];
             int mine;
+            if (!E.pres[i]) continue; /* unpowered: the frame turns round at the slave before */
             switch (cmd) {
             case 1: case 2: case 3: /* APRD APWR APRW */
                 if (adp == 0) {
@@ -929,6 +1179,7 @@ static void on_send(const uint8_t *buf, int len)
         E.st.pd_frames++;
         E.st.pd_thread_id = fc.tid;
         for (i = 0; i < E.n; i++) {
+            if (!E.pres[i]) continue;
             if (E.s[i].al != AL_OP) all_op = 0;
             if (!cycle) cycle = (int)g32(E.s[i].mem + R_DCCYCLE0);
         }
@@ -963,11 +1214,65 @@ void rd_emu_reset(int n_slaves)
     pthread_mutex_unlock(&E.lock);
 }
 
+int rd_emu_layout(const char *spec)
+{
+    int kinds[RD_EMU_MAX_SLAVES], n = 0, i;
+    const char *p = spec;
+    if (!spec) return -1;
+    /* parse everything first: a bad spec changes nothing */
+    while (*p) {
+        const char *e;
+        size_t len;
+        int k = -1, j;
+        while (*p == ' ') p++;
+        e = p;
+        while (*e && *e != ',') e++;
+        len = (size_t)(e - p);
+        while (len > 0 && p[len - 1] == ' ') len--;
+        for (j = 0; j < (int)(sizeof KIND_NAME / sizeof KIND_NAME[0]); j++)
+            if (strlen(KIND_NAME[j]) == len && strncmp(p, KIND_NAME[j], len) == 0) k = j;
+        if (k < 0 || n >= RD_EMU_MAX_SLAVES) return -1;
+        kinds[n++] = k;
+        p = *e ? e + 1 : e;
+    }
+    if (n == 0) return -1;
+    pthread_mutex_lock(&E.lock);
+    defaults(n);
+    for (i = 0; i < n; i++) {
+        E.o_kind[i] = kinds[i];
+        if (kinds[i] == K_DO4) E.o_wd[i] = 100; /* EL2004 default SM watchdog */
+    }
+    if (!E.open) bus_reset();
+    pthread_mutex_unlock(&E.lock);
+    return 0;
+}
+
 int rd_emu_set(int slave, const char *name, int64_t value)
 {
     int i, rc = 0;
     pthread_mutex_lock(&E.lock);
     if (!E.configured) defaults(4);
+    if (strncmp(name, "power_", 6) == 0 || strcmp(name, "boot_ms") == 0) {
+        /* bus-wide: the contactor is one thing, whatever slave was named */
+        if (strcmp(name, "power_slave") == 0) {
+            if (value == -1 || (value >= 0 && value < E.cfg_n && E.o_kind[value] == K_DO4)) E.o_power_slave = (int)value;
+            else rc = -1;
+        } else if (strcmp(name, "power_bit") == 0) {
+            if (value >= 0 && value <= 3) E.o_power_bit = (int)value;
+            else rc = -1;
+        } else if (strcmp(name, "power_from") == 0) {
+            if (value >= 0 && value <= RD_EMU_MAX_SLAVES) E.o_power_from = (int)value;
+            else rc = -1;
+        } else if (strcmp(name, "boot_ms") == 0) {
+            if (value >= 0) E.o_boot_ms = (int)value;
+            else rc = -1;
+        } else {
+            rc = -1;
+        }
+        if (E.open) power_eval();
+        pthread_mutex_unlock(&E.lock);
+        return rc;
+    }
     if (strcmp(name, "clear_stats") == 0) {
         E.st.pd_gap_max_ns = E.st.pd_late = 0;
         E.st.mbx_datagrams = E.st.mbx_from_pd_thread = 0;
@@ -1048,6 +1353,8 @@ void rd_emu_get_stats(rd_emu_stats *out)
         }
         out->max_target_step[i] = s->max_step;
         out->enables[i] = s->enables;
+        out->io_out[i] = s->kind == K_DO4 ? s->out : 0;
+        out->present += E.pres[i] ? 1 : 0;
     }
     pthread_mutex_unlock(&E.lock);
 }

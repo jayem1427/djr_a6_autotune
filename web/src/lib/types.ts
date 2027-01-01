@@ -12,6 +12,18 @@ export interface Slave {
   position: number; name: string; vendor_id: number; product_code: number; revision: number;
   serial: number; has_dc: boolean; state: string; profile_id?: string; profile_name?: string;
   tunable?: boolean; di_labels?: string[];
+  // issue #31: couplers and I/O terminals are listed too, never as axes
+  is_drive?: boolean; has_coe?: boolean; device_type?: number; out_bits?: number; in_bits?: number;
+}
+
+/** One output of an I/O module: module bus position and output channel from 0. */
+export interface IoOutput { position: number; bit: number; label?: string }
+
+/** An I/O module on the open bus, live (status "io", GET /api/io). */
+export interface IoModule {
+  position: number; name: string;
+  outputs: { bit: number; on: boolean; role: string; locked: boolean }[];
+  inputs: { bit: number; on: boolean }[];
 }
 
 export interface LimitInput { bit: number; active_high: boolean; side: Side; label: string; source_slave?: number | null }
@@ -25,6 +37,8 @@ export interface AxisSetup {
   // A gantry: a second drive on the same axis (at most one), and how far apart
   // the two sides may get before the bus stops.
   followers?: Follower[]; racking_limit?: number;
+  // A holding brake released by an I/O module output (issue #31); 0 ms = 200 ms.
+  brake_output?: IoOutput | null; brake_release_ms?: number; brake_engage_ms?: number;
 }
 
 export interface Follower { slave: number; direction: number; limit_inputs: LimitInput[] }
@@ -38,13 +52,17 @@ export interface GangState {
   racking: number | null; racking_peak: number | null; racking_limit: number;
 }
 
-export interface MachineSetup { name: string; interface: string; cycle_us: number; axes: AxisSetup[]; source: string }
+export interface MachineSetup {
+  name: string; interface: string; cycle_us: number; axes: AxisSetup[]; source: string;
+  power_outputs?: IoOutput[]; // I/O module outputs that switch on the drives' power (issue #31)
+}
 
 export interface AxisState {
   name: string; slave: number; armed: boolean; enabled: boolean; vertical?: boolean; fault: boolean;
   pos: number; origin: number; cmd: number; vel: number; torque_pct: number; ferr: number;
   di: boolean[]; limits: { neg: boolean; pos: boolean }; travel: [number, number];
   busy: boolean; error: string; unit?: Unit;
+  brake?: boolean; brake_released?: boolean; // brake_released: an I/O module brake output is on
   zero_set?: boolean; // Set zero here pressed since the last arm (Tune waits for it)
   jog_range?: [number, number]; // how far a jog may go from the zero (wider than travel)
   // Sent by the real service; the UI copes without them.
@@ -88,6 +106,7 @@ export interface StateEvent {
   type: 'state'; t: number; connected: boolean; sim: boolean; demo?: boolean; replay?: boolean; interface: string;
   backend?: string; fallback?: boolean; fallback_reason?: string;
   bus: BusState; axes: AxisState[]; alarms?: DriveAlarm[];
+  io?: IoModule[]; // I/O modules on the open bus (issue #31), real-time core only
   moved_together?: MovedTogether[]; // drives turned together by hand: a gantry beam (gang_detect.py)
   tune: { running: boolean; run_id: string; phase: string; axis: string };
   /** A finished run whose new gains wait for "Apply changes?" (issue #18). The new gains are on the drives meanwhile. */
@@ -270,7 +289,7 @@ export interface RigidityResult {
 /** GET /api/runs/{id}/gains (issue #30): backups a run left, per axis. */
 export interface RunGains {
   run_id: string;
-  machine: 'real' | 'sim' | 'gantry';
+  machine: 'real' | 'sim' | 'gantry' | 'io';
   /** Why nothing can be loaded now; empty when it can. */
   why: string;
   axes: { axis: string; before: string; result: string; vertical: boolean; missing: string[] }[];

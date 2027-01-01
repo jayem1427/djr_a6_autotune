@@ -68,8 +68,15 @@ def match(vendor_id: int, product_code: int, revision: int = 0) -> DriveProfile:
     return best or get_profile("generic-cia402")
 
 
-def match_slave(info: SlaveInfo) -> DriveProfile:
-    """Match a scanned slave and stamp ``info.profile_id``."""
+def match_slave(info: SlaveInfo) -> Optional[DriveProfile]:
+    """Match a scanned slave and stamp ``info.profile_id``.
+
+    None (and an empty ``profile_id``) for a module that is not a drive, such
+    as a coupler or an I/O terminal on the same bus (issue #31), unless a
+    profile names its vendor and product code outright."""
     profile = match(info.vendor_id, info.product_code, info.revision)
+    if profile.id == "generic-cia402" and not info.is_drive:
+        info.profile_id = ""
+        return None
     info.profile_id = profile.id
     return profile

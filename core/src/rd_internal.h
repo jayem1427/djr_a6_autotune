@@ -95,13 +95,38 @@ struct rd_transport {
     int n_bus_slaves;
 };
 
+/* ---- I/O modules: every slave that is not a configured drive ------------
+ * The transport fills the table in start() (bus->io, bus->n_io): where the
+ * module's bits are in the process image. The RT thread writes the outputs
+ * every cycle (rt_io_outputs): power bits always on, brake bits from the
+ * drives, the rest from rd_io_set. Bit k of the module is bit (bit0 + k) of
+ * the bytes at out / in. */
+typedef struct rd_io {
+    int position;
+    uint8_t *out;
+    int out_bit0, out_bits;
+    uint8_t *in;
+    int in_bit0, in_bits;
+    uint32_t power_mask;        /* fixed at open */
+    uint32_t brake_mask;        /* fixed at open */
+    rd_atomic64 user;           /* bits set by rd_io_set (API thread writes, RT reads) */
+    uint32_t out_now, in_now;   /* RT: last written / read */
+} rd_io;
+
+/* Writes the power bits of every module into the process image (also used
+ * by the transport while it waits for the drives, before the RT thread runs). */
+void rd_io_write_bits(rd_io *io, uint32_t value);
+uint32_t rd_io_read_bits(const rd_io *io);
+
 rd_transport *rd_sim_create(const char *ifname, const rd_open_options *opt);
 int rd_sim_scan(const char *ifname, rd_slave_info *out, int max);
 int rd_sim_parse(const char *ifname, int *n_drives);
 int rd_sim_url_flag(const char *ifname, const char *key, int dflt);
+int rd_sim_scan_powered(const char *ifname, const rd_open_options *opt, rd_slave_info *out, int max);
 #if defined(RD_WITH_SOEM)
 rd_transport *rd_soem_create(const char *ifname, const rd_open_options *opt);
 int rd_soem_scan(const char *ifname, rd_slave_info *out, int max);
+int rd_soem_scan_powered(const char *ifname, const rd_open_options *opt, rd_slave_info *out, int max);
 int rd_soem_list(rd_interface_info *out, int max);
 const char *rd_soem_version(void);
 #endif
@@ -272,6 +297,13 @@ typedef struct rd_slave {
     int limit_neg, limit_pos;
     int gang;           /* index into rd_bus.gangs, -1 = not ganged */
     int gang_leader;    /* 1 = this drive is the leader of its gang */
+    /* brake output (rd_slave_config.brake_*), RT-owned */
+    int brake_io;       /* index into rd_bus.io, -1 = none */
+    int brake_bit;
+    int brake_release_cycles, brake_engage_cycles;
+    int brake_on_cycles;   /* consecutive cycles enabled and wanted */
+    int brake_released;    /* the output is on */
+    int brake_engaging;    /* cycles left holding after the output went off for a disable */
     char last_error[RD_REASON_LEN];
 } rd_slave;
 
@@ -306,6 +338,8 @@ struct rd_bus {
     rd_slave slaves[RD_MAX_SLAVES];
     rd_slave_config cfg[RD_MAX_SLAVES]; /* as given to rd_open (startup_sdos pointer cleared after open) */
     int pos_to_idx[256];
+    rd_io io[RD_MAX_IO];  /* I/O modules, filled by the transport in start() */
+    int n_io;
     int64_t cycle_ns;
 
     /* API side */

@@ -20,7 +20,7 @@ _CANDIDATES = [
 ]
 EMU_LIB = next((p for p in _CANDIDATES if p is not None and p.exists()), ROOT / "core" / "build" / _NAME)
 EMU_IF = "emu0"
-MAX = 8
+MAX = 16
 
 DROP_PD, DROP_MBX_REPLY, DROP_MBX_REQUEST = 0, 1, 2
 AL_INIT, AL_PREOP, AL_SAFEOP, AL_OP = 1, 2, 4, 8
@@ -53,6 +53,8 @@ class EmuStats(C.Structure):
         ("sync0_shift_ns", C.c_int32 * MAX),
         ("max_target_step", C.c_int32 * MAX),
         ("enables", C.c_int32 * MAX),
+        ("present", C.c_int32),
+        ("io_out", C.c_int32 * MAX),
     ]
 
 
@@ -63,6 +65,8 @@ class Emu:
         self._lib = lib
         lib.rd_emu_reset.argtypes = [C.c_int]
         lib.rd_emu_reset.restype = None
+        lib.rd_emu_layout.argtypes = [C.c_char_p]
+        lib.rd_emu_layout.restype = C.c_int
         lib.rd_emu_set.argtypes = [C.c_int, C.c_char_p, C.c_int64]
         lib.rd_emu_set.restype = C.c_int
         lib.rd_emu_drop.argtypes = [C.c_int, C.c_int]
@@ -74,6 +78,12 @@ class Emu:
 
     def reset(self, n_slaves: int = 4) -> None:
         self._lib.rd_emu_reset(n_slaves)
+
+    def layout(self, spec: str) -> None:
+        """Slave kinds in bus order, e.g. ``"coupler,do4,di8,coeio,drive,drive"``.
+        Resets every option like :meth:`reset`, so call it first."""
+        if self._lib.rd_emu_layout(spec.encode()) != 0:
+            raise ValueError(f"bad emulator layout {spec!r}")
 
     def set(self, name: str, value: int, slave: Optional[int] = None) -> None:
         if self._lib.rd_emu_set(-1 if slave is None else slave, name.encode(), int(value)) != 0:

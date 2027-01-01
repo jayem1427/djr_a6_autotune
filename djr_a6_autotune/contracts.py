@@ -46,7 +46,24 @@ class SlaveInfo:
     serial: int
     has_dc: bool
     state: str  # "INIT" | "PREOP" | "SAFEOP" | "OP" | "BOOT" | "?"
-    profile_id: str = ""  # filled by drives.registry.match(): "a6ec", "generic-cia402", ""
+    profile_id: str = ""  # filled by drives.registry.match(): "a6ec", "generic-cia402", "" (not a drive)
+    has_coe: bool = True  # has a CoE mailbox; couplers and plain I/O terminals have none
+    device_type: int = 0  # 0x1000 device type, 0 = not read; low 16 bits 402 = CiA402 drive
+    out_bits: int = 0  # I/O modules: size of the output image in bits
+    in_bits: int = 0
+
+    @property
+    def is_drive(self) -> bool:
+        """A servo drive this app may configure (issue #31).
+
+        Couplers and I/O terminals (Beckhoff EK1100, EL2004 ...) often sit on
+        the same bus ahead of the drives. A module without a CoE mailbox is
+        never a drive; one whose 0x1000 device type answered with a profile
+        other than 402 is not one either. An unanswered 0x1000 keeps the
+        benefit of the doubt (some drives answer slowly in PREOP)."""
+        if not self.has_coe:
+            return False
+        return self.device_type == 0 or (self.device_type & 0xFFFF) == 402
 
 
 @dataclass
@@ -99,6 +116,11 @@ class SlaveConfig:
     soft_max_counts: Optional[float] = None
     max_step_counts: float = 0.0  # max |cmd change| per cycle; 0 = no check
     ferr_trip_counts: float = 0.0  # host-side following error trip; 0 = off
+    # Holding brake released by an I/O module output (issue #31): (bus
+    # position of the module, output bit). On only while the drive is enabled.
+    brake_output: Optional[Tuple[int, int]] = None
+    brake_release_ms: int = 0  # 0 = core default (200 ms)
+    brake_engage_ms: int = 0  # 0 = core default (200 ms)
 
 
 # A stop or abort reason that starts with this word means the axis stopped
@@ -231,6 +253,17 @@ class Follower:
 
 
 @dataclass
+class IoOutput:
+    """One output bit of an I/O module on the bus (a Beckhoff EL2004 channel,
+    issue #31). ``position`` is the module's bus position, ``bit`` the output
+    channel counted from 0."""
+
+    position: int
+    bit: int
+    label: str = ""
+
+
+@dataclass
 class AxisSetup:
     name: str  # "X", "Y", "Z", "A", ... unique
     slave: int
@@ -261,6 +294,13 @@ class AxisSetup:
     # others and the brake holds it (issue #26). Without it, STOP leaves a
     # vertical axis powered and holding. Ignored on a non-vertical axis.
     brake: bool = False
+    # A holding brake released by an output of an I/O module, not by the
+    # drive (issue #31). The core opens it once the drive holds position
+    # and closes it, waiting brake_engage_ms, before the drive switches off.
+    # Implies ``brake``. 0 ms = 200 ms.
+    brake_output: Optional[IoOutput] = None
+    brake_release_ms: int = 0
+    brake_engage_ms: int = 0
 
 
 # How far a jog may take an axis from its zero, per unit (mm, deg). Separate
@@ -275,6 +315,10 @@ class MachineSetup:
     cycle_us: int = 1000
     axes: List[AxisSetup] = field(default_factory=list)
     source: str = ""  # "manual" | path of an imported LinuxCNC INI
+    # Outputs of I/O modules that switch on the drives' power (a contactor,
+    # issue #31). The core switches them on before it looks for drives and
+    # off when the bus closes. Empty: the drives are powered on their own.
+    power_outputs: List[IoOutput] = field(default_factory=list)
 
 
 @dataclass

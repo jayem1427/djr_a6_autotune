@@ -42,6 +42,10 @@ static int rt_powered(const rd_slave *s)
 static void rt_force_off(rd_slave *s)
 {
     s->want_enable = 0;
+    /* No brake delay on a forced off: the brake output drops with the drive. */
+    s->brake_released = 0;
+    s->brake_engaging = 0;
+    s->brake_on_cycles = 0;
     if (s->cw == 0x000F || s->cw == 0x0007) s->cw = s->cw_prev = 0x0006;
     s->tracking = (s->cw != 0x000F) && !s->op;
 }
@@ -485,6 +489,22 @@ static void rt_cia402(rd_bus *b, rd_slave *s)
         s->want_enable = 0;
     } else if (!s->want_enable) {
         cw = 0x0006; /* shutdown: the drive's own 0x605B ramp / brake sequence */
+        if (s->brake_io >= 0 && s->op) {
+            /* A brake on an I/O output: close it first, keep holding the
+             * position until it has closed, then switch off. Only when the
+             * brake was open (a forced off clears brake_released first). */
+            if (s->brake_released) {
+                s->brake_released = 0;
+                s->brake_on_cycles = 0;
+                s->brake_engaging = s->brake_engage_cycles;
+            }
+            if (s->brake_engaging > 0) {
+                s->brake_engaging--;
+                cw = 0x000F;
+            }
+        } else {
+            s->brake_engaging = 0;
+        }
     } else {
         switch (st) {
         case ST_SWITCH_ON_DISABLED: cw = 0x0006; break;
@@ -528,6 +548,69 @@ static void rt_cia402(rd_bus *b, rd_slave *s)
     if (!s->op) s->was_op = 0;
     s->cw_prev = cw;
     s->cw = cw;
+
+    /* Brake output: open only after brake_release_ms of operation enabled,
+     * asked for, with no quick stop or fault. Anything else closes it. */
+    if (s->brake_io >= 0) {
+        if (s->want_enable) s->brake_engaging = 0;
+        /* wkc_ok: the drive's state is known. When the drives drop off the
+         * bus (their contactor fell out) the modules may still be there, and
+         * a brake left open would let a vertical axis fall. */
+        if (s->op && cw == 0x000F && s->want_enable && !s->qstop && !s->fault && b->wkc_ok) {
+            if (!s->brake_released && ++s->brake_on_cycles >= s->brake_release_cycles) s->brake_released = 1;
+        } else {
+            s->brake_released = 0;
+            s->brake_on_cycles = 0;
+        }
+    }
+}
+
+/* Enabled as far as motion is concerned: operation enabled, asked to be, and
+ * its brake (if on an I/O output) open. */
+static int rt_ready_to_move(const rd_slave *s)
+{
+    return s->op && s->cw == 0x000F && s->want_enable && (s->brake_io < 0 || s->brake_released);
+}
+
+/* ---- I/O modules --------------------------------------------------------- */
+void rd_io_write_bits(rd_io *io, uint32_t value)
+{
+    int k, n = io->out_bits < 32 ? io->out_bits : 32;
+    if (!io->out) return;
+    for (k = 0; k < n; k++) {
+        int b = io->out_bit0 + k;
+        uint8_t m = (uint8_t)(1u << (b & 7));
+        if (value & (1u << k)) io->out[b >> 3] |= m;
+        else io->out[b >> 3] &= (uint8_t)~m;
+    }
+}
+
+uint32_t rd_io_read_bits(const rd_io *io)
+{
+    int k, n = io->in_bits < 32 ? io->in_bits : 32;
+    uint32_t v = 0;
+    if (!io->in) return 0;
+    for (k = 0; k < n; k++) {
+        int b = io->in_bit0 + k;
+        if (io->in[b >> 3] & (1u << (b & 7))) v |= 1u << k;
+    }
+    return v;
+}
+
+static void rt_io_outputs(rd_bus *b)
+{
+    int k, i;
+    for (k = 0; k < b->n_io; k++) {
+        rd_io *io = &b->io[k];
+        uint32_t fixed = io->power_mask | io->brake_mask;
+        uint32_t v = ((uint32_t)rd_atomic_load(&io->user) & ~fixed) | io->power_mask;
+        for (i = 0; i < b->n_slaves; i++) {
+            const rd_slave *s = &b->slaves[i];
+            if (s->brake_io == k && s->brake_released) v |= 1u << s->brake_bit;
+        }
+        rd_io_write_bits(io, v);
+        io->out_now = v;
+    }
 }
 
 /* ---- ganged axes ------------------------------------------------------- */
@@ -970,6 +1053,10 @@ static void rt_play_start(rd_bus *b, rd_cmd *c)
             cmd_fail(c, RD_ERR_STATE, "slave ", s->position, " is not enabled");
             return;
         }
+        if (!rt_ready_to_move(s)) {
+            cmd_fail(c, RD_ERR_STATE, "slave ", s->position, ": brake not released yet");
+            return;
+        }
         if (p->mirror[i]) {
             /* Starts from where it is; the whole mirrored range must be inside
              * its own soft limits. */
@@ -1372,7 +1459,8 @@ static void rt_publish(rd_bus *b, int64_t now)
         const rd_slave *s = &b->slaves[i];
         rd_axis_snapshot *a = &o->axes[i];
         a->position = s->position;
-        a->enabled = s->op && s->cw == 0x000F;
+        a->enabled = rt_ready_to_move(s);
+        a->brake_released = s->brake_released;
         a->fault = s->fault;
         a->busy = s->mode != RD_MODE_HOLD;
         a->tracking = s->tracking;
@@ -1388,6 +1476,19 @@ static void rt_publish(rd_bus *b, int64_t now)
         a->cmd_counts = s->cmd;
         a->vel_counts_s = s->vel_counts_s;
         memcpy(a->last_error, s->last_error, sizeof a->last_error);
+    }
+    o->n_io = b->n_io;
+    for (i = 0; i < b->n_io; i++) {
+        const rd_io *io = &b->io[i];
+        rd_io_status *st = &o->io[i];
+        st->position = io->position;
+        st->out_bits = io->out_bits;
+        st->in_bits = io->in_bits;
+        st->outputs = io->out_now;
+        st->inputs = io->in_now;
+        st->power_mask = io->power_mask;
+        st->brake_mask = io->brake_mask;
+        st->user_mask = (uint32_t)rd_atomic_load(&io->user);
     }
     memcpy(b->gang_snap, b->gangs, sizeof b->gang_snap);
     rd_mutex_unlock(&b->snap_mutex);
@@ -1434,6 +1535,7 @@ static void rt_cycle(rd_bus *b, int64_t now)
     }
     if (frame && (!in_op || wkc == tr->expected_wkc)) {
         for (i = 0; i < b->n_slaves; i++) rt_read_inputs(b, &b->slaves[i]);
+        for (i = 0; i < b->n_io; i++) b->io[i].in_now = rd_io_read_bits(&b->io[i]);
     }
 
     /* 2. host loop follows the reference clock (never the other way round) */
@@ -1488,6 +1590,9 @@ static void rt_cycle(rd_bus *b, int64_t now)
             s->cmd = (double)s->pos;
             s->vel = 0.0;
             s->op = 0;
+            s->brake_released = 0;
+            s->brake_on_cycles = 0;
+            s->brake_engaging = 0;
         }
     }
     rt_gangs(b, in_op);
@@ -1589,6 +1694,7 @@ static void rt_cycle(rd_bus *b, int64_t now)
         for (k = RD_CMD_HIST - 1; k > 0; k--) s->cmd_hist[k] = s->cmd_hist[k - 1];
         s->cmd_hist[0] = s->cmd;
     }
+    rt_io_outputs(b); /* every cycle, also before OP: the drive power must stay on */
     tr->ops->tx(tr);
 
     /* 8. capture, snapshot. No mailbox (SDO) work here, ever: a mailbox

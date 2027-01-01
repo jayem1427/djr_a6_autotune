@@ -173,13 +173,17 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     if not rows:
         print("no drives found")
         return 1
+    drives = [r for r in rows if r.get("is_drive", True)]
     print(f"{'pos':>3}  {'vendor':>10}  {'product':>10}  {'state':<6}  {'profile':<16} name")
     for row in rows:
         print(
             f"{row['position']:>3}  0x{row['vendor_id']:08X}  0x{row['product_code']:08X}  "
-            f"{row['state']:<6}  {row['profile_id']:<16} {row['name']}"
-            + ("" if row["tunable"] else "   (no gain map: monitor and jog only)")
+            f"{row['state']:<6}  {(row['profile_id'] or 'not a drive'):<16} {row['name']}"
+            + ("" if row["tunable"] or not row.get("is_drive", True) else "   (no gain map: monitor and jog only)")
         )
+    if not drives:
+        print(f"no drives found ({len(rows)} other modules: drives powered?)")
+        return 1
     return 0
 
 

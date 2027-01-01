@@ -366,7 +366,9 @@ def test_gain_objects_are_never_written_at_startup_on_the_real_path(emu):
     bus = rt.RtBus(EMU_LIB, rt_priority=0, lock_memory=False)
     with pytest.raises(rt.RtBusError, match="gains are never written at startup"):
         bus.open(EMU_IF, [cfg])
-    assert emu.stats().sdo_requests == 0  # refused before the first SDO went out
+    # Refused before the first SDO write: the only request is the read of the
+    # 0x1000 device type that tells a drive from an I/O terminal (issue #31).
+    assert emu.stats().sdo_requests == 1
 
 
 def test_missing_drive_is_reported(emu):

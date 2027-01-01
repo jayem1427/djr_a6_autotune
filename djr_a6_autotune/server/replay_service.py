@@ -497,7 +497,7 @@ class ReplayService(DemoService):
     def _estimate_moves(self, req: TuneRequest) -> int:
         return sum(self._live[a].moves for a in req.axes if a in self._live)
 
-    def scan(self, interface: str) -> List[Dict[str, Any]]:
+    def scan(self, interface: str, power_outputs: Any = None) -> List[Dict[str, Any]]:
         slaves = super().scan(interface)
         return slaves[: len(self._live)]
 

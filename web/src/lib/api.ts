@@ -1,4 +1,4 @@
-import type { ReplayPlayer, ReplayRun, Backup, BusHandover, CompareResult, ContourPlan, DriveCycle, FastCaptureResult, FeedbackLimits, Mark, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, Proposal, RunDetail, RunGains, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
+import type { ReplayPlayer, ReplayRun, Backup, BusHandover, CompareResult, ContourPlan, DriveCycle, FastCaptureResult, FeedbackLimits, Mark, HeadToHeadResult, RigidityResult, IniCandidate, IoModule, IoOutput, MachineSetup, Measurement, NetInterface, ParamSchema, Proposal, RunDetail, RunGains, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
 
 import { forgetToken, sessionToken } from './pair.svelte';
 
@@ -45,7 +45,13 @@ const ax = (axis: string) => `/api/axes/${encodeURIComponent(axis)}`;
 
 export const api = {
   interfaces: () => call<NetInterface[]>('GET', '/api/interfaces'),
-  scan: (iface: string) => call<Slave[]>('POST', '/api/scan', { interface: iface }),
+  // power_outputs: switched on for the scan so the drives behind them answer
+  // (issue #31); left out = those of the setup saved for this interface.
+  scan: (iface: string, power_outputs?: IoOutput[]) =>
+    call<Slave[]>('POST', '/api/scan', power_outputs ? { interface: iface, power_outputs } : { interface: iface }),
+  ioList: () => call<IoModule[]>('GET', '/api/io'),
+  ioSet: (position: number, bit: number, on: boolean, at_machine: boolean) =>
+    call<{ ok: boolean }>('POST', '/api/io/set', { position, bit, on, at_machine }),
   connect: (setup?: MachineSetup) => call<StateEvent>('POST', '/api/connect', setup),
   disconnect: () => call<StateEvent>('POST', '/api/disconnect'),
   status: () => call<StateEvent>('GET', '/api/status'),

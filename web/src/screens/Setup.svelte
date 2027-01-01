@@ -8,7 +8,7 @@
   import GantryDiagram from '../components/GantryDiagram.svelte';
   import Connect from './Connect.svelte';
   import { openSim } from '../lib/sim';
-  import type { AxisSetup, BusHandover, IniCandidate, LimitInput, MachineSetup } from '../lib/types';
+  import type { AxisSetup, BusHandover, IniCandidate, IoOutput, LimitInput, MachineSetup } from '../lib/types';
 
   const _props: { arg?: string } = $props();
 
@@ -159,6 +159,10 @@
     if (gang(old) !== gang(draft)) out.push('second drive');
     const lim = (s: MachineSetup) => JSON.stringify(s.axes.map((a) => a.limit_inputs.map((l) => [l.bit, l.active_high, l.side, l.label, l.source_slave ?? a.slave])));
     if (lim(old) !== lim(draft)) out.push('limit inputs');
+    const pw = (s: MachineSetup) => JSON.stringify((s.power_outputs ?? []).map((o) => [o.position, o.bit]));
+    if (pw(old) !== pw(draft)) out.push('drive power outputs');
+    const br = (s: MachineSetup) => JSON.stringify(s.axes.map((a) => a.brake_output ? [a.brake_output.position, a.brake_output.bit, a.brake_release_ms ?? 0, a.brake_engage_ms ?? 0] : null));
+    if (br(old) !== br(draft)) out.push('brake outputs');
     return out;
   });
   const armedNames = $derived.by(() => { live.status; return live.axes.filter((a) => a.armed).map((a) => a.name); });
@@ -363,6 +367,7 @@
   }
   // Simulator only: turn a motor by hand.
   let pushSlave = $state(0);
+  $effect(() => { if (slaveChoices.length && !slaveChoices.includes(pushSlave)) pushSlave = slaveChoices[0]; });
   let pushError = $state('');
   async function push(d: number) {
     pushError = '';
@@ -372,32 +377,68 @@
   // START simulator choice (issue #22): one way into the simulator; the
   // gantry machine (two motors on one beam) is picked here, inside it.
   const isSim = $derived(!!live.status?.sim && !live.status?.replay);
-  const onGantry = $derived(!!live.status?.interface?.startsWith('sim://gantry'));
-  let simIfaces = $state<{ std: string; gantry: string }>({ std: '', gantry: '' });
+  const simKind = $derived(live.status?.interface?.startsWith('sim://gantry') ? 'gantry' : /[?&]io=/.test(live.status?.interface ?? '') ? 'io' : 'std');
+  const onGantry = $derived(simKind === 'gantry');
+  let simIfaces = $state<{ std: string; gantry: string; io: string }>({ std: '', gantry: '', io: '' });
   $effect(() => {
     if (!isSim) return;
     api.interfaces().then((l) => {
       simIfaces = {
-        std: l.find((i) => i.is_sim && !i.name.startsWith('sim://gantry'))?.name ?? '',
+        std: l.find((i) => i.is_sim && !i.name.startsWith('sim://gantry') && !/[?&]io=/.test(i.name))?.name ?? '',
         gantry: l.find((i) => i.is_sim && i.name.startsWith('sim://gantry'))?.name ?? '',
+        io: l.find((i) => i.is_sim && /[?&]io=/.test(i.name))?.name ?? '',
       };
     }).catch(() => {});
   });
   let simSwitching = $state('');
-  async function switchSim(gantry: boolean) {
-    const to = gantry ? simIfaces.gantry : simIfaces.std;
-    if (!to || gantry === onGantry) return;
+  async function switchSim(kind: 'std' | 'gantry' | 'io') {
+    const to = simIfaces[kind];
+    if (!to || kind === simKind) return;
     busError = '';
     try {
       simSwitching = 'Closing simulator';
       await api.disconnect();
-      simSwitching = gantry ? 'Opening gantry simulator' : 'Opening standard simulator';
+      simSwitching = kind === 'gantry' ? 'Opening gantry simulator' : kind === 'io' ? 'Opening I/O simulator' : 'Opening standard simulator';
       await openSim(to);
       sd.warnings = []; sd.savedNote = ''; sd.importNotes = [];
       await load(true); // that simulator's own saved setup, not this one's edits
     } catch (e) { busError = msg(e); } finally { simSwitching = ''; }
   }
   // END simulator choice
+  // START I/O modules (issue #31): couplers and terminals on the bus. Their
+  // outputs switch drive power (a contactor) and brakes; the rest by hand.
+  const ioLive = $derived(live.status?.io ?? []);
+  // Modules with outputs: from the open bus, else from the last scan.
+  const outChoices = $derived.by((): { position: number; name: string; n: number }[] => {
+    if (ioLive.length) return ioLive.filter((m) => m.outputs.length).map((m) => ({ position: m.position, name: m.name, n: m.outputs.length }));
+    return (scanCache.slaves ?? []).filter((x) => x.is_drive === false && (x.out_bits ?? 0) > 0).map((x) => ({ position: x.position, name: x.name, n: x.out_bits ?? 0 }));
+  });
+  const outKey = (o?: IoOutput | null) => (o ? `${o.position}.${o.bit}` : '');
+  const outOptions = $derived(outChoices.flatMap((m) => Array.from({ length: m.n }, (_, b) => ({ key: `${m.position}.${b}`, label: `Module ${m.position} ${m.name}, output ${b}`, position: m.position, bit: b }))));
+  function setBrake(v: string) {
+    if (!axis) return;
+    const o = outOptions.find((x) => x.key === v);
+    axis.brake_output = o ? { position: o.position, bit: o.bit, label: `${axis.name} brake` } : null;
+  }
+  function addPower() {
+    if (!draft) return;
+    const used = new Set([...(draft.power_outputs ?? []).map(outKey), ...draft.axes.map((a) => outKey(a.brake_output))]);
+    const o = outOptions.find((x) => !used.has(x.key));
+    if (!o) return;
+    draft.power_outputs = [...(draft.power_outputs ?? []), { position: o.position, bit: o.bit, label: 'drive power' }];
+  }
+  function setPower(i: number, v: string) {
+    const o = outOptions.find((x) => x.key === v);
+    if (draft?.power_outputs && o) draft.power_outputs[i] = { position: o.position, bit: o.bit, label: 'drive power' };
+  }
+  let ioAtMachine = $state(false);
+  let ioError = $state('');
+  $effect(() => { if (live.stopLatched || !live.connected) ioAtMachine = false; });
+  async function toggleOut(position: number, bit: number, on: boolean) {
+    ioError = '';
+    try { await api.ioSet(position, bit, on, ioAtMachine); } catch (e) { ioError = msg(e); }
+  }
+  // END I/O modules
   const fixedGains = $derived(liveAxis?.tunable === false || scanCache.slaves?.find((s) => s.position === axis?.slave)?.tunable === false);
 </script>
 
@@ -410,8 +451,9 @@
     <h1>Machine</h1>
     {#if isSim && simIfaces.gantry}
       <span class="seg simpick" role="group" aria-label="Simulated machine">
-        <button aria-pressed={!onGantry} onclick={() => switchSim(false)} disabled={!!simSwitching || live.tuning} title={sd.dirty ? 'Unsaved changes are dropped' : 'One motor per axis'}>Standard</button>
-        <button aria-pressed={onGantry} onclick={() => switchSim(true)} disabled={!!simSwitching || live.tuning} title="Drives 0 and 1 drive the two ends of one beam">Gantry</button>
+        <button aria-pressed={simKind === 'std'} onclick={() => switchSim('std')} disabled={!!simSwitching || live.tuning} title={sd.dirty ? 'Unsaved changes are dropped' : 'One motor per axis'}>Standard</button>
+        <button aria-pressed={simKind === 'gantry'} onclick={() => switchSim('gantry')} disabled={!!simSwitching || live.tuning} title="Drives 0 and 1 drive the two ends of one beam">Gantry</button>
+        {#if simIfaces.io}<button aria-pressed={simKind === 'io'} onclick={() => switchSim('io')} disabled={!!simSwitching || live.tuning} title="Coupler and I/O terminals ahead of the drives; drive power from an output">I/O</button>{/if}
       </span>
       {#if simSwitching}<span class="small muted">{simSwitching}</span>{/if}
     {:else}
@@ -610,6 +652,28 @@
                 </div>
                 <p class="small muted">Reversed: positive jog turns the motor the other way.</p>
               </details>
+              <details class="set" open={!!axis.brake_output}>
+                <summary><span>Brake output</span><span class="val">{axis.brake_output ? `module ${axis.brake_output.position}, output ${axis.brake_output.bit}` : 'none'}</span></summary>
+                {#if outOptions.length || axis.brake_output}
+                  <label class="field"><span>I/O module output</span>
+                    <select class="input" value={outKey(axis.brake_output)} aria-label="Brake output of axis {axis.name}"
+                      onchange={(e) => setBrake((e.currentTarget as HTMLSelectElement).value)}>
+                      <option value="">None</option>
+                      {#if axis.brake_output && !outOptions.some((x) => x.key === outKey(axis.brake_output))}<option value={outKey(axis.brake_output)}>Module {axis.brake_output.position}, output {axis.brake_output.bit}</option>{/if}
+                      {#each outOptions as o}<option value={o.key}>{o.label}</option>{/each}
+                    </select>
+                  </label>
+                  {#if axis.brake_output}
+                    <div class="g3">
+                      <label class="field"><span>Release <span class="unit">ms</span></span><input class="input num" type="number" min="0" max="5000" bind:value={axis.brake_release_ms} placeholder="200" /></label>
+                      <label class="field"><span>Engage <span class="unit">ms</span></span><input class="input num" type="number" min="0" max="5000" bind:value={axis.brake_engage_ms} placeholder="200" /></label>
+                    </div>
+                    <p class="small muted">Output on once the drive holds position, for the release time before motion. Off before the drive switches off, held for the engage time. Off at once on a fault, a lost bus or STOP. 0 = 200 ms.</p>
+                  {/if}
+                {:else}
+                  <p class="small muted">No I/O module with outputs on the bus. A brake wired to the drive's own brake output needs nothing here.</p>
+                {/if}
+              </details>
               <details class="set" open={!!follower}>
                 <summary><span>Second drive (gantry)</span><span class="val">{follower ? `drive ${follower.slave}, ${follower.direction < 0 ? 'reversed' : 'same direction'}` : 'none'}</span></summary>
                 <label class="field"><span>Second drive</span>
@@ -647,7 +711,7 @@
       {#each extras as s (s.position)}
         <div class="tr extra" role="row">
           <span class="drv num" role="cell">{s.position}</span>
-          <span class="ex" role="cell">{s.name}: {s.profile_id === 'generic-cia402' ? 'unknown servo drive, jog and monitor only' : s.profile_id ? 'no axis' : 'not a servo drive, not used'}</span>
+          <span class="ex" role="cell">{s.name}: {s.profile_id === 'generic-cia402' ? 'unknown servo drive, jog and monitor only' : s.profile_id ? 'no axis' : s.is_drive === false ? 'I/O module' : 'not a servo drive, not used'}</span>
         </div>
       {/each}
     </div>
@@ -678,6 +742,43 @@
       </div>
     {/if}
 
+    {#if ioLive.length}
+      <section class="iomods" aria-label="I/O modules">
+        <div class="ioh">
+          <h2>I/O modules</h2>
+          <span class="spacer"></span>
+          {#if ioLive.some((m) => m.outputs.some((o) => !o.locked))}
+            <label class="check small"><input type="checkbox" bind:checked={ioAtMachine} /> At the machine: outputs switchable</label>
+          {/if}
+        </div>
+        {#if ioError}<p class="note error">{ioError}</p>{/if}
+        <div class="iogrid">
+          {#each ioLive as m (m.position)}
+            <div class="iom">
+              <div class="iomh"><span class="num pos">{m.position}</span><span class="nm">{m.name}</span></div>
+              {#if m.outputs.length}
+                <div class="bits">
+                  {#each m.outputs as o}
+                    <button class="bit" class:on={o.on} disabled={o.locked || !ioAtMachine} aria-pressed={o.on}
+                      title={o.locked ? `${o.role || 'In use'}: switched by the app` : `Output ${o.bit}: switch ${o.on ? 'off' : 'on'}`}
+                      onclick={() => toggleOut(m.position, o.bit, !o.on)}>
+                      <span class="lamp" class:on={o.on}></span><span class="num">{o.bit}</span>{#if o.role}<span class="role">{o.role}</span>{/if}
+                    </button>
+                  {/each}
+                </div>
+              {/if}
+              {#if m.inputs.length}
+                <div class="bits">
+                  {#each m.inputs as i}<span class="bit in"><span class="lamp" class:on={i.on}></span><span class="num">{i.bit}</span></span>{/each}
+                </div>
+              {/if}
+              {#if !m.outputs.length && !m.inputs.length}<span class="small muted">No process data</span>{/if}
+            </div>
+          {/each}
+        </div>
+      </section>
+    {/if}
+
     <details class="set bus">
       <summary><span>Machine and bus</span><span class="val"><span class="num">{draft.name}, {draft.cycle_us} &micro;s</span></span></summary>
       <div class="g3">
@@ -687,6 +788,21 @@
             {#each [500, 1000, 2000, 4000] as c}<option value={c}>{c} &micro;s</option>{/each}
           </select>
         </label>
+      </div>
+      <div class="pw">
+        <span class="k">Drive power outputs</span>
+        {#each draft.power_outputs ?? [] as o, i}
+          <span class="pwrow">
+            <select class="input" value={outKey(o)} aria-label="Drive power output {i + 1}" onchange={(e) => setPower(i, (e.currentTarget as HTMLSelectElement).value)}>
+              {#if !outOptions.some((x) => x.key === outKey(o))}<option value={outKey(o)}>Module {o.position}, output {o.bit}</option>{/if}
+              {#each outOptions as x}<option value={x.key}>{x.label}</option>{/each}
+            </select>
+            <button class="btn sm quiet" onclick={() => draft.power_outputs?.splice(i, 1)}>Remove</button>
+          </span>
+        {/each}
+        {#if !(draft.power_outputs ?? []).length}<span class="small muted">None: drives powered on their own.</span>{/if}
+        {#if outOptions.length}<button class="btn sm" onclick={addPower}>Add drive power output</button>{/if}
+        <span class="small muted">Switched on before the scan for drives, held while connected, off at disconnect. A change reconnects.</span>
       </div>
       {#if ids.length}
         <table class="ids num">
@@ -905,6 +1021,25 @@
   .cands button span { color: var(--ink-2); }
   .cands .path { grid-column: 1 / -1; font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+  .iomods { margin: 0 0 14px; }
+  .ioh { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .ioh h2 { margin: 0; }
+  .ioh .spacer { flex: 1; }
+  .ioh .check { display: flex; align-items: center; gap: 6px; }
+  .iogrid { display: flex; flex-wrap: wrap; gap: 8px; }
+  .iom { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--rule); border-top: 4px solid var(--edge); border-radius: var(--r); background: var(--panel-raised); min-width: 150px; }
+  .iomh { display: flex; align-items: baseline; gap: 8px; }
+  .iomh .pos { font-size: 20px; font-weight: 700; }
+  .iomh .nm { font-weight: 600; font-size: 14.5px; }
+  .bits { display: flex; flex-wrap: wrap; gap: 4px; }
+  .bit { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 7px; border: 1px solid var(--rule); border-radius: var(--r); background: var(--well); font: inherit; font-size: 13px; }
+  button.bit:not(:disabled) { cursor: pointer; border-color: var(--ink-3); }
+  .bit .lamp { width: 12px; height: 12px; }
+  .bit .role { font-size: 12.5px; color: var(--ink-2); }
+  .pw { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 4px; }
+  .pw .k { font-weight: 500; }
+  .pwrow { display: inline-flex; gap: 6px; align-items: center; }
+  .pwrow select { width: 280px; }
   .di { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
   .dibit { display: grid; justify-items: center; gap: 3px; padding: 7px 2px 5px; border: 1px solid var(--rule); border-radius: var(--r); background: var(--panel-raised); font-size: 12.5px; min-height: 62px; align-content: start; }
   .dibit.mapped { border-color: var(--ink-2); background: var(--well); }

@@ -4,7 +4,7 @@
   import { live } from '../lib/live.svelte';
   import { AXIS_NAMES, blankAxis, progress, scanCache } from '../lib/draft.svelte';
   import { hex, num, revision, trim } from '../lib/fmt';
-  import type { BusHandover, MachineSetup, NetInterface, Slave, SystemCheck } from '../lib/types';
+  import type { BusHandover, IoOutput, MachineSetup, NetInterface, Slave, SystemCheck } from '../lib/types';
 
   const _props: { arg?: string } = $props();
 
@@ -18,6 +18,30 @@
 
   const slaves = $derived(scanCache.iface === selected ? scanCache.slaves : null);
   const drives = $derived((slaves ?? []).filter((s) => s.profile_id));
+  // START drive power (issue #31): drives behind a contactor switched by an
+  // I/O module output (a Beckhoff EL2004) only answer once that output is on.
+  const outModules = $derived((slaves ?? []).filter((s) => s.is_drive === false && (s.out_bits ?? 0) > 0));
+  let power = $state<IoOutput[]>([]); // the outputs the last scan switched on
+  let pick = $state({ position: -1, bit: 0 });
+  const pickModule = $derived(outModules.find((m) => m.position === pick.position) ?? outModules[0]);
+  $effect(() => { if (pickModule && pick.position !== pickModule.position) pick = { position: pickModule.position, bit: 0 }; });
+  async function loadSavedPower() {
+    try { power = (await api.getSetup(selected)).power_outputs ?? []; } catch { power = []; }
+  }
+  async function scanPowered() {
+    if (!pickModule) return;
+    const want: IoOutput[] = [{ position: pickModule.position, bit: pick.bit, label: 'drive power' }];
+    scanning = true; scanError = ''; connectError = ''; looking = selected;
+    try {
+      const found = await api.scan(selected, want);
+      scanCache.iface = selected;
+      scanCache.slaves = found;
+      power = want;
+      if (!found.some((s) => s.profile_id)) scanError = `Output ${want[0].bit} of module ${want[0].position} on: no drive answered.`;
+    } catch (e) { scanError = msg(e); } finally { scanning = false; looking = ''; }
+  }
+  const powerLabel = (o: IoOutput) => `module ${o.position}, output ${o.bit}`;
+  // END drive power
   const bus = $derived(live.status?.bus);
   const connectedHere = $derived(live.connected && live.status?.interface === selected);
   // A machine that has been set up before goes straight on to Tune.
@@ -90,6 +114,7 @@
       const found = await api.scan(selected);
       scanCache.iface = selected;
       scanCache.slaves = found;
+      await loadSavedPower();
     } catch (e) {
       scanError = msg(e);
       scanCache.slaves = null;
@@ -109,6 +134,7 @@
     scanning = true; scanError = ''; connectError = ''; tried = [];
     scanCache.slaves = null;
     const log: typeof tried = [];
+    let modulesOnly: { name: string; found: Slave[] } | null = null;
     try {
       for (const i of real.length ? real : interfaces) {
         looking = i.name;
@@ -119,15 +145,26 @@
             selected = i.name;
             scanCache.iface = i.name;
             scanCache.slaves = found;
+            await loadSavedPower();
             scanning = false; looking = '';
             await connect();
             return;
           }
+          if (!modulesOnly && found.some((s) => s.is_drive === false && (s.out_bits ?? 0) > 0)) modulesOnly = { name: i.name, found };
           log.push({ name: i.name, description: i.description, error: false,
             result: found.length ? `${found.length} EtherCAT ${found.length === 1 ? 'device' : 'devices'}, no servo drive` : 'no response' });
         } catch (e) {
           log.push({ name: i.name, description: i.description, error: true, result: msg(e) });
         }
+      }
+      if (modulesOnly) {
+        // I/O modules with outputs and no drive: the drives may be behind a
+        // contactor. Show that bus with the drive power choice.
+        selected = modulesOnly.name;
+        scanCache.iface = modulesOnly.name;
+        scanCache.slaves = modulesOnly.found;
+        power = [];
+        return;
       }
       tried = log;
     } finally { scanning = false; looking = ''; }
@@ -150,7 +187,7 @@
     if (drives.length && !live.connected) await connect();
   }
 
-  function startOver() { scanCache.slaves = null; tried = []; scanError = ''; connectError = ''; }
+  function startOver() { scanCache.slaves = null; tried = []; scanError = ''; connectError = ''; power = []; }
 
   const axisFor = (pos: number) =>
     (live.connected ? live.axes.find((a) => a.slave === pos)?.name : live.setup?.axes.find((a) => a.slave === pos)?.name) ?? '';
@@ -162,6 +199,7 @@
       // nothing set up in one is carried to the real machine.
       const base: MachineSetup = await api.getSetup(selected);
       base.interface = selected;
+      if (power.length) base.power_outputs = power;
       if (slaves) {
         const have = new Set(drives.map((d) => d.position));
         base.axes = base.axes.filter((a) => have.has(a.slave));
@@ -177,7 +215,8 @@
   // when the scan found something to look at first: a drive this app cannot
   // tune, or a device that is not a drive.
   function onward() {
-    const odd = (slaves ?? []).some((s) => !s.profile_id || s.profile_id === 'generic-cia402' || s.tunable === false);
+    // Couplers and I/O terminals (issue #31) are expected on a bus: not a reason to stay.
+    const odd = (slaves ?? []).some((s) => s.is_drive !== false && (!s.profile_id || s.profile_id === 'generic-cia402' || s.tunable === false));
     if (odd || !live.setup?.axes.length) return;
     // Always the Machine table next (scale and travel), never straight to
     // Tune: a saved setup is not a reason to skip looking at it (issue #13).
@@ -341,6 +380,28 @@
     </div>
     {#if connectError}<p class="note error gap">{connectError}</p>{/if}
     {#if handoverError}<p class="note error gap">{handoverError}</p>{/if}
+    {#if !live.connected && outModules.length && (!drives.length || power.length)}
+      <div class="power gap" role="group" aria-label="Drive power">
+        <strong>Drive power</strong>
+        {#if drives.length}
+          <span class="small">{power.map(powerLabel).join(', ')}: on for the scan, on again while connected, off at disconnect.</span>
+        {:else}
+          <label class="field"><span>Module</span>
+            <select class="input num" value={pickModule?.position} onchange={(e) => (pick = { position: Number((e.currentTarget as HTMLSelectElement).value), bit: 0 })}>
+              {#each outModules as m}<option value={m.position}>{m.position} {m.name}</option>{/each}
+            </select>
+          </label>
+          <label class="field"><span>Output</span>
+            <select class="input num" bind:value={pick.bit}>
+              {#each Array(pickModule?.out_bits ?? 0) as _, b}<option value={b}>{b}</option>{/each}
+            </select>
+          </label>
+          <button class="btn primary" onclick={scanPowered} disabled={scanning || working}>{scanning ? 'Scanning…' : 'Switch on and scan'}</button>
+          <span class="small muted">The output that closes the drive contactor. Held on while connected, off at disconnect. The drives stay switched off.</span>
+        {/if}
+      </div>
+    {/if}
+    {#if scanError}<p class="note error gap">{scanError}</p>{/if}
     {#if !live.connected}
       <p class="small muted gap">Connecting does not enable a drive or change a parameter.</p>
     {/if}
@@ -368,6 +429,9 @@
             {#if s.tunable === false}<div class="prof warn">Jog and monitor only.</div>{/if}
           {:else if s.profile_id === 'generic-cia402'}
             <div class="prof warn">Unknown servo drive. Jog and monitor only.</div>
+          {:else if slaves && s.is_drive === false}
+            <div class="prof">I/O module{#if s.out_bits}, {s.out_bits} out{/if}{#if s.in_bits}, {s.in_bits} in{/if}</div>
+            {#each power.filter((o) => o.position === s.position) as o}<div class="prof pw">Drive power: output {o.bit}</div>{/each}
           {:else if slaves}
             <div class="prof warn">Not a servo drive, not used.</div>
           {/if}
@@ -381,7 +445,7 @@
             </dl>
           {/if}
           <footer>
-            {#if ax}Axis <strong>{ax}</strong>{:else if s.profile_id}<span class="muted">No axis</span>{:else}<span class="muted">Not used</span>{/if}
+            {#if s.is_drive === false}<span class="muted">I/O</span>{:else if ax}Axis <strong>{ax}</strong>{:else if s.profile_id}<span class="muted">No axis</span>{:else}<span class="muted">Not used</span>{/if}
           </footer>
         </article>
       {/each}
@@ -474,6 +538,11 @@
   .mod .nm { padding: 4px 10px 0; font-weight: 600; font-size: 15.5px; line-height: 1.2; }
   .mod .prof { padding: 1px 10px 0; font-size: 14px; color: var(--ink-2); line-height: 1.25; }
   .mod .prof.warn { color: var(--amber); }
+  .mod .prof.pw { color: var(--green); font-weight: 600; }
+  .power { display: flex; align-items: end; flex-wrap: wrap; gap: 8px 14px; padding: 10px 12px; background: var(--well); border: 1px solid var(--edge); border-left: 4px solid var(--amber); border-radius: var(--r); }
+  .power > strong { align-self: center; font-size: 17px; }
+  .power .field select { width: 190px; }
+  .power .small { align-self: center; max-width: 60ch; }
   .mod dl { margin: 8px 10px; display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; font-size: 12px; }
   .mod dt { color: var(--ink-3); font-family: var(--sans); font-size: 13px; }
   .mod dd { margin: 0; text-align: right; }

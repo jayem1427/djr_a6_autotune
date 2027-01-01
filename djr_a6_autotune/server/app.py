@@ -33,7 +33,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 from aiohttp import WSMsgType, web
 
 from .proposals import ProposalDesk
-from ..contracts import AxisSetup, Follower, LimitInput, MachineSetup, TuneRequest
+from ..contracts import AxisSetup, Follower, IoOutput, LimitInput, MachineSetup, TuneRequest
 from ..runlog import stop_source
 
 log = logging.getLogger("djr_a6_autotune.server")
@@ -110,7 +110,7 @@ CLIENT_ROUTES = {
 # page sends it only when "I am at the machine" is ticked.
 AT_MACHINE_ROUTES = {
     "/api/tune", "/api/compare", "/api/head_to_head", "/api/test_move", "/api/fast_capture",
-    "/api/proposals/{id}/accept",
+    "/api/proposals/{id}/accept", "/api/io/set",
 }
 
 
@@ -261,9 +261,26 @@ def setup_from_dict(data: Any) -> MachineSetup:
         if not isinstance(axis.stimulus, dict):
             raise BadRequest(f"{label}: stimulus must be an object")
         axis.stimulus = {str(k): _num(v, f"{label}: stimulus {k}") for k, v in axis.stimulus.items() if v is not None}
+        axis.brake = bool(axis.brake)
+        axis.brake_output = _io_output(axis.brake_output, f"{label}: brake_output") if axis.brake_output is not None else None
+        axis.brake_release_ms = _num(axis.brake_release_ms, f"{label}: brake_release_ms", integer=True)
+        axis.brake_engage_ms = _num(axis.brake_engage_ms, f"{label}: brake_engage_ms", integer=True)
         axes.append(axis)
     setup.axes = axes
+    if not isinstance(setup.power_outputs, list):
+        raise BadRequest("setup: power_outputs must be a list")
+    setup.power_outputs = [_io_output(o, f"power_outputs[{i}]") for i, o in enumerate(setup.power_outputs)]
     return setup
+
+
+def _io_output(raw: Any, what: str) -> IoOutput:
+    """An I/O module output: {"position": N, "bit": N, "label": "..."} (issue #31)."""
+    out, _ = _build(IoOutput, raw, what)
+    out.position = _num(out.position, f"{what}: position", integer=True)
+    out.bit = _num(out.bit, f"{what}: bit", integer=True)
+    if not isinstance(out.label, str):
+        raise BadRequest(f"{what}: label must be text")
+    return out
 
 
 def tune_request_from_dict(data: Any) -> TuneRequest:
@@ -619,7 +636,38 @@ async def scan(request):
     iface = body.get("interface") if isinstance(body, dict) else None
     if not isinstance(iface, str) or not iface:
         raise BadRequest("interface is required")
-    return _json(await _call(request, _svc(request).scan, iface))
+    power = body.get("power_outputs")
+    if power is None:
+        return _json(await _call(request, _svc(request).scan, iface))
+    if not isinstance(power, list):
+        raise BadRequest("power_outputs must be a list of {position, bit}")
+    # Like connect, switching on drive power moves nothing: the drives come
+    # up switched off. No at-the-machine tick needed (io/set needs one).
+    return _json(await _call(request, _svc(request).scan, iface, power))
+
+
+async def io_list(request):
+    fn = getattr(_svc(request), "io_list", None)
+    if fn is None:
+        raise BadRequest("this server has no bus")
+    return _json(await _call(request, fn))
+
+
+async def io_set(request):
+    body = await _body(request)
+    if not isinstance(body, dict):
+        raise BadRequest("body must be an object")
+    _require_at_machine(body)
+    fn = getattr(_svc(request), "io_set", None)
+    if fn is None:
+        raise BadRequest("this server has no bus")
+    position = _num(body.get("position"), "position", integer=True)
+    bit = _num(body.get("bit"), "bit", integer=True)
+    on = body.get("on")
+    if not isinstance(on, bool):
+        raise BadRequest("on must be true or false")
+    await _call(request, fn, position, bit, on)
+    return _json({"ok": True})
 
 
 async def connect(request):
@@ -1447,6 +1495,8 @@ def create_app(
     r = app.router
     r.add_get("/api/interfaces", interfaces)
     r.add_post("/api/scan", scan)
+    r.add_get("/api/io", io_list)
+    r.add_post("/api/io/set", io_set)
     r.add_post("/api/connect", connect)
     r.add_post("/api/disconnect", disconnect)
     r.add_get("/api/status", status)

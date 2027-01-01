@@ -40,7 +40,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -107,7 +107,7 @@ _ERROR_CLASS = {
 # C structs (must match core/include/djr_a6_autotune_rt.h; checked with rd_sizeof)
 # --------------------------------------------------------------------------
 
-RD_ABI_VERSION = 4
+RD_ABI_VERSION = 5
 STOP_USER = 1  # rd_stop_code: rd_stop_all / rd_quick_stop
 STOP_DRIVE_DISABLED = 8  # rd_stop_code: a drive left operation enabled, or one side of a gang came up alone
 STOP_OBSTRUCTION = 10  # rd_stop_code: the axis stopped moving while the command went on
@@ -119,6 +119,8 @@ RD_MAX_PDO_ENTRIES = 24
 RD_MAX_LIMIT_INPUTS = 8
 RD_MAX_STARTUP_SDO_BYTES = 32
 RD_NAME_LEN = 128
+RD_MAX_IO = 32
+RD_MAX_POWER_OUTPUTS = 8
 RD_REASON_LEN = 160
 
 _ROLES = {
@@ -157,6 +159,23 @@ class _LimitInput(C.Structure):
     _fields_ = [("bit", C.c_uint8), ("active_high", C.c_uint8), ("side", C.c_uint8), ("source", C.c_uint8)]
 
 
+class _IoBit(C.Structure):
+    _fields_ = [("position", C.c_int32), ("bit", C.c_int32)]
+
+
+class _IoStatus(C.Structure):
+    _fields_ = [
+        ("position", C.c_int32),
+        ("out_bits", C.c_int32),
+        ("in_bits", C.c_int32),
+        ("outputs", C.c_uint32),
+        ("inputs", C.c_uint32),
+        ("power_mask", C.c_uint32),
+        ("brake_mask", C.c_uint32),
+        ("user_mask", C.c_uint32),
+    ]
+
+
 class _SlaveConfig(C.Structure):
     _fields_ = [
         ("position", C.c_int32),
@@ -176,6 +195,10 @@ class _SlaveConfig(C.Structure):
         ("max_step_counts", C.c_double),
         ("ferr_trip_counts", C.c_double),
         ("stop_decel_counts_s2", C.c_double),
+        ("brake_enable", C.c_int32),
+        ("brake_output", _IoBit),
+        ("brake_release_ms", C.c_int32),
+        ("brake_engage_ms", C.c_int32),
     ]
 
 
@@ -197,6 +220,10 @@ class _OpenOptions(C.Structure):
         ("sim_fast", C.c_int32),
         ("limit_debounce_us", C.c_int32),
         ("no_enable", C.c_int32),
+        ("n_power_outputs", C.c_int32),
+        ("power_outputs", _IoBit * RD_MAX_POWER_OUTPUTS),
+        ("power_wait_ms", C.c_int32),
+        ("power_settle_ms", C.c_int32),
         ("reserved", C.c_int32 * 6),
     ]
 
@@ -220,6 +247,10 @@ class _SlaveInfo(C.Structure):
         ("has_dc", C.c_int32),
         ("al_state", C.c_int32),
         ("name", C.c_char * 64),
+        ("has_coe", C.c_int32),
+        ("device_type", C.c_uint32),
+        ("out_bits", C.c_int32),
+        ("in_bits", C.c_int32),
     ]
 
 
@@ -239,6 +270,8 @@ class _AxisSnapshot(C.Structure):
         ("pos_counts", C.c_int32),
         ("torque_raw", C.c_int32),
         ("ferr_counts", C.c_int32),
+        ("brake_released", C.c_int32),
+        ("axis_reserved", C.c_int32),
         ("cmd_counts", C.c_double),
         ("vel_counts_s", C.c_double),
         ("last_error", C.c_char * RD_REASON_LEN),
@@ -276,6 +309,9 @@ class _BusSnapshot(C.Structure):
         ("stop_reason", C.c_char * RD_REASON_LEN),
         ("rt_note", C.c_char * RD_REASON_LEN),
         ("axes", _AxisSnapshot * RD_MAX_SLAVES),
+        ("n_io", C.c_int32),
+        ("io_reserved", C.c_int32),
+        ("io", _IoStatus * RD_MAX_IO),
     ]
 
 
@@ -319,6 +355,7 @@ _SIZE_CHECK = (
     (6, _SlaveInfo),
     (7, _StartupSdo),
     (8, _LimitInput),
+    (10, _IoStatus),
 )
 
 RD_PLAY_DONE = 2
@@ -370,6 +407,9 @@ def _declare(lib: C.CDLL) -> None:
         "rd_master_conflict": (C.c_int, [C.c_char_p, C.c_char_p, C.c_int]),
         "rd_default_options": (None, [C.POINTER(_OpenOptions)]),
         "rd_open": (p, [C.c_char_p, C.POINTER(_SlaveConfig), C.c_int, C.POINTER(_OpenOptions)]),
+        "rd_scan_powered": (C.c_int, [C.c_char_p, C.POINTER(_OpenOptions), C.POINTER(_SlaveInfo), C.c_int]),
+        "rd_io_list": (C.c_int, [p, C.POINTER(_IoStatus), C.c_int]),
+        "rd_io_set": (C.c_int, [p, C.c_int, C.c_int, C.c_int]),
         "rd_close": (None, [p]),
         "rd_snapshot": (C.c_int, [p, C.POINTER(_BusSnapshot)]),
         "rd_heartbeat": (C.c_int, [p]),
@@ -624,10 +664,32 @@ class RtBus:
         if conflict:
             raise MotionRefused(conflict, RD_ERR_REFUSED)
 
-    def scan(self, ifname: str) -> List[SlaveInfo]:
+    @staticmethod
+    def _power_struct(opt: "_OpenOptions", power_outputs: Sequence[Tuple[int, int]]) -> None:
+        outs = [(int(p), int(b)) for p, b in power_outputs]
+        if len(outs) > RD_MAX_POWER_OUTPUTS:
+            raise ValueError(f"at most {RD_MAX_POWER_OUTPUTS} drive power outputs")
+        opt.n_power_outputs = len(outs)
+        for k, (pos, bit) in enumerate(outs):
+            opt.power_outputs[k].position = pos
+            opt.power_outputs[k].bit = bit
+
+    def scan(self, ifname: str, power_outputs: Sequence[Tuple[int, int]] = ()) -> List[SlaveInfo]:
+        """Slaves in bus order. With ``power_outputs`` ((module position, bit),
+        ...) those outputs are switched on first and the scan waits for the
+        drives they power; they are off again when it returns."""
         self._refuse_other_master(ifname)
         buf = (_SlaveInfo * 200)()
-        n = self._lib.rd_scan(ifname.encode(), buf, 200)
+        if power_outputs:
+            opt = _OpenOptions()
+            self._lib.rd_default_options(C.byref(opt))
+            self._power_struct(opt, power_outputs)
+            for key in ("power_wait_ms", "power_settle_ms"):
+                if key in self._open_kwargs:
+                    setattr(opt, key, self._open_kwargs[key])
+            n = self._lib.rd_scan_powered(ifname.encode(), C.byref(opt), buf, 200)
+        else:
+            n = self._lib.rd_scan(ifname.encode(), buf, 200)
         if n < 0:
             raise self._error(n)
         return [
@@ -640,6 +702,10 @@ class RtBus:
                 serial=buf[i].serial,
                 has_dc=bool(buf[i].has_dc),
                 state=_AL_STATES.get(buf[i].al_state & 0x0F, "?"),
+                has_coe=bool(buf[i].has_coe),
+                device_type=int(buf[i].device_type),
+                out_bits=int(buf[i].out_bits),
+                in_bits=int(buf[i].in_bits),
             )
             for i in range(n)
         ]
@@ -683,7 +749,13 @@ class RtBus:
                 arr[k].source = int(source) + 1
         return arr
 
-    def open(self, ifname: str, slaves: Sequence[SlaveConfig], cycle_us: int = 1000) -> None:
+    def open(
+        self,
+        ifname: str,
+        slaves: Sequence[SlaveConfig],
+        cycle_us: int = 1000,
+        power_outputs: Sequence[Tuple[int, int]] = (),
+    ) -> None:
         if self._handle is not None:
             raise RtBusError("the bus is already open: close() first", RD_ERR_STATE)
         if not slaves:
@@ -724,6 +796,13 @@ class RtBus:
             c.max_step_counts = float(sc.max_step_counts)
             c.ferr_trip_counts = float(sc.ferr_trip_counts)
             c.stop_decel_counts_s2 = float(getattr(sc, "stop_decel_counts_s2", 0.0) or 0.0)
+            brake = getattr(sc, "brake_output", None)
+            if brake is not None:
+                c.brake_enable = 1
+                c.brake_output.position = int(brake[0])
+                c.brake_output.bit = int(brake[1])
+                c.brake_release_ms = int(getattr(sc, "brake_release_ms", 0) or 0)
+                c.brake_engage_ms = int(getattr(sc, "brake_engage_ms", 0) or 0)
         opt = _OpenOptions()
         self._lib.rd_default_options(C.byref(opt))
         opt.cycle_us = int(cycle_us)
@@ -731,6 +810,7 @@ class RtBus:
             if not hasattr(opt, key):
                 raise ValueError(f"unknown core option {key!r}")
             setattr(opt, key, value)
+        self._power_struct(opt, power_outputs)
         handle = self._lib.rd_open(ifname.encode(), cfgs, len(slaves), C.byref(opt))
         del keep
         if not handle:
@@ -855,10 +935,39 @@ class RtBus:
                     "limit_neg": bool(s.axes[i].limit_neg),
                     "limit_pos": bool(s.axes[i].limit_pos),
                     "modes_display": s.axes[i].modes_display,
+                    "brake_released": bool(s.axes[i].brake_released),
                 }
                 for i in range(s.n_axes)
             },
+            "io": [self._io_dict(s.io[i]) for i in range(min(s.n_io, RD_MAX_IO))],
         }
+
+    @staticmethod
+    def _io_dict(st: "_IoStatus") -> Dict[str, object]:
+        return {
+            "position": st.position,
+            "out_bits": st.out_bits,
+            "in_bits": st.in_bits,
+            "outputs": st.outputs,
+            "inputs": st.inputs,
+            "power_mask": st.power_mask,
+            "brake_mask": st.brake_mask,
+            "user_mask": st.user_mask,
+        }
+
+    def io_list(self) -> List[Dict[str, object]]:
+        """I/O modules on the open bus (couplers, terminals): sizes and bits."""
+        with self._use() as h:
+            buf = (_IoStatus * RD_MAX_IO)()
+            n = self._lib.rd_io_list(h, buf, RD_MAX_IO)
+            if n < 0:
+                raise self._error(n)
+            return [self._io_dict(buf[i]) for i in range(n)]
+
+    def io_set(self, position: int, bit: int, value: bool) -> None:
+        """Switch one output of an I/O module (not a power or brake output)."""
+        with self._use() as h:
+            self._check(self._lib.rd_io_set(h, int(position), int(bit), 1 if value else 0))
 
     def heartbeat(self) -> None:
         with self._use() as h:
@@ -1476,18 +1585,27 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
                 print(
                     f"  slave {sl.position}: {sl.name}  vendor 0x{sl.vendor_id:08X} product 0x{sl.product_code:08X} "
                     f"rev 0x{sl.revision:08X} serial {sl.serial}  DC {'yes' if sl.has_dc else 'no'}  {sl.state}"
+                    + ("" if sl.is_drive else "  (not a drive)")
                 )
             if not found:
                 print("  no slaves answered (cable, drive power, right port?)")
             return 0 if found else 1
         from ..drives import registry  # the drive profiles know each drive's PDO mapping
 
-        wanted = [int(x) for x in args.slaves.split(",") if x.strip()] if args.slaves else [sl.position for sl in found]
+        # Couplers and I/O terminals stay on the bus untouched (issue #31).
+        wanted = (
+            [int(x) for x in args.slaves.split(",") if x.strip()]
+            if args.slaves
+            else [sl.position for sl in found if sl.is_drive]
+        )
         configs = []
         for sl in found:
             if sl.position not in wanted:
                 continue
             profile = registry.match_slave(sl)
+            if profile is None:
+                print(f"slave {sl.position} ({sl.name}) is not a drive: left out")
+                continue
             configs.append(
                 SlaveConfig(
                     position=sl.position,
