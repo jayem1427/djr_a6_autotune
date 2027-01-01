@@ -55,12 +55,15 @@ def _clear_ambient() -> None:
     _clear_inheritable()
 
 
-# Commands that only talk to the running app over HTTP (cli_client.py, the MCP
-# server) need no capability at all. They drop every one before any of their
-# code runs, so the MCP SDK (which may come from the user's own folder, see
-# ``mcp --install-sdk``) never runs with one.
-CLIENT_COMMANDS = {"status", "watch", "runs", "params", "backups", "preview", "marks", "limits",
-                   "propose", "proposal", "stop", "mcp"}
+# Only these commands keep the four capabilities: the app itself and the
+# commands that open the EtherCAT port. Everything else (the CLI client
+# commands, the MCP server, import-linuxcnc, --help, and anything that does
+# not start with one of these words, such as "-- mcp") drops every capability
+# before any of its code runs, so the MCP SDK (which may come from the user's
+# own folder, see ``mcp --install-sdk``) never runs with one. An allow-list,
+# not a block-list: argparse reads "djr_a6_autotune -- mcp" as the mcp command.
+# cli.main() drops them again after parsing, for the same reason.
+PRIVILEGED_COMMANDS = {"serve", "scan", "interfaces", "bus", "tune", "check"}
 
 
 def _drop_all() -> None:
@@ -74,7 +77,7 @@ def _drop_all() -> None:
 
 
 _clear_ambient()
-if len(sys.argv) > 1 and sys.argv[1] in CLIENT_COMMANDS:
+if len(sys.argv) > 1 and sys.argv[1] not in PRIVILEGED_COMMANDS:
     _drop_all()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 

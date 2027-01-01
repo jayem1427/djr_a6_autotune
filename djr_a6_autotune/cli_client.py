@@ -42,10 +42,43 @@ COMMANDS = ("status", "watch", "runs", "params", "backups", "preview", "marks", 
 # --------------------------------------------------------------------------
 
 
+def port_number(text: str) -> int:
+    """argparse type for --port: 1-65535. http.client wraps a larger number
+    (70000 went to port 4464), so it is refused here."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a port number: {text!r}") from None
+    if not 1 <= value <= 65535:
+        raise argparse.ArgumentTypeError(f"port must be 1-65535, not {value}")
+    return value
+
+
+def step_number(text: str) -> int:
+    """argparse type for a step: a whole number, 1 or more."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a step number: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"step must be 1 or more, not {value}")
+    return value
+
+
+def positive(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be 1 or more, not {value}")
+    return value
+
+
 def add_commands(sub: Any) -> None:
     """Add the client commands to the main parser's subparsers."""
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"the port the app listens on (default {DEFAULT_PORT})")
+    common.add_argument("--port", type=port_number, default=DEFAULT_PORT, help=f"the port the app listens on (default {DEFAULT_PORT})")
     common.add_argument("--json", action="store_true", help="print JSON for programs instead of text")
     kw = {"parents": [common]}
 
@@ -57,13 +90,13 @@ def add_commands(sub: Any) -> None:
     runs = sub.add_parser("runs", help="app: past runs").add_subparsers(dest="action", required=True, metavar="list|show|step")
     p = runs.add_parser("list", help="past runs, newest first", **kw)
     p.add_argument("--axis", help="only runs that tuned this axis")
-    p.add_argument("--limit", type=int, default=20, help="most runs to show (default 20, max 100)")
+    p.add_argument("--limit", type=positive, default=20, help="most runs to show (default 20, max 100)")
     p = runs.add_parser("show", help="one run: result and steps", **kw)
     p.add_argument("run")
     p = runs.add_parser("step", help="one step of a run: metrics, spectrum peaks, trace", **kw)
     p.add_argument("run")
     p.add_argument("axis")
-    p.add_argument("step", type=int)
+    p.add_argument("step", type=step_number)
     p.add_argument("--trace", action="store_true", help="print the trace (at most 200 points)")
 
     p = sub.add_parser("params", help="app: parameters on the drive now", **kw)
@@ -74,7 +107,7 @@ def add_commands(sub: Any) -> None:
     p.add_argument("axis")
     p.add_argument("--backup", default="", metavar="ID")
     p.add_argument("--run", default="", metavar="RUN")
-    p.add_argument("--step", type=int, default=None, metavar="N")
+    p.add_argument("--step", type=step_number, default=None, metavar="N")
 
     marks = sub.add_parser("marks", help="app: marks on the steps of a run").add_subparsers(dest="action", required=True, metavar="list|add|rm")
     p = marks.add_parser("list", help="marks on a run", **kw)
@@ -82,14 +115,14 @@ def add_commands(sub: Any) -> None:
     p = marks.add_parser("add", help="mark a step of a finished run", **kw)
     p.add_argument("run")
     p.add_argument("axis")
-    p.add_argument("step", type=int)
+    p.add_argument("step", type=step_number)
     p.add_argument("--kind", choices=KINDS, default="ringing")
     p.add_argument("--severity", choices=SEVERITIES, default="slight")
     p.add_argument("--note", default="")
     p = marks.add_parser("rm", help="remove the mark on a step", **kw)
     p.add_argument("run")
     p.add_argument("axis")
-    p.add_argument("step", type=int)
+    p.add_argument("step", type=step_number)
 
     p = sub.add_parser("limits", help="app: re-tune limits from the marks on a run", **kw)
     p.add_argument("run")

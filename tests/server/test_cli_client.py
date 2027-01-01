@@ -207,12 +207,57 @@ def test_watch_without_the_app_is_exit_3(capsys):
     assert "not answering" in capsys.readouterr().err
 
 
-def test_the_launcher_drops_capabilities_for_every_client_command():
+def test_the_launcher_keeps_capabilities_only_for_an_allow_list():
+    """An allow-list, the same in launch.py and cli.py: "-- mcp" (argparse
+    reads it as mcp) and every client command run with no capability."""
     import ast
     import os
 
     launch = os.path.join(os.path.dirname(__file__), "..", "..", "packaging", "deb", "launch.py")
     tree = ast.parse(open(launch, encoding="utf-8").read())
     found = next(ast.literal_eval(n.value) for n in ast.walk(tree)
-                 if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "CLIENT_COMMANDS")
-    assert found == set(cli_client.COMMANDS) | {"mcp"}
+                 if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "PRIVILEGED_COMMANDS")
+    assert found == {"serve", "scan", "interfaces", "bus", "tune", "check"}
+    assert cli.PRIVILEGED_COMMANDS == found | {None}
+    assert not found & (set(cli_client.COMMANDS) | {"mcp", "import-linuxcnc"})
+    assert "not in PRIVILEGED_COMMANDS" in open(launch, encoding="utf-8").read()
+
+
+def test_dash_dash_mcp_is_the_mcp_command_and_drops_capabilities(monkeypatch):
+    """Python 3.13's argparse reads "-- mcp" as the mcp command (3.12 refuses
+    it); either way it never runs with a capability."""
+    dropped = []
+    monkeypatch.setattr(cli, "drop_capabilities", lambda: dropped.append(True))
+    try:
+        args = cli._parser().parse_args(["--", "mcp", "--config"])
+    except SystemExit:
+        args = None
+    if args is not None:
+        assert args.command == "mcp"
+        assert cli.main(["--", "mcp", "--config"]) == 0
+        assert dropped == [True]
+        dropped.clear()
+    assert cli.main(["status", "--port", "1"]) == 3
+    assert dropped == [True]
+
+
+def test_port_out_of_range_is_a_usage_error(capsys):
+    import pytest as _pytest
+
+    for bad in ("70000", "0", "-1", "x"):
+        with _pytest.raises(SystemExit) as exc:
+            cli.main(["stop", "--port", bad])
+        assert exc.value.code == 2
+    with _pytest.raises(SystemExit) as exc:
+        cli.main(["mcp", "--port", "70000", "--config"])
+    assert exc.value.code == 2
+
+
+def test_bad_numbers_are_usage_errors():
+    import pytest as _pytest
+
+    for argv in (["runs", "list", "--limit", "0"], ["preview", "X", "--run", "r", "--step", "-1"],
+                 ["marks", "add", "r", "X", "0"], ["runs", "step", "r", "X", "nan"]):
+        with _pytest.raises(SystemExit) as exc:
+            cli.main(argv + ["--port", "1"])
+        assert exc.value.code == 2, argv

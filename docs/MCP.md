@@ -68,13 +68,23 @@ that only talks to the app), so the SDK in your folder never runs with one.
 | `limits_from_feedback` | the limits the marks give, with reasons | none |
 | `preview_gains` | old and new value of each parameter for a backup or a step | none (reads) |
 | `propose_retune`, `propose_restore` | put a proposal on the Tune screen | none until a person starts it in the app |
-| `get_proposal` | `pending`, `accepted` with the new run id, `refused` or `expired` | none |
-| `wait_for_proposal` | returns when the person starts or refuses the proposal, or it expires (`timed_out` after `timeout_s`, 50 s default, 600 s max) | none |
-| `wait_for_run` | returns when a run ends: its result and up to 40 event lines (`timed_out` the same way; call again to keep waiting) | none |
+| `get_proposal` | `pending`, `starting`, `accepted` with the new run id, `refused` or `expired` | none |
+| `wait_for_proposal` | returns when the person starts or refuses the proposal, or it expires (a stop voids it at once; a time-out is seen within 5 s). `timed_out` after `timeout_s`, 50 s default, 600 s max; the proposal it returns is always read at the end, never the copy from the start | none |
+| `wait_for_run` | returns when a run ends: its result and up to 40 event lines (`timed_out` the same way; call again to keep waiting). With no run_id and no run in progress it returns at once with `reason: "no run in progress"` | none |
 | `stop` | the STOP key: ramps the axes down, switches the drives off, latches | **stops motion** |
 
 There is no tool to start a run, arm, jog, write a parameter, restore a backup,
 clear a stop, connect or change the setup.
+
+The waits run on the server's event loop, not on worker threads, and `stop`
+has a thread of its own: open waits never hold up a stop (with 40 waits open
+it answers in well under a second in the test).
+
+What this does not cover: Claude Code or Desktop with a **shell** tool can
+read the app's session token with `curl` and move the machine without any MCP
+tool ([PERMISSIONS.md](PERMISSIONS.md#who-can-move-the-machine)). Do not give
+an assistant on the machine PC shell access while the app is connected to
+real drives, or deny `curl`/`wget` to `127.0.0.1` in its permissions.
 
 `stop` is not an E-stop. A vertical axis stays powered and holding, as with
 the STOP key.

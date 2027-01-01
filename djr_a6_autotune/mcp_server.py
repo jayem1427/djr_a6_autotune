@@ -20,6 +20,7 @@ import os
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, Literal, Optional
 
 from .client import ROUTES, AppClient, AppError, Tools, _segment  # noqa: F401 - ROUTES, _segment re-exported for tests
@@ -51,10 +52,19 @@ def build(client: AppClient) -> Any:
     record = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
 
     tools = Tools(client)
+    stop_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="djr-mcp-stop")
 
     async def use(name: str, *args: Any, **kw: Any) -> Any:
         try:
             return await asyncio.to_thread(getattr(tools, name), *args, **kw)
+        except AppError as exc:
+            raise ToolError(str(exc)) from None
+
+    async def wait(name: str, *args: Any) -> Any:
+        """The waits run on this event loop, not on a worker thread: a thread
+        held for up to 600 s per wait could leave stop waiting for one."""
+        try:
+            return await getattr(tools, name)(*args)
         except AppError as exc:
             raise ToolError(str(exc)) from None
 
@@ -138,17 +148,21 @@ def build(client: AppClient) -> Any:
     @server.tool(annotations=read)
     async def wait_for_run(run_id: str = "", timeout_s: float = 50) -> Dict[str, Any]:
         """Wait until a run ends (run_id, or the run in progress), then return its result and up to 40 event lines. Returns early with timed_out true after timeout_s (max 600); call again to keep waiting. Moves nothing."""
-        return await use("wait_for_run", run_id, timeout_s)
+        return await wait("await_run", run_id, timeout_s)
 
     @server.tool(annotations=read)
     async def wait_for_proposal(proposal_id: str, timeout_s: float = 50) -> Dict[str, Any]:
         """Wait until the person at the machine starts or refuses a proposal, or it expires. Returns the proposal (new_run_id once a re-tune starts; then wait_for_run). timed_out true after timeout_s (max 600)."""
-        return await use("wait_for_proposal", proposal_id, timeout_s)
+        return await wait("await_proposal", proposal_id, timeout_s)
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False))
     async def stop() -> Dict[str, Any]:
         """The app's STOP key: ramps every axis down, switches the drives off and latches. Only the person at the machine can clear it. Not an E-stop."""
-        return await use("stop")
+        # Its own thread: never queued behind other tool calls.
+        try:
+            return await asyncio.get_running_loop().run_in_executor(stop_pool, tools.stop)
+        except AppError as exc:
+            raise ToolError(str(exc)) from None
 
     return server
 
@@ -169,32 +183,67 @@ def _sdk_site(root: str) -> str:
     return os.path.join(root, "lib", f"python{sys.version_info[0]}.{sys.version_info[1]}", "site-packages")
 
 
+SDK_MODULE = "mcp.server.mcpserver"  # only in version 2 of the SDK
+
+
+def _has_sdk_v2() -> bool:
+    try:
+        return importlib.util.find_spec(SDK_MODULE) is not None
+    except (ImportError, ValueError):  # no "mcp" package at all, or a broken one
+        return False
+
+
+def _forget_old_sdk() -> None:
+    """Looking for version 2 imported the system's "mcp" package (an older
+    version, or none): forget it so the import from the venv is fresh."""
+    for name in [m for m in sys.modules if m == "mcp" or m.startswith("mcp.")]:
+        del sys.modules[name]
+
+
 def use_private_sdk() -> bool:
-    """Put the SDK from ``sdk_dir()`` on the path when this Python has none.
-    True when an SDK can be imported afterwards."""
-    if importlib.util.find_spec("mcp") is not None:
+    """Put the SDK from ``sdk_dir()`` on the path when this Python has no
+    version 2 of it. True when version 2 can be imported afterwards.
+
+    The folder is the user's own. That is safe only because this runs without
+    capabilities: the launcher and cli.main() drop them for the mcp command."""
+    if _has_sdk_v2():
         return True
     site = _sdk_site(sdk_dir())
     if not os.path.isdir(site):
         return False
     sys.path.insert(0, site)  # a venv puts its own packages first too
+    _forget_old_sdk()
     importlib.invalidate_caches()
-    return importlib.util.find_spec("mcp") is not None
+    return _has_sdk_v2()
+
+
+def _interpreter() -> str:
+    """The Python binary itself. Under the .deb launcher sys.executable was the
+    launcher (it started the app again, not Python); /proc/self/exe is always
+    the interpreter."""
+    exe = os.path.realpath("/proc/self/exe") if os.path.exists("/proc/self/exe") else ""
+    if exe and os.path.basename(exe).startswith("python"):
+        return exe
+    return getattr(sys, "_base_executable", "") or sys.executable
 
 
 def install_sdk() -> int:
     """Make the venv (it sees this Python's packages) and pip install the SDK into it."""
     root = sdk_dir()
-    print(f"installing the MCP SDK into {root}")
+    python = _interpreter()
+    print(f"installing the MCP SDK into {root} (with {python})")
     try:
-        subprocess.run([sys.executable, "-m", "venv", "--system-site-packages", root], check=True)
-    except subprocess.CalledProcessError:
+        subprocess.run([python, "-m", "venv", "--system-site-packages", root], check=True)
+    except (OSError, subprocess.CalledProcessError):
         print("djr_a6_autotune: could not make a Python venv. On Debian or Ubuntu: sudo apt install python3-venv",
               file=sys.stderr)
         return 1
     pip = [os.path.join(root, "bin", "python"), "-m", "pip", "install", "--disable-pip-version-check", SDK_REQUIREMENT]
     if subprocess.run(pip).returncode != 0:
-        print(f"djr_a6_autotune: pip could not install {SDK_REQUIREMENT}", file=sys.stderr)
+        print(f"djr_a6_autotune: pip could not install {SDK_REQUIREMENT}. By hand:\n"
+              f"  {os.path.join(root, 'bin', 'pip')} install '{SDK_REQUIREMENT}'\n"
+              "Behind a proxy, set it in ~/.config/pip/pip.conf (the .deb launcher passes no proxy variables).",
+              file=sys.stderr)
         return 1
     print("done. Next: djr_a6_autotune mcp --config")
     return 0
@@ -229,7 +278,8 @@ def check(port: int = 8765) -> int:
         print(f"MCP SDK   ok  {where}")
     else:
         ok = False
-        print("MCP SDK   missing  djr_a6_autotune mcp --install-sdk  (or pip install \"djr_a6_autotune[mcp]\")")
+        old = "" if importlib.util.find_spec("mcp") is None else "  (an older version is installed; version 2 is needed)"
+        print(f"MCP SDK   missing  djr_a6_autotune mcp --install-sdk  (or pip install \"djr_a6_autotune[mcp]\"){old}")
     try:
         st = Tools(AppClient(port, client="mcp")).status()
         bus = ("connected, simulated" if st["simulated"] else "connected, real drives") if st["connected"] else "not connected"

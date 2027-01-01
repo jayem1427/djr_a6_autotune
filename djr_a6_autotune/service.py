@@ -2575,7 +2575,7 @@ class AutotuneService:
 
     def _backup_data(self, axis: str, backup_id: str) -> Dict[str, Any]:
         self._axis(axis)
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", backup_id or ""):
+        if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", backup_id or ""):
             raise BadRequest("bad backup id")
         try:
             with open(os.path.join(self._backup_dir(axis), backup_id + ".json"), "r", encoding="utf-8") as fh:
@@ -2897,7 +2897,7 @@ class AutotuneService:
         setup, rt, bus = self._require(axis)
         if _backup:
             self._no_readout()
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", backup_id or ""):
+        if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", backup_id or ""):
             raise BadRequest("bad backup id")
         path = os.path.join(self._backup_dir(axis), backup_id + ".json")
         try:
@@ -3320,7 +3320,7 @@ class AutotuneService:
                 )
             self._check_tunable(req)
             if req.parent_run:
-                if not isinstance(req.parent_run, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", req.parent_run):
+                if not isinstance(req.parent_run, str) or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", req.parent_run):
                     raise BadRequest("bad parent run id")
                 if not os.path.isfile(os.path.join(self.paths.runs_dir, req.parent_run, "run.json")):
                     raise NotFound(f"no run {req.parent_run!r}")
@@ -3373,7 +3373,7 @@ class AutotuneService:
 
     def check_retune(self, req: TuneRequest) -> None:
         """Refuse a re-tune that loosens anything. Starts nothing (proposals)."""
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", str(req.parent_run or "")):
+        if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", str(req.parent_run or "")):
             raise BadRequest("bad parent run id")
         self._check_retune_tightens(req)
 
@@ -4033,7 +4033,7 @@ class AutotuneService:
         return {**result, "run_id": run_id, "axis": axis, "which": which, "source_backup": backup}
 
     def _run_record(self, run_id: str) -> Dict[str, Any]:
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id or ""):
+        if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", run_id or ""):
             raise BadRequest("bad run id")
         try:
             with open(os.path.join(self.paths.runs_dir, run_id, "run.json"), "r", encoding="utf-8") as fh:
@@ -4042,7 +4042,7 @@ class AutotuneService:
             raise NotFound(f"no run {run_id!r}") from None
 
     def get_run(self, run_id: str) -> Dict[str, Any]:
-        if not re.fullmatch(r"[A-Za-z0-9._-]+", run_id or ""):
+        if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", run_id or ""):
             raise BadRequest("bad run id")
         run_dir = os.path.join(self.paths.runs_dir, run_id)
         try:
@@ -4131,7 +4131,12 @@ class AutotuneService:
         except feedback.FeedbackError as exc:
             raise BadRequest(str(exc)) from None
         with self._lock:
-            marks = feedback.put_mark(feedback.load_marks(run["files"]["dir"]), clean)
+            before = feedback.load_marks(run["files"]["dir"])
+            try:
+                feedback.check_owner(before, clean["axis"], clean["step"], source)
+            except feedback.FeedbackError as exc:
+                raise ServiceError(str(exc)) from None
+            marks = feedback.put_mark(before, clean)
             feedback.save_marks(run["files"]["dir"], marks)
         self._log(
             "info",
@@ -4163,10 +4168,16 @@ class AutotuneService:
         run = self.get_run(run_id)
         with self._lock:
             before = feedback.load_marks(run["files"]["dir"])
+            try:
+                feedback.check_owner(before, axis, int(step), source)
+            except feedback.FeedbackError as exc:
+                raise ServiceError(str(exc)) from None
             marks = feedback.drop_mark(before, axis, int(step))
             if len(marks) == len(before):
                 raise NotFound(f"run {run_id} has no mark on axis {axis} step {step}")
             feedback.save_marks(run["files"]["dir"], marks)
+        self._log("info", line(axis, f"step {step} mark removed",
+                               f"via {source.upper()}" if source in ("cli", "mcp") else "", f"run {run_id}"))
         return marks
 
     def feedback_limits(self, run_id: str, axis: Optional[str] = None) -> Dict[str, Any]:

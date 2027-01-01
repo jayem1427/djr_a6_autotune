@@ -1515,6 +1515,7 @@ class DemoService:
         clean = feedback.clean_mark(self.get_run(run_id), mark, source)
         with self._lock:
             run = self._stored_run(run_id)
+            feedback.check_owner(run.get("feedback") or [], clean["axis"], clean["step"], source)
             if live and clean["kind"] != "fine":
                 marks = feedback.put_mark(run.get("feedback") or [], clean)
                 found = feedback.limits_from_feedback(run, marks, clean["axis"])
@@ -1532,6 +1533,7 @@ class DemoService:
         self.get_run(run_id)
         with self._lock:
             run = self._stored_run(run_id)
+            feedback.check_owner(run.get("feedback") or [], axis, int(step), source)
             marks = feedback.drop_mark(run.get("feedback") or [], axis, int(step))
             if len(marks) == len(run.get("feedback") or []):
                 raise KeyError(f"Run {run_id} has no mark on axis {axis} step {step}")

@@ -8,7 +8,9 @@
 #   1. a group member's app process has the four capabilities
 #   2. a process the app starts has none (the ambient set is cleared)
 #   3. someone outside the group gets none
-#   4. code injected through the environment, the working folder or the
+#   4. only serve/scan/interfaces/bus/tune/check keep them: client commands,
+#      mcp, "-- mcp" and anything else run with none
+#   5. code injected through the environment, the working folder or the
 #      arguments does not run, and unsafe variables do not reach the app
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "run as root (sudo)"; exit 2; }
@@ -87,6 +89,17 @@ check "python runs isolated" "$out" "isolated=1" "cwd_in_path=0"
 out=$(as "$outsider" "$dir/launch")
 check "outsider gets no capability" "$out" "eff=0 " "state=not-member" "child_eff=0 "
 
+# which commands keep the capabilities: an allow-list, so "-- mcp" (argparse
+# reads it as the mcp command) and other spellings drop them too
+for cmd in serve scan interfaces bus tune check; do
+  out=$(as "$member" "$dir/launch $cmd")
+  check "$cmd keeps the four capabilities" "$out" "eff=$want "
+done
+for cmd in mcp "-- mcp" "-- status" status stop propose watch import-linuxcnc --help "--version" "mc" "MCP"; do
+  out=$(as "$member" "$dir/launch $cmd")
+  check "'$cmd' runs with no capability" "$out" "eff=0 " "child_eff=0 "
+done
+
 # injection: a hostile folder as cwd and in every variable Python or the loader reads
 mkdir -p "/tmp/$tag"
 for name in json sitecustomize usercustomize start subprocess; do
@@ -96,7 +109,7 @@ chmod -R 777 "/tmp/$tag"
 out=$(as "$member" "cd /tmp/$tag && PYTHONPATH=/tmp/$tag PYTHONSTARTUP=/tmp/$tag/start.py PYTHONHOME=/tmp/$tag \
   PYTHONINSPECT=1 LD_PRELOAD=/tmp/$tag/x.so LD_LIBRARY_PATH=/tmp/$tag GTK_MODULES=evil QT_PLUGIN_PATH=/tmp/$tag \
   DJR_A6_AUTOTUNE_RT_LIB=/tmp/$tag/x.so $dir/launch -c 'import os' -m json </dev/null")
-check "unsafe variables do not reach the app" "$out" "leaked=- " "eff=$want "
+check "unsafe variables do not reach the app" "$out" "leaked=- " "eff=0 "
 check "arguments stay arguments" "$out" "args=-c import os -m json"
 if [ -n "$(find "/tmp/$tag" -name 'PWNED*' -print -quit)" ]; then echo "FAIL injected code ran: $(ls "/tmp/$tag")"; fail=1; else echo "ok   no injected code ran"; fi
 

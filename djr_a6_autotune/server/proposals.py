@@ -139,6 +139,9 @@ class ProposalDesk:
             if self._pending() is not None:
                 raise RuntimeError("a proposal is already pending: it must be started, refused or expire first")
             self._ready()
+            if isinstance(self._service.status().get("apply"), dict):
+                # Accepting would be refused until then: not offered at all.
+                raise RuntimeError("a finished run waits for Apply changes in the app: answer that first")
             stops, setup = self._stops, self._setup_key()
             made = self._retune(axis, body, source) if kind == "retune" else self._restore(axis, body)
             p = {
@@ -287,6 +290,15 @@ class ProposalDesk:
     def _stale(self, p: Dict[str, Any]) -> str:
         if self._gains(p["axis"]) != p["_gains"]:
             return "the gains on the drive changed since it was made"
+        if p["kind"] == "restore":
+            # The person read these values. If the backup file changed since
+            # (the drive did not: checked above), they would write others.
+            try:
+                now = self._service.preview_gains(p["axis"], p["backup_id"])
+            except Exception as exc:  # noqa: BLE001 - gone or unreadable: not what was read
+                return f"the backup cannot be read now: {exc.__class__.__name__}"
+            if now != p["changes"]:
+                return "the backup changed since it was made"
         if p["kind"] == "retune" and self._service.feedback_limits(p["run_id"], p["axis"])["options"] != p["_marks"]:
             return "the marks changed since it was made"
         return ""

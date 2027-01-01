@@ -208,6 +208,19 @@ def put_mark(marks: List[Dict[str, Any]], mark: Dict[str, Any]) -> List[Dict[str
     return out
 
 
+def check_owner(marks: List[Dict[str, Any]], axis: str, step: int, source: str) -> None:
+    """A mark made in the app (source "ui") is changed or removed only in the
+    app. Without this, a request with no token (the CLI, MCP, any local
+    program) could delete or overwrite the person's "rang" mark, which loosens
+    the limits the next run gets. A mark with no source predates the field and
+    counts as the app's."""
+    if source == "ui":
+        return
+    for m in marks:
+        if m.get("axis") == axis and m.get("step") == step and (m.get("source") or "ui") == "ui":
+            raise FeedbackError(f"axis {axis} step {step} was marked in the app; change or remove that mark in the app")
+
+
 def drop_mark(marks: List[Dict[str, Any]], axis: str, step: int) -> List[Dict[str, Any]]:
     return [m for m in marks if not (m.get("axis") == axis and m.get("step") == step)]
 

@@ -491,6 +491,13 @@ def allowed_hosts_for(bound_host: str, extra: Optional[Sequence[str]] = None) ->
     return {h for h in out if h}
 
 
+def _same_origin(origin: str, host: str) -> bool:
+    """Origin is http:// or https:// and exactly this Host. The scheme counts:
+    "evil://localhost:8765" and "null" are another origin."""
+    scheme, sep, rest = origin.partition("://")
+    return bool(sep) and scheme.lower() in ("http", "https") and rest.lower() == host.lower()
+
+
 def _make_guard(bound_host: str, allowed_hosts: Optional[Sequence[str]] = None):
     """This server moves machines. Refuse requests another web page could forge:
     a Host header that is not ours (DNS rebinding) and cross-origin writes or
@@ -504,10 +511,8 @@ def _make_guard(bound_host: str, allowed_hosts: Optional[Sequence[str]] = None):
             return _error("Unexpected Host header", 403)
         origin = request.headers.get("Origin")
         is_ws = request.path == "/ws"
-        if origin and (is_ws or request.method not in ("GET", "HEAD", "OPTIONS")):
-            if origin.split("://", 1)[-1].lower() != host.lower():
-                return _error("Cross-origin request refused", 403)
-        if request.path == "/api/session" and origin and origin.split("://", 1)[-1].lower() != host.lower():
+        checked = is_ws or request.path == "/api/session" or request.method not in ("GET", "HEAD", "OPTIONS")
+        if origin is not None and checked and not _same_origin(origin, host):
             return _error("Cross-origin request refused", 403)
         if request.path.startswith("/api/") and request.method in ("POST", "PUT") and request.can_read_body:
             if request.content_type != "application/json":
@@ -550,7 +555,12 @@ async def _errors(request: web.Request, handler):
         return _error(str(exc) or "Bad request", 400)
     except NotImplementedError as exc:
         return _error(str(exc) or "Not supported by this service", 501)
-    except (RuntimeError, PermissionError, OSError) as exc:
+    except OSError as exc:
+        if getattr(exc, "filename", None):  # a file error: the reason, not this PC's paths
+            log.info("%s %s: %s", request.method, request.path, exc)
+            return _error(exc.strerror or exc.__class__.__name__, 409)
+        return _error(str(exc) or exc.__class__.__name__, 409)
+    except (RuntimeError, PermissionError) as exc:
         # The service refused: not connected, stop latched, busy, bus error.
         return _error(str(exc) or exc.__class__.__name__, 409)
     except asyncio.CancelledError:

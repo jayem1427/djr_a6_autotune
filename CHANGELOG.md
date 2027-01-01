@@ -54,7 +54,47 @@ Tested in the simulator only (including the real `serve --sim` process).
   user's own folder, for the .deb.
 - History says "Source: CLI proposal" for a run started from a CLI proposal.
 
+### Security (review of the CLI and MCP, 2027-01-01)
+
+An independent review and pen test of the CLI, the MCP server and the HTTP
+guard (simulator, the built .deb in Ubuntu 24.04 containers, the launcher with
+real file capabilities). The CLI/MCP tools could not reach motion, arming,
+jogging, writes, restores or accepting a proposal. Fixed:
+
+- **Launcher kept its capabilities for `djr_a6_autotune -- mcp`** (critical
+  for a group member on Python 3.13, e.g. Debian 13): argparse reads `--
+  mcp` as `mcp`, and the launcher only dropped capabilities when the first
+  word was a client command, so the MCP SDK from the user's own folder could
+  run with cap_net_raw/cap_net_admin. The launcher now keeps them only for
+  `serve`, `scan`, `interfaces`, `bus`, `tune` and `check` (an allow-list),
+  and `cli.main()` drops them again after parsing. `test-launcher.sh` checks it.
+- **A request with no token could delete or overwrite a mark made in the
+  app**, loosening the next run's limits, with no log line. Marks made in the
+  app are now changed only in the app; removals are logged.
+- **A restore proposal did not pin the backup**: it now expires if the backup
+  file changes after the person read it.
+- **No proposal while Apply changes? is open** (accepting it was refused anyway).
+- **Origin check ignored the scheme** (`evil://localhost:8765` passed; not
+  reachable from a browser). Now only `http`/`https` and this host.
+- File errors no longer show paths of this PC; run and backup ids may not
+  start with a dot.
+
 ### Fixed
+
+- **`mcp --install-sdk` never worked from the .deb**: the launcher set
+  `argv[0]` to `djr_a6_autotune`, so `sys.executable` was the launcher and
+  `-m venv` started the app again (the message then blamed python3-venv). The
+  launcher now passes the interpreter's path and the install uses the real
+  interpreter. Checked end to end in an Ubuntu 24.04 container.
+- **MCP `stop` could wait behind open waits**: each `wait_for_*` held a
+  worker thread for up to 600 s; with enough open, `stop` queued (13.6 s
+  measured). Waits now run on the event loop and `stop` has its own thread.
+- `wait_for_proposal` returned the proposal as it was when the wait began
+  after a time-out, and did not notice a stop or expiry until the time-out.
+- `mcp --check` said "ok" for an MCP SDK version 1 that the server cannot use.
+- `--port 70000` went to port 4464 (now a usage error, exit 2); a busy app
+  was called "not running" (exit 3, now 1); an error page counted as another
+  program; a NaN wait became 1 s; `--limit 0` and negative steps are usage errors.
 
 - **Putting gains back with a stop latched** (issue #27). On the mill the old
   values reached Z but the app called it "write-back failed" (the drive could

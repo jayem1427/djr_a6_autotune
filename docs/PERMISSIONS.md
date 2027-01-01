@@ -25,6 +25,13 @@ rights, so you can judge it:
   dropped. `-I` makes Python ignore the working folder and the user's own
   packages. Arguments come after the script name, so none is read as a Python
   option.
+- Only `serve` (or no command), `scan`, `interfaces`, `bus`, `tune` and
+  `check` keep the capabilities. Every other command (the CLI client
+  commands, `mcp`, `import-linuxcnc`, and any other spelling, such as
+  `-- mcp`) drops them all before its code runs, so the MCP SDK from your own
+  folder never runs with one. This is an allow-list: until 2027-01-01 it was a
+  list of client commands, and `djr_a6_autotune -- mcp` (which Python 3.13's
+  argparse reads as `mcp`) kept all four.
 - The app's first act is to stop passing the capabilities on. A browser, the
   web view's helper processes and `sudo` for the bus helper start with none.
 - Another program of yours cannot attach a debugger to the running app: the
@@ -37,8 +44,10 @@ rights, so you can judge it:
   sudoers rule names the `djr-a6-autotune` group instead of `realtime`.
 
 `packaging/deb/test-launcher.sh` tests all of this (run in CI): a member gets
-the capabilities, a child process and an outsider get none, and code planted
-in the environment, the working folder and the arguments does not run.
+the capabilities, a child process and an outsider get none, only the allowed
+commands keep them (`-- mcp`, `mcp` and the client commands get none), and
+code planted in the environment, the working folder and the arguments does not
+run.
 
 ## Who can move the machine
 
@@ -56,11 +65,15 @@ not start unless you name what the other PC will type, with
 `Host` header gets a 403. Tune, Compare and the test move also need the
 at-the-machine confirmation. Stop works without the token, always.
 
-The token guards against a mistaken or misled program, such as another web
-page open in the same browser or a script pointed at the wrong port. It does
-not stop a hostile program running as you on the same PC: that program can
-read the token the same way the browser does. Keep such programs off the
-machine PC. Details: [ARCHITECTURE.md](../ARCHITECTURE.md#who-may-call-a-write-route).
+The token guards against another web page open in the same browser and a
+script pointed at the wrong port. It does **not** stop any program on this PC
+that sets out to move the machine, including a misled assistant with a shell:
+`GET /` or `GET /api/session` hands the token to any local program, and
+`at_machine` is a field the caller sets itself. One `curl` is enough. Bound to
+another address with `--host`, the same is true of every PC that can reach it:
+`--allowed-host` stops DNS rebinding, it is not a login. The CLI and MCP
+server never read the token, but nothing stops another program from doing so.
+Keep the app on loopback and untrusted programs off the machine PC. Details: [ARCHITECTURE.md](../ARCHITECTURE.md#who-may-call-a-write-route).
 
 Everything below describes the source install, and what the pieces are.
 

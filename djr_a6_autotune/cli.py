@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import threading
 from datetime import datetime
@@ -50,7 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     serve.add_argument("--allowed-host", action="append", default=[], metavar="NAME",
                        help="a host name or address other PCs use to reach this one (repeatable); "
                             "needed with --host 0.0.0.0")
-    serve.add_argument("--port", type=int, default=8765)
+    serve.add_argument("--port", type=cli_client.port_number, default=8765)
     serve.add_argument("--no-window", action="store_true", help="do not open a window")
     serve.add_argument("--sim", action="store_true", help="simulated drives only")
 
@@ -58,7 +59,7 @@ def _parser() -> argparse.ArgumentParser:
 
     scan = sub.add_parser("scan", help="list the drives on an interface (not while the app runs)")
     scan.add_argument("interface")
-    scan.add_argument("--port", type=int, default=8765, help="the port the app listens on, to check it is closed")
+    scan.add_argument("--port", type=cli_client.port_number, default=8765, help="the port the app listens on, to check it is closed")
 
     tune = sub.add_parser("tune", help="tune axes of the simulated machine without the UI")
     tune.add_argument("--axis", action="append", required=True, help="axis name (repeatable)")
@@ -81,7 +82,7 @@ def _parser() -> argparse.ArgumentParser:
     bus.add_argument("action", choices=("status", "take", "give"))
 
     mcp = sub.add_parser("mcp", help="MCP server on stdio, for the app already running on this PC")
-    mcp.add_argument("--port", type=int, default=8765, help="the port the app listens on (default 8765)")
+    mcp.add_argument("--port", type=cli_client.port_number, default=8765, help="the port the app listens on (default 8765)")
     setup = mcp.add_mutually_exclusive_group()
     setup.add_argument("--config", action="store_true", help="print the lines that add this server to Claude Code or Desktop")
     setup.add_argument("--check", action="store_true", help="is the SDK installed and the app answering?")
@@ -352,8 +353,40 @@ def _cmd_import(args: argparse.Namespace) -> int:
     return 0
 
 
+# Commands that may keep capabilities (the .deb launcher gives the process four).
+# Every other command talks to the running app over HTTP, reads a file, or
+# prints help, and needs none. packaging/deb/launch.py keeps the same list.
+PRIVILEGED_COMMANDS = {None, "serve", "scan", "interfaces", "bus", "tune", "check"}
+
+
+def drop_capabilities() -> None:
+    """Empty every capability set of this process (Linux; a no-op elsewhere or
+    when it holds none). Run before a client command or the MCP server imports
+    anything, so code from the user's own folder never runs with one. Not as
+    root: root owns every file anyway, and the tests call main() as root."""
+    if not sys.platform.startswith("linux") or os.geteuid() == 0:
+        return
+    try:
+        import ctypes  # noqa: PLC0415
+
+        class _Header(ctypes.Structure):
+            _fields_ = [("version", ctypes.c_uint32), ("pid", ctypes.c_int)]
+
+        class _Data(ctypes.Structure):
+            _fields_ = [("effective", ctypes.c_uint32), ("permitted", ctypes.c_uint32),
+                        ("inheritable", ctypes.c_uint32)]
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(47, 4, 0, 0, 0)  # PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL
+        libc.capset(ctypes.byref(_Header(0x20080522, 0)), (_Data * 2)())
+    except Exception:  # noqa: BLE001 - nothing to drop, or not Linux
+        pass
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command not in PRIVILEGED_COMMANDS:
+        drop_capabilities()
     try:
         if args.command in (None, "serve"):
             return _cmd_serve(args)

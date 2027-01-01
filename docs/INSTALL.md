@@ -21,7 +21,9 @@ Get the `.deb` from the **djr-a6-autotune-deb** artifact of the branch's CI
 run on GitHub (Actions tab), or build it: `packaging/build-deb.sh`.
 
 No compiler, no `git`, no download and no log out. It needs Ubuntu 24.04 or
-Debian 13 or newer (Debian 12's `python3-aiohttp` is 3.8; the app needs 3.9).
+Debian 13 or newer, or Ubuntu 24.04 or newer (Debian 12 and Ubuntu 22.04 ship
+`python3-aiohttp` 3.8 and an older numpy; the app needs aiohttp 3.9 and numpy
+1.24: use the source install there).
 
 To check the PC afterwards: `djr_a6_autotune check`. The Machine screen shows
 the same list when something is missing, with the command that fixes it.
@@ -221,7 +223,7 @@ With the package, start with `djr_a6_autotune check`.
 | Symptom | Cause and fix |
 |---|---|
 | Package: "You are not in the djr-a6-autotune group" | `sudo adduser $USER djr-a6-autotune`, then start the app again. No log out |
-| Package: `apt` says `python3-aiohttp (>= 3.9)` is not installable | Debian 12 or older. Use the source install |
+| Package: `apt` says `python3-aiohttp (>= 3.9)` is not installable | Debian 12, Ubuntu 22.04 or older. Use the source install |
 | Installer: "the core did not build" | Read the last lines it printed, or `~/.local/lib/djr_a6_autotune/build.log`. With no internet the SOEM download fails: use `--sim-only` |
 | Installer: "Missing packages" | Run the one command it prints, then the installer again |
 | Connect fails with a permissions message | Step 1 above was skipped, or the environment was recreated since. `/usr/sbin/getcap ~/.local/lib/djr_a6_autotune/venv/bin/python3` should show `cap_net_admin,cap_net_raw=ep` (both: with only `cap_net_raw` the message is the same) |

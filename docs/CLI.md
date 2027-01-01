@@ -40,7 +40,7 @@ shape the MCP tools return).
 | `limits RUN [--axis X]` | the limits the marks give for a re-tune, with reasons | none |
 | `propose retune AXIS RUN [--ceiling KEY=VALUE]` | put a re-tune on the Tune screen | none until a person starts it |
 | `propose restore AXIS BACKUP` | put a restore on the Tune screen | none until a person accepts it |
-| `proposal ID` | `pending`, `accepted` (with the new run id), `refused` or `expired` | none |
+| `proposal ID` | `pending`, `starting`, `accepted` (with the new run id), `refused` or `expired` | none |
 | `stop` | the STOP key: ramps the axes down, switches the drives off, latches | **stops motion** |
 
 `status` and `runs show` also show **Apply changes?**: a finished run whose new gains wait for an answer in the app (issue #18). The answer is given in the app only.
@@ -57,8 +57,8 @@ millidegrees on a rotary one).
 | Code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | the app refused (the reason is printed) |
-| 2 | bad usage |
+| 1 | the app refused (the reason is printed), answered with an error page, or did not answer in time (it is running but busy); `watch --until-run-ends` also exits 1 when the run ends failed or cancelled |
+| 2 | bad usage, including a `--port` outside 1-65535 and a step or `--limit` below 1 |
 | 3 | the app is not running, or the program on the port is not this app |
 
 Errors go to stderr. With `--json` they are `{"error": "...", "code": N}`.
@@ -114,9 +114,14 @@ djr_a6_autotune runs show <new run> --json         # compare
   plus the at-the-machine tick.
 - Marks and proposals made here show `CLI` in the app's log and in the run's
   record, the same way MCP ones show `MCP`.
+- A mark made in the app is changed or removed only in the app. The CLI and
+  MCP may replace or remove their own marks, never the person's "rang".
+- No proposal while a finished run waits for Apply changes. A restore
+  proposal expires if the backup file changes after it was shown.
 
-This guards against a mistaken or misled script or assistant. It is no defence
-against a hostile program on the same PC ([PERMISSIONS.md](PERMISSIONS.md)).
+This keeps the CLI itself, and an assistant that only has these commands, away
+from motion. It is no defence against a program (or an assistant with a shell)
+that reads the token from the page itself ([PERMISSIONS.md](PERMISSIONS.md#who-can-move-the-machine)).
 
 ## For developers
 

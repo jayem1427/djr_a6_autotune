@@ -182,7 +182,8 @@ def test_setup_helpers(monkeypatch, tmp_path, capsys):
     assert site.startswith(str(tmp_path / "djr_a6_autotune" / "mcp-sdk-py"))
     real = mcp_server.importlib.util.find_spec
     monkeypatch.setattr(mcp_server.importlib.util, "find_spec",
-                        lambda name, *a: real(name, *a) if name != "mcp" or site in sys.path else None)
+                        lambda name, *a: real(name, *a) if name not in ("mcp", mcp_server.SDK_MODULE) or site in sys.path else None)
+    monkeypatch.setattr(mcp_server, "_forget_old_sdk", lambda: None)  # keep this process's SDK loaded
     monkeypatch.setattr(sys, "path", list(sys.path))
     assert mcp_server.use_private_sdk() is False
     os.makedirs(site)
@@ -190,3 +191,37 @@ def test_setup_helpers(monkeypatch, tmp_path, capsys):
     assert mcp_server.check(1) == 1
     out = capsys.readouterr().out
     assert "MCP SDK   ok" in out and "not answering" in out
+
+
+def test_check_needs_version_2_of_the_sdk(monkeypatch, tmp_path, capsys):
+    """An SDK version 1 (no mcp.server.mcpserver) is "missing" for --check too,
+    as it is for the server itself."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    real = mcp_server.importlib.util.find_spec
+    monkeypatch.setattr(mcp_server.importlib.util, "find_spec",
+                        lambda name, *a: None if name == mcp_server.SDK_MODULE else real(name, *a))
+    monkeypatch.setattr(mcp_server, "_forget_old_sdk", lambda: None)
+    assert mcp_server.use_private_sdk() is False
+    assert mcp_server.check(1) == 1
+    out = capsys.readouterr().out
+    assert "MCP SDK   missing" in out and "version 2 is needed" in out
+
+
+def test_install_sdk_uses_the_interpreter_not_the_launcher(monkeypatch, tmp_path):
+    """Under the .deb launcher sys.executable was the launcher itself, so
+    "sys.executable -m venv" started the app again (issue found in review)."""
+    import subprocess as sp
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "executable", "/usr/bin/djr_a6_autotune")
+    seen = []
+
+    def fake_run(cmd, *a, **kw):
+        seen.append(cmd)
+        return sp.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(mcp_server.subprocess, "run", fake_run)
+    assert mcp_server.install_sdk() == 0
+    venv = seen[0]
+    assert venv[1:3] == ["-m", "venv"] and os.path.basename(venv[0]).startswith("python")
+    assert "djr_a6_autotune" not in os.path.basename(venv[0])

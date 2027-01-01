@@ -178,7 +178,11 @@ int main(int argc, char **argv)
 
     args = calloc((size_t)argc + 4, sizeof *args);
     if (!args) return 126;
-    args[0] = "djr_a6_autotune";
+    /* argv[0] is the interpreter's own path: Python finds sys.executable and
+     * its prefix from it. "djr_a6_autotune" made Python search PATH and take
+     * this launcher as sys.executable, so "sys.executable -m venv" (mcp
+     * --install-sdk) started the app again instead of Python. */
+    args[0] = DJR_PYTHON;
     args[1] = "-I";
     args[2] = DJR_SCRIPT;
     for (i = 1; i < argc; i++) args[i + 2] = argv[i];

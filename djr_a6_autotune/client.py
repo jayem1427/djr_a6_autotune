@@ -53,6 +53,7 @@ ROUTES = {
 TRACE_POINTS = 200
 WAIT_DEFAULT_S = 50.0  # under the usual 60 s tool-call limit of an MCP client
 WAIT_MAX_S = 600.0
+PROPOSAL_REREAD_S = 5.0  # a waiting proposal is read again this often (expiry)
 WAIT_EVENTS = 40
 SPECTRUM_PEAKS = 8
 RUNS_MAX = 100
@@ -102,13 +103,19 @@ class AppClient:
             conn.request(method, path, body=payload, headers=headers)
             resp = conn.getresponse()
             raw = resp.read()
-        except (OSError, socket.timeout, http.client.HTTPException) as exc:
+        except (socket.timeout, TimeoutError):
+            # Something listens but did not answer: busy, not absent. A stop
+            # sent now may still arrive, so this is not "start it first".
+            raise AppError(f"the app on {self.base} did not answer within {self.timeout_s:g} s") from None
+        except (OSError, http.client.HTTPException) as exc:
             raise AppNotRunning(f"the app is not answering on {self.base} ({exc.__class__.__name__}). Start it first.") from None
         finally:
             conn.close()
         try:
             data = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError):
+            if resp.status >= 400:
+                raise AppError(f"refused ({resp.status})") from None
             raise AppNotRunning(f"the program on {self.base} is not DJR A6 Autotune") from None
         if resp.status >= 400:
             raise AppError(str((data if isinstance(data, dict) else {}).get("error") or f"refused ({resp.status})"))
@@ -344,10 +351,19 @@ class Tools:
     # -- waiting on the person at the machine (MCP cannot stream) -------------
 
     def wait_for_run(self, run_id: str = "", timeout_s: float = WAIT_DEFAULT_S) -> Dict[str, Any]:
-        return asyncio.run(self._wait_run(run_id, _clamp_wait(timeout_s)))
+        return asyncio.run(self.await_run(run_id, timeout_s))
 
     def wait_for_proposal(self, proposal_id: str, timeout_s: float = WAIT_DEFAULT_S) -> Dict[str, Any]:
-        return asyncio.run(self._wait_proposal(proposal_id, _clamp_wait(timeout_s)))
+        return asyncio.run(self.await_proposal(proposal_id, timeout_s))
+
+    # The MCP server awaits these on its own event loop. Run on a worker
+    # thread, each wait held a thread of the shared pool for up to 600 s, and
+    # enough open waits kept the stop tool waiting for a free thread.
+    async def await_run(self, run_id: str = "", timeout_s: float = WAIT_DEFAULT_S) -> Dict[str, Any]:
+        return await self._wait_run(run_id, _clamp_wait(timeout_s))
+
+    async def await_proposal(self, proposal_id: str, timeout_s: float = WAIT_DEFAULT_S) -> Dict[str, Any]:
+        return await self._wait_proposal(proposal_id, _clamp_wait(timeout_s))
 
     async def _wait_run(self, run_id: str, timeout_s: float) -> Dict[str, Any]:
         seen: List[Dict[str, Any]] = []
@@ -385,19 +401,29 @@ class Tools:
             out["reason"] = "no run in progress"
         elif not timed_out:
             try:
-                out["result"] = run_head(self._ask("GET", "/api/runs/{id}", id=run_id))
+                run = await asyncio.to_thread(self._ask, "GET", "/api/runs/{id}", id=run_id)
+                out["result"] = run_head(run)
             except AppError as exc:
                 out["reason"] = str(exc)
         return out
 
     async def _wait_proposal(self, proposal_id: str, timeout_s: float) -> Dict[str, Any]:
         box: Dict[str, Any] = {}
+        loop = asyncio.get_running_loop()
+
+        def read() -> None:
+            box["p"] = self.get_proposal(proposal_id)
+            box["at"] = loop.time()
 
         async def follow() -> None:
-            async with aclosing(self.client.events(ready=lambda: box.update(p=self.get_proposal(proposal_id)))) as stream:
+            async with aclosing(self.client.events(ready=read)) as stream:
                 async for ev in stream:
-                    if ev.get("type") == "proposal" and ev.get("id") == proposal_id:
-                        box["p"] = await asyncio.to_thread(self.get_proposal, proposal_id)
+                    # A proposal event, a stop (it voids the proposal), or every
+                    # few seconds on the status ticks: the app only notices an
+                    # expiry when the proposal is read.
+                    if ((ev.get("type") == "proposal" and ev.get("id") == proposal_id)
+                            or ev.get("type") == "stop" or loop.time() - box["at"] >= PROPOSAL_REREAD_S):
+                        await asyncio.to_thread(read)
                     if box["p"].get("status") not in ("pending", "starting"):
                         return
 
@@ -406,16 +432,20 @@ class Tools:
             await asyncio.wait_for(follow(), timeout_s)
         except asyncio.TimeoutError:
             timed_out = True
-        out = dict(box.get("p") or self.get_proposal(proposal_id))
+        # Always the state now, not the copy from when the wait began.
+        out = dict(await asyncio.to_thread(self.get_proposal, proposal_id))
         out["timed_out"] = timed_out
         return out
 
 
 def _clamp_wait(value: Any) -> float:
     try:
-        return max(1.0, min(float(value), WAIT_MAX_S))
+        value = float(value)
     except (TypeError, ValueError):
         return WAIT_DEFAULT_S
+    if value != value:  # NaN
+        return WAIT_DEFAULT_S
+    return max(1.0, min(value, WAIT_MAX_S))
 
 
 def _is(ev: Dict[str, Any], kind: str, run_id: str) -> bool:
