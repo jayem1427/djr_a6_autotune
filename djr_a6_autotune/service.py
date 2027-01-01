@@ -418,8 +418,8 @@ def validate_setup(setup: MachineSetup) -> List[str]:
             if a.followers:
                 raise BadRequest(where + "a brake output on a ganged axis is not supported")
             for ms in (a.brake_release_ms, a.brake_engage_ms):
-                if not 0 <= int(ms) <= 5000:
-                    raise BadRequest(where + "brake release and engage times must be 0-5000 ms")
+                if not 0 <= int(ms) <= 2000:
+                    raise BadRequest(where + "brake release and engage times must be 0-2000 ms")
             brakes.append(b)
         if a.travel_neg + a.travel_pos == 0:
             warnings.append(where + "tuning window is 0: the axis cannot be tuned")

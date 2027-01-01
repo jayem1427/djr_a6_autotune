@@ -174,7 +174,7 @@ def test_disconnect_drops_drive_power_and_reconnect_works(make_svc):
         (lambda s: (setattr(s.axes[0], "brake_output", IoOutput(1, 1)),
                     setattr(s.axes[1], "brake_output", IoOutput(1, 1))), "used by another axis"),
         (lambda s: (setattr(s.axes[1], "brake_output", IoOutput(1, 1)),
-                    setattr(s.axes[1], "brake_engage_ms", 9000)), "0-5000 ms"),
+                    setattr(s.axes[1], "brake_engage_ms", 9000)), "0-2000 ms"),
     ],
 )
 def test_bad_outputs_are_refused(change, match):

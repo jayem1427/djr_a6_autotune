@@ -678,8 +678,8 @@
                   </label>
                   {#if axis.brake_output}
                     <div class="g3">
-                      <label class="field"><span>Release <span class="unit">ms</span></span><input class="input num" type="number" min="0" max="5000" bind:value={axis.brake_release_ms} placeholder="200" /></label>
-                      <label class="field"><span>Engage <span class="unit">ms</span></span><input class="input num" type="number" min="0" max="5000" bind:value={axis.brake_engage_ms} placeholder="200" /></label>
+                      <label class="field"><span>Release <span class="unit">ms</span></span><input class="input num" type="number" min="0" max="2000" bind:value={axis.brake_release_ms} placeholder="200" /></label>
+                      <label class="field"><span>Engage <span class="unit">ms</span></span><input class="input num" type="number" min="0" max="2000" bind:value={axis.brake_engage_ms} placeholder="200" /></label>
                     </div>
                     <p class="small muted">Output on once the drive holds position, for the release time before motion. Off before the drive switches off, held for the engage time (STOP and disarm too). Off at once on a fault or a lost bus. 0 = 200 ms.</p>
                   {/if}
