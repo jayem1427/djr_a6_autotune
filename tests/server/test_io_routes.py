@@ -94,3 +94,48 @@ def test_strict_loader_outputs():
     ):
         with pytest.raises(BadRequest):
             setup_from_dict(bad)
+
+
+def test_new_power_outputs_need_the_tick_on_real_hardware(tmp_path, monkeypatch):
+    """Review round 2: connect and PUT /api/setup switch or save drive power
+    outputs; outputs not yet saved for that interface need at_machine."""
+    svc = _svc(tmp_path, monkeypatch)
+
+    async def go():
+        app = create_app(svc)
+        client = TestClient(TestServer(app, host="127.0.0.1"))
+        await client.start_server()
+        hdr = {TOKEN_HEADER: app[TOKEN_KEY]}
+
+        async def call(method, path, body=None):
+            resp = await client.request(method, path, json=body, headers=hdr)
+            return resp.status, await resp.json()
+
+        real = {"name": "m", "interface": "eth9", "cycle_us": 1000,
+                "axes": [{"name": "X", "slave": 3, "counts_per_unit": 13107.2, "travel_neg": 10, "travel_pos": 10,
+                          "max_vel": 100, "max_accel": 2000, "ferr_trip": 0.5, "vertical": False}],
+                "power_outputs": [{"position": 1, "bit": 0}]}
+        try:
+            st, data = await call("PUT", "/api/setup", real)
+            assert st == 400 and "at-the-machine" in data["error"]
+            st, data = await call("POST", "/api/connect", real)
+            assert st == 400 and "at-the-machine" in data["error"]
+            st, data = await call("PUT", "/api/setup", {**real, "at_machine": True})
+            assert st == 200, data
+            # saved now: the same outputs need no tick again (the connect then fails on the bus, not on the tick)
+            st, data = await call("POST", "/api/connect", {"interface": "eth9"})
+            assert "at-the-machine" not in data.get("error", "")
+            # a body without power_outputs keeps the saved ones (and needs no tick)
+            body = {k: v for k, v in real.items() if k != "power_outputs"}
+            st, data = await call("PUT", "/api/setup", body)
+            assert st == 200 and data["setup"]["power_outputs"] == [{"position": 1, "bit": 0, "label": ""}]
+            # another network card: the saved outputs are not carried over
+            st, data = await call("GET", "/api/setup?interface=eth7")
+            assert data["power_outputs"] == []
+        finally:
+            await client.close()
+
+    try:
+        asyncio.run(go())
+    finally:
+        svc.close()

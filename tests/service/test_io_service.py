@@ -270,3 +270,18 @@ def test_brake_on_a_ganged_drive_is_refused_by_the_core(make_svc):
             bus.set_gang(3, 4, 1, 1000.0)
     finally:
         bus.close()
+
+
+def test_keep_io_outputs_carries_power_and_brakes_by_drive():
+    from djr_a6_autotune.service import keep_io_outputs
+    old = powered_setup(brake_output=IoOutput(1, 1), brake_release_ms=150)
+    new = MachineSetup(interface=IF, axes=[AxisSetup("Q", 4), AxisSetup("X", 3)])
+    notes = keep_io_outputs(new, old)
+    assert new.power_outputs == [IoOutput(1, 0, "contactor")]
+    assert new.axes[0].brake_output == IoOutput(1, 1) and new.axes[0].brake_release_ms == 150
+    assert new.axes[1].brake_output is None and len(notes) == 2
+
+
+def test_tolerant_loader_brake_fields():
+    s = setup_from_dict({"axes": [{"name": "Z", "slave": 4, "brake": 1, "brake_release_ms": None, "brake_engage_ms": "x"}]})
+    assert s.axes[0].brake is True and s.axes[0].brake_release_ms == 0 and s.axes[0].brake_engage_ms == 0

@@ -24,6 +24,10 @@
   let power = $state<IoOutput[]>([]); // the outputs the last scan switched on
   let pick = $state({ position: -1, bit: 0 });
   let powerAtMachine = $state(false);
+  // The tick is for this interface and this moment only.
+  $effect(() => { if (live.stopLatched || live.connected) powerAtMachine = false; });
+  let tickFor = '';
+  $effect(() => { if (selected !== tickFor) { tickFor = selected; powerAtMachine = false; } });
   const isSimIface = $derived(!!interfaces.find((i) => i.name === selected)?.is_sim);
   const pickModule = $derived(outModules.find((m) => m.position === pick.position) ?? outModules[0]);
   $effect(() => { if (pickModule && pick.position !== pickModule.position) pick = { position: pickModule.position, bit: 0 }; });
@@ -207,7 +211,8 @@
         base.axes = base.axes.filter((a) => have.has(a.slave));
         if (!base.axes.length) base.axes = drives.map((d, i) => blankAxis(AXIS_NAMES[i] ?? `J${i}`, d.position));
       }
-      await api.connect(base);
+      // New drive power outputs on real hardware need the at-the-machine tick (server checks).
+      await api.connect({ ...base, at_machine: powerAtMachine } as MachineSetup);
       await live.loadSetup();
       onward();
     } catch (e) { connectError = msg(e); } finally { working = false; }

@@ -694,21 +694,10 @@ async def connect(request):
             )
         else:
             setup = setup_from_dict(body)
-            # Outputs a body leaves out keep their saved values (issue #31):
-            # a script that sends only its axes must not drop the contactor
-            # or a brake output from the saved setup.
-            saved = await _setup_for(request, setup.interface)
-            if "power_outputs" not in body:
-                setup.power_outputs = list(saved.power_outputs)
-            by_name = {a.name: a for a in saved.axes}
-            for raw, axis in zip(body["axes"], setup.axes):
-                old = by_name.get(axis.name)
-                if old is not None and isinstance(raw, dict) and "brake_output" not in raw:
-                    axis.brake_output = old.brake_output
-                    axis.brake_release_ms = old.brake_release_ms
-                    axis.brake_engage_ms = old.brake_engage_ms
+            await _keep_saved_outputs(request, body, setup)
     else:
         setup = await _call(request, svc.get_setup)
+    await _check_new_power_outputs(request, body, setup)
     await _call(request, svc.connect, setup)
     return _json(await _call(request, svc.status))
 
@@ -822,6 +811,37 @@ async def status(request):
     return _json(await _call(request, _svc(request).status))
 
 
+async def _keep_saved_outputs(request, body: Dict[str, Any], setup: MachineSetup) -> None:
+    """Outputs a body leaves out keep their saved values (issue #31): a
+    script or an older page that sends only its axes must not drop the
+    contactor or a brake output. Brakes follow the drive (bus position),
+    where the brake physically is. An explicit null removes one."""
+    saved = await _setup_for(request, setup.interface)
+    if "power_outputs" not in body:
+        setup.power_outputs = list(saved.power_outputs)
+    by_slave = {a.slave: a for a in saved.axes}
+    for raw, axis in zip(body.get("axes") or [], setup.axes):
+        old = by_slave.get(axis.slave)
+        if old is not None and isinstance(raw, dict) and "brake_output" not in raw:
+            axis.brake_output = old.brake_output
+            axis.brake_release_ms = old.brake_release_ms
+            axis.brake_engage_ms = old.brake_engage_ms
+
+
+async def _check_new_power_outputs(request, body: Any, setup: MachineSetup) -> None:
+    """Drive power outputs not yet saved for this interface can be any
+    output of the machine (a spindle, a clamp): switching them on, or saving
+    them to be switched on at the next connect, needs a person at the
+    machine. The simulator needs no tick."""
+    if not setup.power_outputs or setup.interface.startswith("sim://"):
+        return
+    saved = await _setup_for(request, setup.interface)
+    pairs = lambda s: sorted((o.position, o.bit) for o in s.power_outputs)  # noqa: E731
+    if saved.interface == setup.interface and pairs(saved) == pairs(setup):
+        return
+    _require_at_machine(body)
+
+
 async def _setup_for(request, interface):
     """The saved setup of ``interface``: the simulators keep their own."""
     svc = _svc(request)
@@ -838,7 +858,10 @@ async def get_setup(request):
 
 async def put_setup(request):
     svc = _svc(request)
-    setup = setup_from_dict(await _body(request))
+    body = await _body(request)
+    setup = setup_from_dict(body)
+    await _keep_saved_outputs(request, body, setup)
+    await _check_new_power_outputs(request, body, setup)
     warnings = await _call(request, svc.put_setup, setup)
     return _json({"setup": await _call(request, svc.get_setup), "warnings": list(warnings or [])})
 

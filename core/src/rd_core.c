@@ -658,6 +658,7 @@ rd_bus *rd_open(const char *ifname, const rd_slave_config *slaves, int n_slaves,
                    b->cycle_ns - 1) / b->cycle_ns);
         if (s->brake_release_cycles < 1) s->brake_release_cycles = 1;
         b->io[found].brake_mask |= 1u << s->brake_bit;
+        b->has_io_brake = 1;
     }
     for (i = 0; i < n_slaves; i++) {
         b->cfg[i].startup_sdos = NULL; /* caller's memory: not kept */
@@ -847,6 +848,11 @@ int rd_io_set(rd_bus *b, int position, int bit, int value)
         return RD_ERR_REFUSED;
     }
     rd_mutex_lock(&b->api_mutex);
+    if (value && b->stop_latched) {
+        rd_mutex_unlock(&b->api_mutex);
+        rd_set_error("slave %d output %d not switched on: stop latched", position, bit);
+        return RD_ERR_REFUSED;
+    }
     {
         uint32_t v = (uint32_t)rd_atomic_load(&io->user);
         if (value) v |= 1u << bit;
@@ -1150,6 +1156,13 @@ int rd_clear_stop(rd_bus *b)
     rd_cmd c;
     int rc;
     if (!b) return RD_ERR_ARG;
+    {
+        /* Spare I/O outputs stay off after a stop: switched on again by hand. */
+        int k;
+        rd_mutex_lock(&b->api_mutex);
+        for (k = 0; k < b->n_io; k++) rd_atomic_store(&b->io[k].user, 0);
+        rd_mutex_unlock(&b->api_mutex);
+    }
     memset(&c, 0, sizeof c);
     c.type = RD_CMD_CLEAR_STOP;
     rc = simple_cmd(b, &c);

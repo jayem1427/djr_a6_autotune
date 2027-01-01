@@ -208,7 +208,10 @@ def test_two_brakes_same_module_stop(make_svc):
     svc.io_set(1, 3, True)
     svc.stop()
     m = next(m for m in svc.io_list() if m["position"] == 1)
-    assert [o["on"] for o in m["outputs"]] == [True, False, False, True]
+    # Both brakes closed, drive power on; since review round 2 a latched stop
+    # also switches spare outputs off (they stay off after the stop is cleared).
+    assert wait(lambda: [o["on"] for o in next(m for m in svc.io_list() if m["position"] == 1)["outputs"]]
+                == [True, False, False, False])
 
 
 def test_user_io_set_on_brake_and_power_bits_refused(make_svc):

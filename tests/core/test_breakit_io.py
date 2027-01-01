@@ -353,6 +353,7 @@ def test_user_outputs_survive_concurrent_io_set(emu, opened):
             for i in range(300):
                 v = (i % 3) != 0
                 bus.io_set(EL2004, bit, v)
+                bus.heartbeat()  # a slow run must not trip the heartbeat stop (it masks spare outputs)
             final[bit] = v
         except Exception as exc:  # noqa: BLE001
             errors.append(exc)
@@ -523,13 +524,13 @@ def test_two_brakes_on_one_module_are_independent(emu, opened):
         bus.enable(5)
         assert wait_until(lambda: emu.stats().io_out[EL2004] == 0b1111, bus=bus)
         emu.set("fault", 1, slave=5)
-        # Drive 5's brake closes at once; the fault latches a stop, and since
-        # the review fix a latched stop closes every I/O brake (drive 4 keeps
-        # holding). Power and the user bit stay on.
+        # Drive 5's brake closes at once. The fault latches a stop: drive 4's
+        # brake stays open while it holds (review round 2), spare outputs go
+        # off while the stop is latched. Power stays on.
         assert wait_until(lambda: not emu.stats().io_out[EL2004] & 0b0100, timeout=0.1, bus=bus)
-        assert emu.stats().io_out[EL2004] & 0b1001 == 0b1001
+        assert wait_until(lambda: emu.stats().io_out[EL2004] == 0b0011, timeout=0.1, bus=bus)
         bus.disable(4)
-        assert emu.stats().io_out[EL2004] == 0b1001
+        assert emu.stats().io_out[EL2004] == 0b0001
     assert max(w.worst_ms.values()) < SLACK_MS
     assert w.power_drops == 0
 
@@ -639,3 +640,65 @@ def test_python_power_output_limits(emu):
     with pytest.raises(rt.RtBusError):
         bus.scan(EMU_IF, power_outputs=[(EL2004, 0), (EL2004, 0)])
     assert not emu.stats().socket_open
+
+
+# ---- review round 2 --------------------------------------------------------
+
+
+def test_stop_all_mid_move_keeps_the_brake_open_through_the_ramp(emu, opened):
+    """A latched stop must not drop the brake while the axis still moves:
+    only a new release is refused while latched (review round 2)."""
+    gate(emu)
+    bus = opened(configs=[brake_cfg(4, engage_ms=100)] + [a6_config(p) for p in DRIVES[1:]], power=[(EL2004, 0)])
+    bus.enable(4)
+    start = cmd_of(bus, 4)
+    bus.play({4: smooth_move(start, 400000, 2.0)})
+    sleep_hb(bus, 0.5)
+    bus.stop_all("test")
+    moving_with_brake_closed = 0
+    last = None
+    t_end = time.monotonic() + 1.0
+    while time.monotonic() < t_end:
+        a = axis_of(bus, 4)
+        if last is not None and abs(a.pos_counts - last) > 50 and not (emu.stats().io_out[EL2004] & 0b10):
+            moving_with_brake_closed += 1
+        last = a.pos_counts
+        bus.heartbeat()
+        time.sleep(0.002)
+    assert moving_with_brake_closed == 0
+    assert bus.snapshot().stop_latched
+    bus.disable(4)  # brake closes, then the drive switches off after the engage time
+    assert not (emu.stats().io_out[EL2004] & 0b10)
+
+
+def test_spare_outputs_off_while_stopped_and_after_clear(emu, opened):
+    gate(emu)
+    bus = opened(power=[(EL2004, 0)])
+    bus.io_set(EL2004, 3, True)
+    assert wait_until(lambda: emu.stats().io_out[EL2004] == 0b1001, bus=bus)
+    bus.stop_all("test")
+    assert wait_until(lambda: emu.stats().io_out[EL2004] == 0b0001, timeout=0.1, bus=bus)
+    with pytest.raises(rt.RtBusError, match="stop latched"):
+        bus.io_set(EL2004, 2, True)
+    bus.io_set(EL2004, 3, False)  # off is always allowed
+    bus.clear_stop()
+    sleep_hb(bus, 0.1)
+    assert emu.stats().io_out[EL2004] == 0b0001  # nothing comes back by itself
+    bus.io_set(EL2004, 3, True)
+    assert wait_until(lambda: emu.stats().io_out[EL2004] == 0b1001, bus=bus)
+
+
+def test_short_pd_loss_with_a_brake_latches_a_comms_stop(emu):
+    """With a brake on an I/O output, 3 bad cycles latch the comms stop even
+    when wkc_error_limit is higher, so the brake never closes under a move
+    that carries on (review round 2)."""
+    gate(emu)
+    bus = new_bus(wkc_error_limit=50)
+    bus.open(EMU_IF, [brake_cfg(4)] + [a6_config(p) for p in DRIVES[1:]], power_outputs=[(EL2004, 0)])
+    try:
+        bus.enable(4)
+        emu.drop(DROP_PD, 6)
+        assert wait_until(lambda: bus.snapshot().stop_latched, timeout=0.5, bus=bus)
+        assert "working counter" in bus.snapshot().stop_reason
+    finally:
+        bus.close()

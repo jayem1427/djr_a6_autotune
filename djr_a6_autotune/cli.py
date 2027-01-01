@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional
 
 from . import cli_client
 from .contracts import TuneRequest
-from .service import AutotuneService, ServiceError, default_sim_setup, setup_to_dict
+from .service import AutotuneService, ServiceError, default_sim_setup, keep_io_outputs, setup_to_dict
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -351,6 +351,8 @@ def _cmd_import(args: argparse.Namespace) -> int:
     if args.save:
         service = AutotuneService()
         result.setup.interface = result.setup.interface or service.get_setup().interface
+        for note in keep_io_outputs(result.setup, service.get_setup()):
+            print(f"note: {note}", file=sys.stderr)
         for warning in service.put_setup(result.setup):
             print(f"note: {warning}", file=sys.stderr)
         print(f"saved to {service.paths.setup_file}", file=sys.stderr)

@@ -241,6 +241,11 @@ def setup_from_dict(data: Dict[str, Any]) -> MachineSetup:
         ]
         brake = raw.get("brake_output")
         fields_["brake_output"] = _io_output(brake) if brake else None
+        if "brake" in fields_:
+            fields_["brake"] = fields_["brake"] in (True, 1, "true")
+        for key in ("brake_release_ms", "brake_engage_ms"):
+            v = fields_.get(key)
+            fields_[key] = int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v else 0
         axes.append(AxisSetup(**fields_))
     top = _pick(MachineSetup, data)
     top["axes"] = axes
@@ -264,6 +269,23 @@ def _io_output(raw: Any) -> IoOutput:
     if not (whole(pos) and whole(bit)):
         raise BadRequest("an I/O output needs a whole-number position and bit")
     return IoOutput(int(pos), int(bit), str(raw.get("label") or ""))
+
+
+def keep_io_outputs(new: MachineSetup, old: MachineSetup) -> List[str]:
+    """Carry drive power outputs and brake outputs (by drive) from ``old``
+    into ``new`` where ``new`` has none: a LinuxCNC INI knows nothing of I/O
+    module outputs (issue #31). Returns one note per thing kept."""
+    notes = []
+    if not new.power_outputs and old.power_outputs:
+        new.power_outputs = list(old.power_outputs)
+        notes.append("drive power outputs kept: " + ", ".join(f"{o.position}.{o.bit}" for o in old.power_outputs))
+    by_slave = {a.slave: a for a in old.axes if a.brake_output is not None}
+    for a in new.axes:
+        o = by_slave.get(a.slave)
+        if o is not None and a.brake_output is None:
+            a.brake_output, a.brake_release_ms, a.brake_engage_ms = o.brake_output, o.brake_release_ms, o.brake_engage_ms
+            notes.append(f"axis {a.name}: brake output {o.brake_output.position}.{o.brake_output.bit} kept")
+    return notes
 
 
 def has_brake(axis: AxisSetup) -> bool:
@@ -1613,7 +1635,15 @@ class AutotuneService:
 
     def setup_for(self, interface: str) -> MachineSetup:
         """The saved setup to use on ``interface``: the present one when it is
-        of the same family, else that family's own file, else an empty one."""
+        of the same family, else that family's own file, else an empty one.
+        Drive power outputs only come along for the interface they were
+        saved on (issue #31): every network card shares one family."""
+        found = self._setup_for_family(interface)
+        if found.power_outputs and found.interface and found.interface != interface:
+            found = dataclasses.replace(found, power_outputs=[])
+        return found
+
+    def _setup_for_family(self, interface: str) -> MachineSetup:
         family = setup_family(interface)
         present = self._setup
         # Axes that name no interface yet (put there before any connect) fit any.

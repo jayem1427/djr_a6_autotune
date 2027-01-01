@@ -224,7 +224,7 @@ static void keeper_fn(void *arg)
          * touches group 0's outputs while the keeper runs. */
         for (i = 0; i < T->n_pw; i++) *T->pw_byte[i] |= T->pw_mask[i];
         if (ecx_send_processdata_group(T->ctx, 0) > 0) {
-            w = ecx_receive_processdata_group(T->ctx, 0, 2000);
+            w = ecx_receive_processdata_group(T->ctx, 0, T->rx_timeout_us);
             rd_atomic_store(&T->keeper_wkc, w);
             rd_atomic_add(&T->keeper_frames, 1);
         }
@@ -738,6 +738,39 @@ static int soem_start(rd_transport *tr, rd_bus *bus)
         if (bus->slaves[i].position >= ctx->slavecount) missing = bus->slaves[i].position;
         else present = bus->slaves[i].position;
     }
+    if (missing < 0 && o->n_power_outputs > 0) {
+        /* Every drive answers although the power outputs are off (the
+         * modules were just reset). Either the drives have their own control
+         * supply (they stay), or they run down on their DC link after the
+         * last session: then configuring them now would fail half way. Watch
+         * for a moment; if they go, wait until they are gone and power them
+         * up properly. */
+        int first = ctx->slavecount, n0 = ctx->slavecount, dropped = 0;
+        int64_t t_end = rd_now_ns() + 3000000000LL;
+        for (i = 0; i < bus->n_slaves; i++)
+            if (bus->slaves[i].position < first) first = bus->slaves[i].position;
+        while (rd_now_ns() < t_end) {
+            uint16 w = 0;
+            int n = ecx_BRD(&ctx->port, 0x0000, ECT_REG_TYPE, sizeof w, &w, EC_TIMEOUTSAFE);
+            if (n >= 0 && n < n0) {
+                dropped = 1;
+                if (n <= first) break;
+                t_end = rd_now_ns() + 10000000000LL; /* they are going: give them time */
+            }
+            rd_sleep_us(50000);
+        }
+        if (dropped) {
+            if (ecx_config_init(ctx) <= 0 || ctx->slavecount <= 0) {
+                rd_set_error("no EtherCAT slaves found on '%s' after the drives powered down", bus->ifname);
+                return RD_ERR_IO;
+            }
+            missing = present = -1;
+            for (i = 0; i < bus->n_slaves; i++) {
+                if (bus->slaves[i].position >= ctx->slavecount) missing = bus->slaves[i].position;
+                else present = bus->slaves[i].position;
+            }
+        }
+    }
     if (missing >= 0 && o->n_power_outputs > 0) {
         /* The drives are behind the power output: switch it on first. */
         if (present >= 0) {
@@ -963,10 +996,12 @@ static void soem_destroy(rd_transport *tr)
                  * the next open finds them missing and powers them up again
                  * instead of configuring drives that are browning out. */
                 int64_t deadline = rd_now_ns() + 10000000000LL;
+                int noframe = 0;
                 while (rd_now_ns() < deadline) {
                     uint16 w = 0;
                     int n = ecx_BRD(&T->ctx->port, 0x0000, ECT_REG_TYPE, sizeof w, &w, EC_TIMEOUTSAFE);
                     if (n >= 0 && n <= T->n_modules) break;
+                    if (n < 0 && ++noframe >= 3) break; /* no bus at all (cable out): nothing to wait for */
                     rd_sleep_us(100000);
                 }
             }

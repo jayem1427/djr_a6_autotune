@@ -135,8 +135,18 @@
     return '';
   }
 
+  // Drive power outputs not yet saved (real hardware): saving them needs a person at the machine.
+  const powerChanged = $derived.by(() => {
+    if (!draft || !sd.saved || draft.interface.startsWith('sim://')) return false;
+    const key = (s: MachineSetup) => JSON.stringify((s.power_outputs ?? []).map((o) => [o.position, o.bit]).sort());
+    return (draft.power_outputs ?? []).length > 0 && key(JSON.parse(sd.saved)) !== key(draft);
+  });
+  let powerAtMachine = $state(false);
+  $effect(() => { if (!powerChanged || live.stopLatched) powerAtMachine = false; });
+
   function body(): MachineSetup {
     const out = JSON.parse(JSON.stringify(draft));
+    if (powerChanged) out.at_machine = powerAtMachine;
     for (const a of out.axes) {
       for (const l of a.limit_inputs) if (l.source_slave === undefined || l.source_slave === a.slave) l.source_slave = null;
       for (const f of a.followers ?? []) for (const l of f.limit_inputs) if (l.source_slave === undefined || l.source_slave === f.slave) l.source_slave = null;
@@ -815,6 +825,7 @@
         {/each}
         {#if !(draft.power_outputs ?? []).length}<span class="small muted">None: drives powered on their own.</span>{/if}
         {#if outOptions.length}<button class="btn sm" onclick={addPower}>Add drive power output</button>{/if}
+        {#if powerChanged}<label class="check small"><input type="checkbox" bind:checked={powerAtMachine} /> At the machine: outputs switch on at the next connect</label>{/if}
         <span class="small muted">Switched on before the scan for drives, held while connected, off at disconnect. A change reconnects.</span>
       </div>
       {#if ids.length}

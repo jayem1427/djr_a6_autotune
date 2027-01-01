@@ -564,10 +564,13 @@ static void rt_cia402(rd_bus *b, rd_slave *s)
          * contactor fell out) the modules may still be there, and a brake
          * left open would let a vertical axis fall. No stop latched: after a
          * stop the brake stays closed until the stop is cleared. */
-        if (s->op && cw == 0x000F && s->want_enable && !s->qstop && !s->fault && b->wkc_ok &&
-            b->wkc_bad_run < BRAKE_PD_MISS && !b->stop_latched) {
-            /* Release time counts only cycles with fresh inputs. */
-            if (!s->brake_released && b->pd_fresh && ++s->brake_on_cycles >= s->brake_release_cycles)
+        if (s->op && cw == 0x000F && s->want_enable && !s->qstop && !s->fault && b->wkc_ok) {
+            /* Release time counts only cycles with fresh inputs, and never
+             * while a stop is latched. An open brake stays open through the
+             * stop ramp (closing it there drags the axis against it); it
+             * closes before the drive switches off, as on any disable. */
+            if (!s->brake_released && b->pd_fresh && !b->stop_latched &&
+                ++s->brake_on_cycles >= s->brake_release_cycles)
                 s->brake_released = 1;
             if (s->brake_released) s->brake_engaging = 0;
         } else {
@@ -619,7 +622,11 @@ static void rt_io_outputs(rd_bus *b)
     for (k = 0; k < b->n_io; k++) {
         rd_io *io = &b->io[k];
         uint32_t fixed = io->power_mask | io->brake_mask;
-        uint32_t v = ((uint32_t)rd_atomic_load(&io->user) & ~fixed) | io->power_mask;
+        /* Spare outputs switched from the app are off while a stop is
+         * latched; rd_clear_stop clears them, so none comes back on by
+         * itself (a spindle enable, a valve). */
+        uint32_t user = b->stop_latched ? 0u : (uint32_t)rd_atomic_load(&io->user);
+        uint32_t v = (user & ~fixed) | io->power_mask;
         for (i = 0; i < b->n_slaves; i++) {
             const rd_slave *s = &b->slaves[i];
             if (s->brake_io == k && s->brake_released) v |= 1u << s->brake_bit;
@@ -1535,7 +1542,10 @@ static void rt_cycle(rd_bus *b, int64_t now)
         } else {
             b->wkc_errors++;
             b->wkc_bad_run++;
-            if (b->wkc_bad_run >= b->opt.wkc_error_limit) {
+            /* With a brake on an I/O output, lost drives must close it
+             * within BRAKE_PD_MISS cycles: the comms stop latches by then. */
+            if (b->wkc_bad_run >= b->opt.wkc_error_limit ||
+                (b->has_io_brake && b->wkc_bad_run >= BRAKE_PD_MISS)) {
                 if (b->wkc_ok) rd_atomic_store(&b->diag_request, 1);
                 b->wkc_ok = 0;
                 rd_sb_init(&sb, msg, sizeof msg);
