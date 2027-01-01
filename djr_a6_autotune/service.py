@@ -256,15 +256,24 @@ def _io_output(raw: Any) -> IoOutput:
         raw = {"position": raw[0], "bit": raw[1]}
     if not isinstance(raw, dict):
         raise BadRequest("an I/O output is {\"position\": N, \"bit\": N}")
-    try:
-        return IoOutput(int(raw["position"]), int(raw["bit"]), str(raw.get("label") or ""))
-    except (KeyError, TypeError, ValueError) as exc:
-        raise BadRequest("an I/O output needs a whole-number position and bit") from exc
+    pos, bit = raw.get("position"), raw.get("bit")
+
+    def whole(v: Any) -> bool:
+        return isinstance(v, int) and not isinstance(v, bool) or (isinstance(v, float) and v.is_integer())
+
+    if not (whole(pos) and whole(bit)):
+        raise BadRequest("an I/O output needs a whole-number position and bit")
+    return IoOutput(int(pos), int(bit), str(raw.get("label") or ""))
 
 
 def has_brake(axis: AxisSetup) -> bool:
     """STOP may switch this axis off: a brake holds it (drive's or an I/O output)."""
     return bool(axis.brake or axis.brake_output is not None)
+
+
+def _brake_sig(a: AxisSetup) -> Any:
+    b = a.brake_output
+    return (a.name, (b.position, b.bit) if b else None, int(a.brake_release_ms or 0), int(a.brake_engage_ms or 0))
 
 
 def power_pairs(setup: MachineSetup) -> List[Tuple[int, int]]:
@@ -697,13 +706,22 @@ class AutotuneService:
         self._no_fast_capture()
         self._check_coexistence(interface)
         if power_outputs is None:
-            power = power_pairs(self.setup_for(interface))
+            # Saved outputs only on the interface they were saved for: every
+            # network card shares one setup family, and "find drives" tries
+            # each card in turn.
+            saved = self.setup_for(interface)
+            power = power_pairs(saved) if saved.interface == interface else []
         else:
             power = [(o.position, o.bit) for o in (_io_output(x) for x in power_outputs)]
             if len(set(power)) != len(power) or len(power) > 8:
                 raise BadRequest("drive power outputs: at most 8, none twice")
+            for pos, bit in power:
+                if not 0 <= pos <= 255 or not 0 <= bit < 32:
+                    raise BadRequest(f"drive power output {pos}.{bit}: position 0-255, output 0-31")
         if self._connected:
-            power = []  # the open bus keeps the drives powered; scan() only reads
+            # The open bus holds its own outputs; a real port refuses a second
+            # scan anyway. The simulator answers as the open bus would.
+            power = power_pairs(self._setup) if interface == self._ifname else []
         out = []
         for info, profile in self._scan(interface, power):
             row = asdict(info)
@@ -912,6 +930,16 @@ class AutotuneService:
                 )
             # Scanned with the power outputs on, so the drives behind them answer.
             infos = self._scan(interface, power)
+            drive_positions = {info.position for info, profile in infos if profile is not None}
+            for pos, bit in power:
+                if pos in drive_positions:
+                    raise ServiceError(f"drive power output {pos}.{bit} is on a servo drive, not on an I/O module")
+            for a in brake_axes:
+                if a.brake_output.position in drive_positions:
+                    raise ServiceError(
+                        f"axis {a.name}: brake output {a.brake_output.position}.{a.brake_output.bit} is on a servo "
+                        "drive, not on an I/O module"
+                    )
             # Only drives: couplers and I/O terminals on the same bus stay
             # untouched, in their own PDO mapping, outputs at zero (issue #31).
             scanned = {info.position: profile for info, profile in infos if profile is not None}
@@ -1077,6 +1105,8 @@ class AutotuneService:
         out = []
         for m in raw:
             pos = int(m["position"])
+            if pos not in names:
+                continue  # only slaves the scan at connect called I/O modules
             out.append({
                 "position": pos,
                 "name": names.get(pos, ""),
@@ -1118,9 +1148,20 @@ class AutotuneService:
         with self._lock:
             if not self._connected or self._bus is None:
                 raise ServiceError("not connected")
+            if position not in self._io_names:
+                raise ServiceError(f"output {position}.{bit} not switched: bus position {position} is not an I/O module")
+            if self._tune.running:
+                raise ServiceError(f"output {position}.{bit} not switched: a tuning run is in progress")
             bus = self._bus
         if not callable(getattr(bus, "io_set", None)):
             raise ServiceError("this bus has no I/O module outputs")
+        try:
+            if bus.snapshot().stop_latched and on:
+                raise ServiceError(f"output {position}.{bit} not switched on: stop latched. Clear the stop first.")
+        except ServiceError:
+            raise
+        except Exception:  # noqa: BLE001 - no snapshot: the core decides
+            pass
         try:
             bus.io_set(position, bit, on)
         except Exception as exc:  # noqa: BLE001
@@ -1612,11 +1653,15 @@ class AutotuneService:
                     or old.cycle_us != setup.cycle_us
                     or [(a.name, a.slave, a.limit_inputs) for a in old.axes]
                     != [(a.name, a.slave, a.limit_inputs) for a in setup.axes]
+                    # Fixed at open in the core (issue #31 review): the core
+                    # would keep the old outputs while STOP reads the new.
+                    or power_pairs(old) != power_pairs(setup)
+                    or [_brake_sig(a) for a in old.axes] != [_brake_sig(a) for a in setup.axes]
                 )
                 if structural:
                     raise ServiceError(
                         "disconnect before changing the interface, cycle time, "
-                        "drive assignment or limit inputs"
+                        "drive assignment, limit inputs, drive power outputs or brake outputs"
                     )
             self._setup = setup
             _write_json(self._setup_file(setup.interface), setup_to_dict(setup))

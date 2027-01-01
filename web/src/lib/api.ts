@@ -47,8 +47,9 @@ export const api = {
   interfaces: () => call<NetInterface[]>('GET', '/api/interfaces'),
   // power_outputs: switched on for the scan so the drives behind them answer
   // (issue #31); left out = those of the setup saved for this interface.
-  scan: (iface: string, power_outputs?: IoOutput[]) =>
-    call<Slave[]>('POST', '/api/scan', power_outputs ? { interface: iface, power_outputs } : { interface: iface }),
+  // at_machine: true only when "At the machine" is ticked (needed for named outputs on real hardware).
+  scan: (iface: string, power_outputs?: IoOutput[], at_machine = false) =>
+    call<Slave[]>('POST', '/api/scan', power_outputs ? { interface: iface, power_outputs, at_machine } : { interface: iface }),
   ioList: () => call<IoModule[]>('GET', '/api/io'),
   ioSet: (position: number, bit: number, on: boolean, at_machine: boolean) =>
     call<{ ok: boolean }>('POST', '/api/io/set', { position, bit, on, at_machine }),

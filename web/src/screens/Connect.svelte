@@ -23,6 +23,8 @@
   const outModules = $derived((slaves ?? []).filter((s) => s.is_drive === false && (s.out_bits ?? 0) > 0));
   let power = $state<IoOutput[]>([]); // the outputs the last scan switched on
   let pick = $state({ position: -1, bit: 0 });
+  let powerAtMachine = $state(false);
+  const isSimIface = $derived(!!interfaces.find((i) => i.name === selected)?.is_sim);
   const pickModule = $derived(outModules.find((m) => m.position === pick.position) ?? outModules[0]);
   $effect(() => { if (pickModule && pick.position !== pickModule.position) pick = { position: pickModule.position, bit: 0 }; });
   async function loadSavedPower() {
@@ -33,7 +35,7 @@
     const want: IoOutput[] = [{ position: pickModule.position, bit: pick.bit, label: 'drive power' }];
     scanning = true; scanError = ''; connectError = ''; looking = selected;
     try {
-      const found = await api.scan(selected, want);
+      const found = await api.scan(selected, want, powerAtMachine);
       scanCache.iface = selected;
       scanCache.slaves = found;
       power = want;
@@ -396,7 +398,8 @@
               {#each Array(pickModule?.out_bits ?? 0) as _, b}<option value={b}>{b}</option>{/each}
             </select>
           </label>
-          <button class="btn primary" onclick={scanPowered} disabled={scanning || working}>{scanning ? 'Scanning…' : 'Switch on and scan'}</button>
+          {#if !isSimIface}<label class="check small"><input type="checkbox" bind:checked={powerAtMachine} /> At the machine</label>{/if}
+          <button class="btn primary" onclick={scanPowered} disabled={scanning || working || (!isSimIface && !powerAtMachine)}>{scanning ? 'Scanning…' : 'Switch on and scan'}</button>
           <span class="small muted">The output that closes the drive contactor. Held on while connected, off at disconnect. The drives stay switched off.</span>
         {/if}
       </div>
@@ -543,6 +546,7 @@
   .power > strong { align-self: center; font-size: 17px; }
   .power .field select { width: 190px; }
   .power .small { align-self: center; max-width: 60ch; }
+  .power .check { align-self: center; display: flex; align-items: center; gap: 6px; }
   .mod dl { margin: 8px 10px; display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; font-size: 12px; }
   .mod dt { color: var(--ink-3); font-family: var(--sans); font-size: 13px; }
   .mod dd { margin: 0; text-align: right; }

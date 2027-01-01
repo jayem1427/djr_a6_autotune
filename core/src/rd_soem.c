@@ -80,6 +80,9 @@ typedef struct soem_t {
     rd_atomic64 keeper_stop;
     rd_atomic64 keeper_wkc;
     rd_atomic64 keeper_frames;
+    int rt_priority;   /* the keeper runs real-time like the cycle thread: it alone feeds the modules' watchdogs */
+    int powered;       /* the power outputs were switched on: on destroy, wait for the drives to go */
+    int n_modules;     /* slaves that answered before the power outputs came on */
 } soem_t;
 
 const char *rd_soem_version(void) { return RD_SOEM_TAG; }
@@ -211,6 +214,10 @@ static void keeper_fn(void *arg)
 {
     soem_t *T = (soem_t *)arg;
     int64_t next = rd_now_ns();
+    if (T->rt_priority > 0) {
+        char note[200];
+        (void)rd_thread_make_realtime(T->rt_priority, -1, note, sizeof note); /* best effort, as the cycle thread */
+    }
     while (!rd_atomic_load(&T->keeper_stop)) {
         int i, w;
         /* Written between this thread's own receive and send: nothing else
@@ -267,6 +274,44 @@ static int wkc_of_group(const ecx_contextt *ctx, int g)
     return ctx->grouplist[g].outputsWKC * 2 + ctx->grouplist[g].inputsWKC;
 }
 
+/* A servo drive, not an I/O module (issue #31): a CoE slave whose 0x1000
+ * device type says CiA402, or whose device type cannot be read (benefit of
+ * the doubt goes to "drive": its outputs are never switchable). Slave i is
+ * 1-based and at least in PREOP. */
+static int slave_is_drive(soem_t *T, int i)
+{
+    const ec_slavet *s = &T->ctx->slavelist[i];
+    uint32 dt = 0;
+    int sz = (int)sizeof dt;
+    if (!(s->mbx_proto & ECT_MBXPROT_COE)) return 0;
+    if (ecx_SDOread(T->ctx, (uint16)i, 0x1000, 0, FALSE, &sz, &dt, EC_TIMEOUTRXM) > 0 && sz == 4)
+        return (etohl(dt) & 0xFFFFu) == 402u;
+    return 1;
+}
+
+/* Every slave of group g to `state`, one by one (no broadcast). */
+static int request_state_group(soem_t *T, int g, int state, const char *name)
+{
+    ecx_contextt *ctx = T->ctx;
+    char msg[400];
+    int i;
+    for (i = 1; i <= ctx->slavecount; i++) {
+        if (ctx->slavelist[i].group != g) continue;
+        ctx->slavelist[i].state = (uint16)state;
+        (void)ecx_writestate(ctx, (uint16)i);
+    }
+    for (i = 1; i <= ctx->slavecount; i++) {
+        if (ctx->slavelist[i].group != g) continue;
+        if (ecx_statecheck(ctx, (uint16)i, (uint16)state, T->state_timeout_us) != state) {
+            describe_states(T, state, msg, sizeof msg);
+            rd_set_error("not every slave reached %s: %s", name, msg[0] ? msg : "timeout");
+            return RD_ERR_IO;
+        }
+    }
+    (void)ecx_readstate(ctx);
+    return RD_OK;
+}
+
 /* Step 1: the modules that answer now (all of them, group 0) to OP with the
  * power outputs on. */
 static int power_up_modules(soem_t *T, const rd_open_options *o)
@@ -281,7 +326,18 @@ static int power_up_modules(soem_t *T, const rd_open_options *o)
         return RD_ERR_IO;
     }
     (void)ecx_readstate(ctx);
-    for (i = 1; i <= ctx->slavecount; i++) ctx->slavelist[i].group = 0;
+    /* Only I/O modules may run here: SOEM's group 0 maps every slave, and a
+     * drive taken to OP without its SYNC0 setup fails (AL 0x0030). */
+    for (i = 1; i <= ctx->slavecount; i++) {
+        if (slave_is_drive(T, i)) {
+            rd_set_error("drive at bus position %d answers before the drive power output is switched on: every "
+                         "drive must be powered by the output, or none (then leave the drive power output out)",
+                         i - 1);
+            return RD_ERR_UNSUPPORTED;
+        }
+        ctx->slavelist[i].group = 0;
+    }
+    T->n_modules = ctx->slavecount;
     ctx->manualstatechange = 1;
     used = ecx_config_map_group(ctx, T->iomap, 0);
     if (used < 0 || used > RD_IOMAP_BYTES / 2) {
@@ -298,21 +354,10 @@ static int power_up_modules(soem_t *T, const rd_open_options *o)
         return RD_ERR_IO;
     }
     T->keeper_running = 1;
-    ctx->slavelist[0].state = EC_STATE_SAFE_OP;
-    (void)ecx_writestate(ctx, 0);
-    if (ecx_statecheck(ctx, 0, EC_STATE_SAFE_OP, T->state_timeout_us) != EC_STATE_SAFE_OP) {
-        describe_states(T, EC_STATE_SAFE_OP, msg, sizeof msg);
-        rd_set_error("I/O modules did not reach SAFEOP: %s", msg);
-        return RD_ERR_IO;
-    }
-    ctx->slavelist[0].state = EC_STATE_OPERATIONAL;
-    (void)ecx_writestate(ctx, 0);
-    if (ecx_statecheck(ctx, 0, EC_STATE_OPERATIONAL, T->state_timeout_us) != EC_STATE_OPERATIONAL) {
-        describe_states(T, EC_STATE_OPERATIONAL, msg, sizeof msg);
-        rd_set_error("I/O modules did not reach OP: %s", msg);
-        return RD_ERR_IO;
-    }
-    (void)ecx_readstate(ctx);
+    T->powered = 1;
+    if (request_state_group(T, 0, EC_STATE_SAFE_OP, "SAFEOP (I/O modules)") != RD_OK) return RD_ERR_IO;
+    if (request_state_group(T, 0, EC_STATE_OPERATIONAL, "OP (I/O modules)") != RD_OK) return RD_ERR_IO;
+    (void)msg;
     /* Process data must flow with the right working counter before the
      * wait starts: otherwise the outputs are not on. */
     deadline = rd_now_ns() + 1000000000LL;
@@ -409,6 +454,22 @@ static int attach_slaves(soem_t *T, int before, int n)
         uint32 eedat;
         int nSM, SMc;
         uint16 ssigen;
+        {
+            /* The new slaves must come after the running ones in bus order
+             * (a plain line). Behind a junction a powered branch can come
+             * first: then this position is a running module, which the
+             * writes below would take out of OP, power output included. */
+            uint16 sta = 0;
+            if (ecx_APRD(&ctx->port, ADPh, ECT_REG_STADR, sizeof sta, &sta, EC_TIMEOUTRET3) > 0) {
+                sta = etohs(sta);
+                if (sta >= EC_NODEOFFSET + 1 && sta <= EC_NODEOFFSET + before) {
+                    rd_set_error("bus position %d is a module that already runs (station 0x%04X): the powered "
+                                 "slaves are not all behind the modules in bus order (a junction?). Not supported.",
+                                 slave - 1, (unsigned)sta);
+                    return RD_ERR_UNSUPPORTED;
+                }
+            }
+        }
         memset(s, 0, sizeof *s);
         b = 0;
         (void)ecx_APWR(&ctx->port, ADPh, ECT_REG_DLPORT, sizeof b, &b, EC_TIMEOUTRET3);
@@ -594,6 +655,9 @@ static int build_io_table(soem_t *T, rd_bus *bus, const rd_open_options *o)
         ec_slavet *s = &ctx->slavelist[i];
         rd_io *io;
         if (bus->pos_to_idx[i - 1] >= 0) continue;
+        /* A drive that is not an axis is not an I/O module: its process
+         * data hold a controlword (review of issue #31). */
+        if (slave_is_drive(T, i)) continue;
         if (bus->n_io >= RD_MAX_IO) break;
         io = &bus->io[bus->n_io++];
         memset(io, 0, sizeof *io);
@@ -807,24 +871,7 @@ static int soem_request_state(soem_t *T, int state, const char *name)
 /* Group 1 only (power mode): one slave at a time, the modules stay in OP. */
 static int request_state_group1(soem_t *T, int state, const char *name)
 {
-    ecx_contextt *ctx = T->ctx;
-    char msg[400];
-    int i;
-    for (i = 1; i <= ctx->slavecount; i++) {
-        if (ctx->slavelist[i].group != 1) continue;
-        ctx->slavelist[i].state = (uint16)state;
-        (void)ecx_writestate(ctx, (uint16)i);
-    }
-    for (i = 1; i <= ctx->slavecount; i++) {
-        if (ctx->slavelist[i].group != 1) continue;
-        if (ecx_statecheck(ctx, (uint16)i, (uint16)state, T->state_timeout_us) != state) {
-            describe_states(T, state, msg, sizeof msg);
-            rd_set_error("not every slave reached %s: %s", name, msg[0] ? msg : "timeout");
-            return RD_ERR_IO;
-        }
-    }
-    (void)ecx_readstate(ctx);
-    return RD_OK;
+    return request_state_group(T, 1, state, name);
 }
 
 static int soem_go_op(rd_transport *tr, rd_bus *bus)
@@ -910,6 +957,19 @@ static void soem_destroy(rd_transport *tr)
                 (void)ecx_writestate(T->ctx, 0);
                 (void)ecx_statecheck(T->ctx, 0, EC_STATE_INIT, 500000);
             }
+            if (T->powered) {
+                /* The power outputs are off (modules in INIT). Drives can run
+                 * on their DC link for seconds: wait until they are gone, so
+                 * the next open finds them missing and powers them up again
+                 * instead of configuring drives that are browning out. */
+                int64_t deadline = rd_now_ns() + 10000000000LL;
+                while (rd_now_ns() < deadline) {
+                    uint16 w = 0;
+                    int n = ecx_BRD(&T->ctx->port, 0x0000, ECT_REG_TYPE, sizeof w, &w, EC_TIMEOUTSAFE);
+                    if (n >= 0 && n <= T->n_modules) break;
+                    rd_sleep_us(100000);
+                }
+            }
             ecx_close(T->ctx);
         }
         free(T->ctx);
@@ -988,6 +1048,7 @@ static soem_t *soem_alloc(const rd_open_options *opt)
     if (T->rx_timeout_us < 20) T->rx_timeout_us = 20;
     T->state_timeout_us = opt->state_timeout_ms * 1000;
     T->dc_enable = opt->dc_enable;
+    T->rt_priority = opt->rt_priority;
     return T;
 }
 
@@ -1053,6 +1114,20 @@ int rd_soem_scan_powered(const char *ifname, const rd_open_options *opt, rd_slav
         rd_set_error("no EtherCAT slaves found on '%s': the module with the drive power output must answer",
                      ifname);
         return RD_ERR_IO;
+    }
+    (void)ecx_statecheck(T->ctx, 0, EC_STATE_PRE_OP, 2000000);
+    (void)ecx_readstate(T->ctx);
+    for (i = 1; i <= T->ctx->slavecount; i++) {
+        if (slave_is_drive(T, i)) {
+            /* Drives already answer (powered some other way, or still up
+             * from the last session): a plain scan, the outputs stay off. */
+            T->ctx->manualstatechange = 1;
+            (void)ecx_config_map_group(T->ctx, T->iomap, 0);
+            n = T->ctx->slavecount;
+            for (i = 0; i < n && i < max; i++) slave_info(T, i + 1, &out[i]);
+            soem_destroy(&T->base);
+            return n < max ? n : max;
+        }
     }
     if ((rc = power_and_attach(T, opt, &before)) != RD_OK) {
         soem_destroy(&T->base);

@@ -261,10 +261,12 @@ def setup_from_dict(data: Any) -> MachineSetup:
         if not isinstance(axis.stimulus, dict):
             raise BadRequest(f"{label}: stimulus must be an object")
         axis.stimulus = {str(k): _num(v, f"{label}: stimulus {k}") for k, v in axis.stimulus.items() if v is not None}
-        axis.brake = bool(axis.brake)
+        if not isinstance(axis.brake, bool):
+            raise BadRequest(f"{label}: brake must be true or false")
         axis.brake_output = _io_output(axis.brake_output, f"{label}: brake_output") if axis.brake_output is not None else None
-        axis.brake_release_ms = _num(axis.brake_release_ms, f"{label}: brake_release_ms", integer=True)
-        axis.brake_engage_ms = _num(axis.brake_engage_ms, f"{label}: brake_engage_ms", integer=True)
+        # An emptied field arrives as null: the core default (200 ms).
+        axis.brake_release_ms = 0 if axis.brake_release_ms is None else _num(axis.brake_release_ms, f"{label}: brake_release_ms", integer=True)
+        axis.brake_engage_ms = 0 if axis.brake_engage_ms is None else _num(axis.brake_engage_ms, f"{label}: brake_engage_ms", integer=True)
         axes.append(axis)
     setup.axes = axes
     if not isinstance(setup.power_outputs, list):
@@ -641,8 +643,10 @@ async def scan(request):
         return _json(await _call(request, _svc(request).scan, iface))
     if not isinstance(power, list):
         raise BadRequest("power_outputs must be a list of {position, bit}")
-    # Like connect, switching on drive power moves nothing: the drives come
-    # up switched off. No at-the-machine tick needed (io/set needs one).
+    # Outputs named here (not the saved ones) could be any output of the
+    # machine (a spindle, a clamp), held on for the scan: a person must be there.
+    if power and not iface.startswith("sim://"):
+        _require_at_machine(body)
     return _json(await _call(request, _svc(request).scan, iface, power))
 
 
@@ -690,6 +694,19 @@ async def connect(request):
             )
         else:
             setup = setup_from_dict(body)
+            # Outputs a body leaves out keep their saved values (issue #31):
+            # a script that sends only its axes must not drop the contactor
+            # or a brake output from the saved setup.
+            saved = await _setup_for(request, setup.interface)
+            if "power_outputs" not in body:
+                setup.power_outputs = list(saved.power_outputs)
+            by_name = {a.name: a for a in saved.axes}
+            for raw, axis in zip(body["axes"], setup.axes):
+                old = by_name.get(axis.name)
+                if old is not None and isinstance(raw, dict) and "brake_output" not in raw:
+                    axis.brake_output = old.brake_output
+                    axis.brake_release_ms = old.brake_release_ms
+                    axis.brake_engage_ms = old.brake_engage_ms
     else:
         setup = await _call(request, svc.get_setup)
     await _call(request, svc.connect, setup)

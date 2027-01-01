@@ -16,6 +16,9 @@
 enum { ST_NOT_READY, ST_SWITCH_ON_DISABLED, ST_READY, ST_SWITCHED_ON, ST_OP_ENABLED, ST_QUICK_STOP,
        ST_FAULT_REACTION, ST_FAULT };
 
+/* Cycles without a right working counter after which an I/O brake closes. */
+#define BRAKE_PD_MISS 3
+
 static int cia_state(uint16_t sw)
 {
     if ((sw & 0x4F) == 0x08) return ST_FAULT;
@@ -491,16 +494,19 @@ static void rt_cia402(rd_bus *b, rd_slave *s)
         cw = 0x0006; /* shutdown: the drive's own 0x605B ramp / brake sequence */
         if (s->brake_io >= 0 && s->op) {
             /* A brake on an I/O output: close it first, keep holding the
-             * position until it has closed, then switch off. Only when the
-             * brake was open (a forced off clears brake_released first). */
+             * position until it has closed, then switch off. brake_engaging
+             * also runs when the brake closed earlier while the drive kept
+             * holding (a latched stop); a forced off clears it. */
             if (s->brake_released) {
                 s->brake_released = 0;
                 s->brake_on_cycles = 0;
                 s->brake_engaging = s->brake_engage_cycles;
             }
-            if (s->brake_engaging > 0) {
+            if (s->brake_engaging > 0 && s->cw_prev == 0x000F) {
                 s->brake_engaging--;
                 cw = 0x000F;
+            } else {
+                s->brake_engaging = 0;
             }
         } else {
             s->brake_engaging = 0;
@@ -552,13 +558,23 @@ static void rt_cia402(rd_bus *b, rd_slave *s)
     /* Brake output: open only after brake_release_ms of operation enabled,
      * asked for, with no quick stop or fault. Anything else closes it. */
     if (s->brake_io >= 0) {
-        if (s->want_enable) s->brake_engaging = 0;
-        /* wkc_ok: the drive's state is known. When the drives drop off the
-         * bus (their contactor fell out) the modules may still be there, and
-         * a brake left open would let a vertical axis fall. */
-        if (s->op && cw == 0x000F && s->want_enable && !s->qstop && !s->fault && b->wkc_ok) {
-            if (!s->brake_released && ++s->brake_on_cycles >= s->brake_release_cycles) s->brake_released = 1;
+        /* The drive's state must be known: the working counter right this
+         * cycle or lost for at most BRAKE_PD_MISS cycles, whatever
+         * wkc_error_limit says. When the drives drop off the bus (their
+         * contactor fell out) the modules may still be there, and a brake
+         * left open would let a vertical axis fall. No stop latched: after a
+         * stop the brake stays closed until the stop is cleared. */
+        if (s->op && cw == 0x000F && s->want_enable && !s->qstop && !s->fault && b->wkc_ok &&
+            b->wkc_bad_run < BRAKE_PD_MISS && !b->stop_latched) {
+            /* Release time counts only cycles with fresh inputs. */
+            if (!s->brake_released && b->pd_fresh && ++s->brake_on_cycles >= s->brake_release_cycles)
+                s->brake_released = 1;
+            if (s->brake_released) s->brake_engaging = 0;
         } else {
+            if (s->brake_released && s->op && cw == 0x000F && !s->fault)
+                s->brake_engaging = s->brake_engage_cycles; /* still holding: a switch-off waits for the brake */
+            else if (s->want_enable && s->brake_engaging > 0)
+                s->brake_engaging--;
             s->brake_released = 0;
             s->brake_on_cycles = 0;
         }
@@ -1511,6 +1527,7 @@ static void rt_cycle(rd_bus *b, int64_t now)
     b->wkc = wkc;
     if (frame) rd_atomic_add(&b->good_cycles, 1);
     else rd_atomic_store(&b->good_cycles, 0);
+    b->pd_fresh = in_op && frame && wkc == tr->expected_wkc;
     if (in_op) {
         if (frame && wkc == tr->expected_wkc) {
             b->wkc_ok = 1;

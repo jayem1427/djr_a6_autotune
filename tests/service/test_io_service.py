@@ -205,3 +205,68 @@ def test_fake_bus_refuses_power_outputs(tmp_path, monkeypatch):
     with pytest.raises(ServiceError, match="real-time core"):
         svc.connect(s)
     svc.close()
+
+
+# ---- review fixes (round 1) --------------------------------------------------
+
+
+def test_io_set_refuses_a_drive_position(make_svc):
+    svc = make_svc()
+    svc.connect(powered_setup())
+    with pytest.raises(ServiceError, match="not an I/O module"):
+        svc.io_set(4, 0, True)
+    assert all(m["position"] in (0, 1, 2) for m in svc.io_list())
+
+
+def test_io_set_refuses_switching_on_while_stop_latched(make_svc):
+    svc = make_svc()
+    svc.connect(powered_setup())
+    svc.stop()
+    with pytest.raises(ServiceError, match="stop latched"):
+        svc.io_set(1, 3, True)
+    svc.io_set(1, 3, False)  # switching off is always allowed
+
+
+def test_power_and_brake_outputs_cannot_change_while_connected(make_svc):
+    svc = make_svc()
+    svc.connect(powered_setup())
+    changed = powered_setup(brake_output=IoOutput(1, 1))
+    with pytest.raises(ServiceError, match="brake outputs"):
+        svc.put_setup(changed)
+    no_power = powered_setup()
+    no_power.power_outputs = []
+    with pytest.raises(ServiceError, match="drive power outputs"):
+        svc.put_setup(no_power)
+    svc.put_setup(powered_setup())  # unchanged: fine
+
+
+def test_saved_power_outputs_only_on_their_own_interface(make_svc):
+    svc = make_svc()
+    svc.put_setup(powered_setup())
+    # Same simulator family, another interface: the saved outputs are not used.
+    assert len(svc.scan("sim://a6x2?io=3&power=1&x=1")) == 3
+    assert len(svc.scan(IF)) == 5
+
+
+def test_tolerant_loader_refuses_non_whole_outputs():
+    for bad in ({"position": 1.5, "bit": 0}, {"position": 1, "bit": True}, {"position": "1", "bit": 0}, {}):
+        with pytest.raises(BadRequest):
+            setup_from_dict({"power_outputs": [bad]})
+
+
+def test_brake_on_a_ganged_drive_is_refused_by_the_core(make_svc):
+    from djr_a6_autotune.contracts import SlaveConfig  # noqa: F401
+    bus = rt.RtBus(sim_fast=True, rt_priority=0, lock_memory=False)
+    from djr_a6_autotune.drives import a6ec
+
+    def cfg(pos, brake=None):
+        p = a6ec.PROFILE
+        return SlaveConfig(position=pos, rx_pdos=list(p.rx_pdos), tx_pdos=list(p.tx_pdos),
+                           startup_sdos=list(p.startup_sdos), dc_sync0_shift_ns=300_000, brake_output=brake)
+
+    bus.open(IF, [cfg(3, (1, 1)), cfg(4)], 1000, power_outputs=[(1, 0)])
+    try:
+        with pytest.raises(rt.RtBusError, match="cannot have a brake output"):
+            bus.set_gang(3, 4, 1, 1000.0)
+    finally:
+        bus.close()

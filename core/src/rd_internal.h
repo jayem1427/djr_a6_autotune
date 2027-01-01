@@ -377,6 +377,7 @@ struct rd_bus {
     int wkc, wkc_ok, wkc_bad_run;
     int64_t wkc_errors, overruns;
     int stop_latched, stop_code, disable_after_stop;
+    int pd_fresh; /* this cycle's frame came back with the expected working counter */
     int64_t last_active_cycle; /* last cycle any drive was asked on, on, moving or a play ran; -1 = never */
     int disable_settle; /* cycles at rest since the stop ramp ended */
     char stop_reason[RD_REASON_LEN];

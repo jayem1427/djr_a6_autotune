@@ -140,6 +140,9 @@
     for (const a of out.axes) {
       for (const l of a.limit_inputs) if (l.source_slave === undefined || l.source_slave === a.slave) l.source_slave = null;
       for (const f of a.followers ?? []) for (const l of f.limit_inputs) if (l.source_slave === undefined || l.source_slave === f.slave) l.source_slave = null;
+      // An emptied brake time field is null: 0 = the core default (200 ms).
+      if (a.brake_release_ms == null) a.brake_release_ms = 0;
+      if (a.brake_engage_ms == null) a.brake_engage_ms = 0;
       a.stimulus = Object.fromEntries(Object.entries(a.stimulus ?? {}).filter(([, v]) => typeof v === 'number' && Number.isFinite(v as number)));
     }
     return out;
@@ -247,8 +250,18 @@
     try {
       const setup = await api.importLinuxcnc(iniPath);
       const keepIface = draft?.interface;
+      const keepPower = draft?.power_outputs ?? [];
+      const keepBrakes = new Map((draft?.axes ?? []).filter((a) => a.brake_output).map((a) => [a.slave, a]));
       sd.draft = JSON.parse(JSON.stringify(setup));
       if (sd.draft && !sd.draft.interface && keepIface) sd.draft.interface = keepIface;
+      // The INI knows nothing of I/O module outputs (issue #31): keep them, by drive.
+      if (sd.draft) {
+        if (!sd.draft.power_outputs?.length) sd.draft.power_outputs = keepPower;
+        for (const a of sd.draft.axes) {
+          const old = keepBrakes.get(a.slave);
+          if (old && !a.brake_output) { a.brake_output = old.brake_output; a.brake_release_ms = old.brake_release_ms; a.brake_engage_ms = old.brake_engage_ms; }
+        }
+      }
       sd.selected = 0;
       sd.warnings = []; sd.savedNote = '';
       // The importer reports what it could not carry over as log lines.
@@ -668,7 +681,7 @@
                       <label class="field"><span>Release <span class="unit">ms</span></span><input class="input num" type="number" min="0" max="5000" bind:value={axis.brake_release_ms} placeholder="200" /></label>
                       <label class="field"><span>Engage <span class="unit">ms</span></span><input class="input num" type="number" min="0" max="5000" bind:value={axis.brake_engage_ms} placeholder="200" /></label>
                     </div>
-                    <p class="small muted">Output on once the drive holds position, for the release time before motion. Off before the drive switches off, held for the engage time. Off at once on a fault, a lost bus or STOP. 0 = 200 ms.</p>
+                    <p class="small muted">Output on once the drive holds position, for the release time before motion. Off before the drive switches off, held for the engage time (STOP and disarm too). Off at once on a fault or a lost bus. 0 = 200 ms.</p>
                   {/if}
                 {:else}
                   <p class="small muted">No I/O module with outputs on the bus. A brake wired to the drive's own brake output needs nothing here.</p>
@@ -797,7 +810,7 @@
               {#if !outOptions.some((x) => x.key === outKey(o))}<option value={outKey(o)}>Module {o.position}, output {o.bit}</option>{/if}
               {#each outOptions as x}<option value={x.key}>{x.label}</option>{/each}
             </select>
-            <button class="btn sm quiet" onclick={() => draft.power_outputs?.splice(i, 1)}>Remove</button>
+            <button class="btn sm quiet" onclick={() => draft.power_outputs?.splice(i, 1)}>Remove output</button>
           </span>
         {/each}
         {#if !(draft.power_outputs ?? []).length}<span class="small muted">None: drives powered on their own.</span>{/if}

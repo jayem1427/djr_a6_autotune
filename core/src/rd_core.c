@@ -251,6 +251,7 @@ static int fix_options(rd_open_options *o, const rd_open_options *in)
         *o = *in;
         if (o->heartbeat_timeout_ms <= 0) o->heartbeat_timeout_ms = 500;
         if (o->wkc_error_limit <= 0) o->wkc_error_limit = 3;
+        if (o->wkc_error_limit > 1000) o->wkc_error_limit = 1000;
         if (o->limit_debounce_us <= 0) o->limit_debounce_us = 5000;
         if (o->ferr_delay_cycles < 0) o->ferr_delay_cycles = 2;
         if (o->ferr_delay_cycles > RD_CMD_HIST) o->ferr_delay_cycles = RD_CMD_HIST;
@@ -506,8 +507,9 @@ rd_bus *rd_open(const char *ifname, const rd_slave_config *slaves, int n_slaves,
         if (slaves[i].brake_enable &&
             (slaves[i].brake_output.position < 0 || slaves[i].brake_output.position >= 256 ||
              slaves[i].brake_output.bit < 0 || slaves[i].brake_output.bit > 31 || slaves[i].brake_release_ms < 0 ||
-             slaves[i].brake_release_ms > 10000 || slaves[i].brake_engage_ms < 0 || slaves[i].brake_engage_ms > 10000)) {
-            rd_set_error("slave %d: bad brake output (position 0..255, bit 0..31, times 0..10000 ms)",
+             slaves[i].brake_release_ms > 2000 || slaves[i].brake_engage_ms < 0 || slaves[i].brake_engage_ms > 2000)) {
+            /* 2 s at most: enable, disable and close wait 3 s or more. */
+            rd_set_error("slave %d: bad brake output (position 0..255, bit 0..31, times 0..2000 ms)",
                          slaves[i].position);
             return NULL;
         }
@@ -1296,6 +1298,12 @@ int rd_set_gang(rd_bus *b, int leader, int follower, int follower_sign, double r
     if (follower_sign != 1 && follower_sign != -1) {
         rd_set_error("gang %d/%d: follower sign must be +1 or -1", leader, follower);
         return RD_ERR_ARG;
+    }
+    if (b->slaves[a].brake_io >= 0 || b->slaves[f].brake_io >= 0) {
+        /* One side would hold through the engage time while the other
+         * switches off: racking, then the enable watchdog. */
+        rd_set_error("gang %d/%d: a drive of a gang cannot have a brake output", leader, follower);
+        return RD_ERR_UNSUPPORTED;
     }
     if (!isfinite(racking_limit_counts) || !(racking_limit_counts > 0.0) ||
         racking_limit_counts > RD_MAX_RACKING_COUNTS) {

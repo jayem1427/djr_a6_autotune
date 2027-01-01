@@ -182,7 +182,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             + ("" if row["tunable"] or not row.get("is_drive", True) else "   (no gain map: monitor and jog only)")
         )
     if not drives:
-        print(f"no drives found ({len(rows)} other modules: drives powered?)")
+        print(f"no drives found; {len(rows)} other modules. Drive power off, or drives behind a drive power output (Machine screen)")
         return 1
     return 0
 
