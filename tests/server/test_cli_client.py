@@ -189,6 +189,8 @@ def test_watch_follows_a_run_and_is_not_a_window(capsys):
             assert all("trace" not in e for e in lines if e["type"] == "tune.measurement")
             assert lines[-1]["run_id"] == rid
             await h.finish_run()
+            # Answering Apply changes? can move X back: a new run waits for it to stand still.
+            await h.wait_status(lambda st: not any(a["busy"] for a in st["axes"] if a["name"] == "X"), timeout=10)
 
             watcher = asyncio.create_task(asyncio.to_thread(cli.main, ["watch", "--until-run-ends", "--port", port]))
             for _ in range(200):
