@@ -18,12 +18,12 @@ import ipaddress
 import json
 import logging
 import hmac
-import html
 import inspect
 import math
 import secrets
 import signal
 import socket
+import sys
 import threading
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
@@ -54,15 +54,18 @@ _DESK = web.AppKey("proposals", ProposalDesk)
 # How this process ends itself after Quit: set by run(), absent under tests.
 QUIT_HOOK = web.AppKey("quit_hook", object)
 TOKEN_KEY = web.AppKey("token", str)
+PAIR_KEY = web.AppKey("pairing", object)
 
 # Who may move the machine. Every POST, PUT and DELETE under /api/ needs the
-# session token in this header, except the routes in TOKEN_FREE. The page gets
-# the token from index.html (a meta tag) or GET /api/session; both are refused
-# to other web pages by the Host and Origin checks. The token stops a mistaken
-# or misled program on this PC (a script, an assistant) from starting motion.
-# It does not stop a hostile one: that can read the token from the page.
+# session token in this header, except the routes in TOKEN_FREE. The token is
+# never served over HTTP (since 2027-01-01): the app's own window gets it from
+# Python through the web view's bridge (pywebview js_api), and a browser gets
+# it from POST /api/pair with the pairing code printed in the terminal the app
+# was started from. So a program on this PC (a script, an assistant with a
+# shell) cannot read it with one request, as it could from the page before.
 TOKEN_HEADER = "X-DJR-Token"
-TOKEN_META = "djr-token"
+PAIR_ATTEMPTS = 5  # wrong codes before pairing is off until the app restarts
+PAIR_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # no 0/O, 1/I/L
 TOKEN_FREE = {
     # Anything may make the machine safer.
     ("POST", "/api/stop"): "stop",
@@ -75,6 +78,9 @@ TOKEN_FREE = {
     # Asks for something and does nothing. Accepting it needs the token and the
     # at-the-machine tick.
     ("POST", "/api/proposals"): "proposal added",
+    # Trades the pairing code from the terminal for the token. Wrong codes are
+    # counted; after PAIR_ATTEMPTS pairing is off until the app restarts.
+    ("POST", "/api/pair"): "pair a browser",
 }
 # What a request marked as coming from the command line or the MCP server may
 # reach, token or not. Neither asks for the token; this holds even if one had
@@ -511,7 +517,7 @@ def _make_guard(bound_host: str, allowed_hosts: Optional[Sequence[str]] = None):
             return _error("Unexpected Host header", 403)
         origin = request.headers.get("Origin")
         is_ws = request.path == "/ws"
-        checked = is_ws or request.path == "/api/session" or request.method not in ("GET", "HEAD", "OPTIONS")
+        checked = is_ws or request.method not in ("GET", "HEAD", "OPTIONS")
         if origin is not None and checked and not _same_origin(origin, host):
             return _error("Cross-origin request refused", 403)
         if request.path.startswith("/api/") and request.method in ("POST", "PUT") and request.can_read_body:
@@ -699,10 +705,51 @@ async def system_check(request):
     return _json(await _call(request, fn))
 
 
-async def session(request):
-    """The session token, for a page that did not get it in index.html (the
-    Vite dev server). Same-origin only: the guard refuses other web pages, and
-    without CORS headers a browser does not let another origin read it."""
+class Pairing:
+    """The browser pairing code: shown only in the terminal the app was
+    started from, traded once per browser tab for the session token."""
+
+    def __init__(self) -> None:
+        self.code = "".join(secrets.choice(PAIR_ALPHABET) for _ in range(8))
+        self.wrong = 0
+        self.lock = threading.Lock()
+
+    @property
+    def shown(self) -> str:
+        return f"{self.code[:4]}-{self.code[4:]}"
+
+    @property
+    def locked(self) -> bool:
+        return self.wrong >= PAIR_ATTEMPTS
+
+    def check(self, given: Any) -> bool:
+        text = "".join(c for c in str(given or "").upper() if c.isalnum())
+        with self.lock:
+            if self.locked:
+                return False
+            if hmac.compare_digest(text.encode(), self.code.encode()):
+                return True
+            self.wrong += 1
+            return False
+
+
+async def pair_state(request):
+    """Whether a browser can still pair. Never the code, never the token."""
+    pairing = request.app[PAIR_KEY]
+    return _json({"pairing": "locked" if pairing.locked else "open", "header": TOKEN_HEADER})
+
+
+async def pair(request):
+    """The pairing code from the terminal for the session token."""
+    body = await _body(request)
+    pairing = request.app[PAIR_KEY]
+    if pairing.locked:
+        return _error("Pairing is off after too many wrong codes. Restart the app, or use its own window.", 403)
+    if not isinstance(body, dict) or not pairing.check(body.get("code")):
+        left = max(0, PAIR_ATTEMPTS - pairing.wrong)
+        request.app[_HUB].emit_log("warn", f"pairing  wrong code  {left} tries left")
+        return _error(f"Wrong pairing code ({left} tries left). It is printed where the app was started.", 403)
+    request.app[_HUB].emit_log("info", "pairing  browser paired")
     return _json({"token": request.app[TOKEN_KEY], "header": TOKEN_HEADER})
 
 
@@ -1336,11 +1383,9 @@ def _static_handlers(static_dir: Path):
         path = root / "index.html"
         if not path.is_file():
             return web.Response(text=_NO_UI, content_type="text/html", headers={"Cache-Control": "no-cache"})
-        # The session token goes into the page itself, so only a page this
-        # server served (same origin) can send it back.
-        meta = f'<meta name="{TOKEN_META}" content="{html.escape(request.app[TOKEN_KEY])}">'
+        # No token in the page (it was a meta tag until 2027-01-01): any local
+        # program could read it there. See Pairing and the window's bridge.
         text = path.read_text(encoding="utf-8")
-        text = text.replace("<head>", "<head>\n    " + meta, 1) if "<head>" in text else meta + text
         return web.Response(
             text=text, content_type="text/html",
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", **NO_FRAMES},
@@ -1382,6 +1427,7 @@ def create_app(
     app[_URGENT] = ThreadPoolExecutor(max_workers=2, thread_name_prefix="a6tune-stop")
     app[_DESK] = ProposalDesk(service, hub.emit, check_retune_tightens)
     app[TOKEN_KEY] = secrets.token_urlsafe(32)
+    app[PAIR_KEY] = Pairing()
 
     async def on_startup(app: web.Application) -> None:
         hub.start(asyncio.get_running_loop())
@@ -1404,7 +1450,8 @@ def create_app(
     r.add_post("/api/connect", connect)
     r.add_post("/api/disconnect", disconnect)
     r.add_get("/api/status", status)
-    r.add_get("/api/session", session)
+    r.add_get("/api/pair", pair_state)
+    r.add_post("/api/pair", pair)
     r.add_get("/api/system/check", system_check)
     r.add_get("/api/bus", bus_handover)
     r.add_post("/api/bus/take", bus_take)
@@ -1486,6 +1533,18 @@ def create_app(
     return app
 
 
+def window_bridge(token: str) -> Any:
+    """What the app's own window may ask Python for (pywebview js_api, not
+    HTTP): the session token. Held in a closure, not an attribute, because
+    newer pywebview versions expose attributes to the page as well."""
+
+    class Bridge:
+        def session_token(self) -> str:
+            return token
+
+    return Bridge()
+
+
 def _open_ui(url: str) -> None:
     try:
         webbrowser.open(url)
@@ -1504,6 +1563,15 @@ def run(
         shown = f"[{shown}]"
     url = f"http://{shown}:{port}/"
 
+    def tell_code(window: bool) -> None:
+        # Only to the terminal: never the log, never an event (anyone can
+        # read those). Started without a terminal and with the window, the
+        # code is not printed: the window needs none.
+        if window and not sys.stdout.isatty():
+            return
+        print(f"Browser pairing code: {app[PAIR_KEY].shown}  (for a browser or another PC; the app's own window needs none)",
+              flush=True)
+
     webview = None
     if open_window:
         try:
@@ -1517,6 +1585,7 @@ def run(
 
         async def announce(app: web.Application) -> None:
             print(f"DJR A6 Autotune is at {url}  (Quit in the app, or Ctrl+C here)", flush=True)
+            tell_code(False)
             if open_window:
                 asyncio.get_running_loop().call_later(0.3, _open_ui, url)
 
@@ -1561,8 +1630,10 @@ def run(
                 pass
 
     app[QUIT_HOOK] = close_windows  # Quit button: closing the window ends the app
+    tell_code(True)
     try:
-        webview.create_window("DJR A6 Autotune", url, width=1440, height=900, min_size=(1280, 720))
+        webview.create_window("DJR A6 Autotune", url, width=1440, height=900, min_size=(1280, 720),
+                              js_api=window_bridge(app[TOKEN_KEY]))
         webview.start()
     finally:
         loop = state.get("loop")

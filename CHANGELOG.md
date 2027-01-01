@@ -3,7 +3,7 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 version is set in `djr_a6_autotune/__init__.py`.
 
-## Unreleased
+## 0.3.0rc1 (2027-01-01, pre-release)
 
 Tested in the simulator only (including the real `serve --sim` process).
 
@@ -55,6 +55,15 @@ Tested in the simulator only (including the real `serve --sim` process).
 - History says "Source: CLI proposal" for a run started from a CLI proposal.
 
 ### Security (review of the CLI and MCP, 2027-01-01)
+
+- **The session token is no longer served over HTTP** (jonathan's choice after
+  the review). Until now `GET /` (a meta tag) and `GET /api/session` handed it
+  to any program on the PC, or to any PC with `--host`: one `curl` plus
+  `"at_machine": true` moved the machine. Now the app's window gets it from
+  Python through pywebview's bridge, and a browser pairs once per tab with the
+  code `serve` prints to its terminal (**Pair this browser**, `POST
+  /api/pair`, 5 wrong codes lock pairing until restart). Until paired a
+  browser reads only. `GET /api/session` is gone.
 
 An independent review and pen test of the CLI, the MCP server and the HTTP
 guard (simulator, the built .deb in Ubuntu 24.04 containers, the launcher with

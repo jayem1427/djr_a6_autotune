@@ -119,9 +119,9 @@ djr_a6_autotune runs show <new run> --json         # compare
 - No proposal while a finished run waits for Apply changes. A restore
   proposal expires if the backup file changes after it was shown.
 
-This keeps the CLI itself, and an assistant that only has these commands, away
-from motion. It is no defence against a program (or an assistant with a shell)
-that reads the token from the page itself ([PERMISSIONS.md](PERMISSIONS.md#who-can-move-the-machine)).
+The token is never served over HTTP, so a script or an assistant with a shell
+cannot fetch it either: the app's window gets it from Python, a browser needs
+the pairing code printed in the terminal ([PERMISSIONS.md](PERMISSIONS.md#who-can-move-the-machine)).
 
 ## For developers
 

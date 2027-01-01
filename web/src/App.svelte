@@ -7,6 +7,7 @@
   import ReplayBar from './components/ReplayBar.svelte';
   import Dialog from './components/Dialog.svelte';
   import { api, msg } from './lib/api';
+  import { pairing } from './lib/pair.svelte';
   import { exitSim } from './lib/sim';
   import type { BusHandover } from './lib/types';
   import Setup from './screens/Setup.svelte';
@@ -133,6 +134,12 @@
   }
 
   $effect(() => { document.title = `${current.label} | DJR A6 Autotune`; });
+
+  let pairCode = $state('');
+  function pairSubmit(e: Event) {
+    e.preventDefault();
+    pairing.submit(pairCode).then(() => { if (!pairing.asking) pairCode = ''; });
+  }
 </script>
 
 <div class="shell">
@@ -322,6 +329,18 @@
   {#snippet footer()}
     <button class="btn" onclick={() => (quitOpen = false)} disabled={quitting}>Back</button>
     <button class="btn primary" onclick={quit} disabled={quitting}>{quitting ? 'Quitting…' : 'Quit'}</button>
+  {/snippet}
+</Dialog>
+
+<Dialog bind:open={pairing.asking} title="Pair this browser">
+  <form id="pair-form" onsubmit={pairSubmit}>
+    <p class="note">Pairing code: printed in the terminal where the app was started. The app's own window needs none. Until paired, this browser reads only.</p>
+    <label class="check">Code <input type="text" bind:value={pairCode} autocomplete="off" spellcheck="false" maxlength="12" disabled={pairing.busy} /></label>
+    {#if pairing.error}<p class="note error">{pairing.error}</p>{/if}
+  </form>
+  {#snippet footer()}
+    <button class="btn" type="button" onclick={() => pairing.cancel()} disabled={pairing.busy}>Cancel</button>
+    <button class="btn primary" type="submit" form="pair-form" disabled={pairing.busy || !pairCode.trim()}>{pairing.busy ? 'Pairing…' : 'Pair'}</button>
   {/snippet}
 </Dialog>
 

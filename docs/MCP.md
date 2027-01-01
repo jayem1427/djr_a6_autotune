@@ -80,11 +80,11 @@ The waits run on the server's event loop, not on worker threads, and `stop`
 has a thread of its own: open waits never hold up a stop (with 40 waits open
 it answers in well under a second in the test).
 
-What this does not cover: Claude Code or Desktop with a **shell** tool can
-read the app's session token with `curl` and move the machine without any MCP
-tool ([PERMISSIONS.md](PERMISSIONS.md#who-can-move-the-machine)). Do not give
-an assistant on the machine PC shell access while the app is connected to
-real drives, or deny `curl`/`wget` to `127.0.0.1` in its permissions.
+An assistant with a **shell** tool cannot fetch the session token either: the
+server never serves it over HTTP (the window gets it from Python, a browser
+pairs with the code printed in the terminal). It could still read that code
+if it can see the terminal's output, so do not start the app from a terminal
+an assistant reads ([PERMISSIONS.md](PERMISSIONS.md#who-can-move-the-machine)).
 
 `stop` is not an E-stop. A vertical axis stays powered and holding, as with
 the STOP key.

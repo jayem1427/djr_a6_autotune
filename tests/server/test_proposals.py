@@ -175,7 +175,7 @@ def test_mcp_reaches_only_its_own_routes_even_with_the_token():
                 ("POST", "/api/axes/X/arm", {}), ("POST", "/api/tune", {"axes": ["X"]}), ("POST", "/api/clear_stop", {}),
                 ("POST", "/api/axes/X/jog", {"distance": 1}), ("PUT", "/api/axes/X/params", {"values": {"C01.00": 1}}),
                 ("POST", "/api/axes/X/backups/b/restore", {}), ("POST", "/api/disconnect", {}), ("PUT", "/api/setup", {}),
-                ("POST", "/api/test_move", {"axes": ["X"]}), ("GET", "/api/session", None), ("GET", "/api/setup", None),
+                ("POST", "/api/test_move", {"axes": ["X"]}), ("GET", "/api/pair", None), ("POST", "/api/pair", {"code": "x"}), ("GET", "/api/setup", None),
             ):
                 err = await h.call(method, path, body, headers=MCP, expect=403)
                 assert "over MCP" in err["error"]

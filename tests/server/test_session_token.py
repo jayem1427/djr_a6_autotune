@@ -10,6 +10,8 @@ import re
 from djr_a6_autotune.contracts import TuneRequest
 from djr_a6_autotune.server.app import (
     AT_MACHINE_ROUTES,
+    PAIR_ATTEMPTS,
+    PAIR_KEY,
     TOKEN_FREE,
     TOKEN_HEADER,
     check_retune_tightens,
@@ -46,7 +48,7 @@ def test_every_write_route_needs_the_token_unless_listed():
     # The allow-list stays short and each entry says why. A new one has to be added here too.
     assert set(TOKEN_FREE) == {
         ("POST", "/api/stop"), ("POST", "/api/tune/cancel"), ("POST", "/api/runs/{id}/feedback"),
-        ("DELETE", "/api/runs/{id}/feedback/{axis}/{step}"), ("POST", "/api/proposals"),
+        ("DELETE", "/api/runs/{id}/feedback/{axis}/{step}"), ("POST", "/api/proposals"), ("POST", "/api/pair"),
     } and all(TOKEN_FREE.values())
     must = {
         ("POST", "/api/axes/{axis}/arm"), ("POST", "/api/axes/{axis}/disarm"),
@@ -125,29 +127,64 @@ def test_tune_with_at_machine_starts():
     run(go())
 
 
-def test_token_is_in_the_served_page(tmp_path):
+def test_the_token_is_never_served_over_http(tmp_path):
+    """Until 2027-01-01 the page carried the token (meta tag) and GET
+    /api/session returned it: one curl from any program on this PC."""
     (tmp_path / "index.html").write_text("<!doctype html><html><head><title>t</title></head><body></body></html>")
 
     async def go():
         async with Harness(static_dir=tmp_path) as h:
+            for path in ("/", "/index.html", "/api/pair", "/api/status", "/api/setup", "/api/session"):
+                resp = await h.client.get(path)
+                assert h.token not in await resp.text(), path
             resp = await h.client.get("/")
-            text = await resp.text()
-            assert f'<meta name="djr-token" content="{h.token}">' in text
             assert resp.headers["Cache-Control"] == "no-store"
+            assert (await h.client.get("/api/session")).status == 404
+            async with h.client.ws_connect("/ws") as ws:
+                first = await ws.receive_str(timeout=5)
+                assert h.token not in first and h.app[PAIR_KEY].code not in first
     run(go())
 
 
-def test_session_route_refuses_other_origins():
+def test_pairing_code_gives_the_token_and_locks_after_wrong_codes():
     async def go():
         async with Harness() as h:
-            ok = await h.get("/api/session")
-            assert ok["token"] == h.token and ok["header"] == TOKEN_HEADER
-            resp = await h.client.get("/api/session", headers={"Origin": "http://evil.example"})
-            assert resp.status == 403
-            resp = await h.client.get("/api/session", headers={"Host": "evil.example"})
-            assert resp.status == 403
-            assert "Access-Control-Allow-Origin" not in resp.headers
+            code = h.app[PAIR_KEY].code
+            assert (await h.get("/api/pair", token=False))["pairing"] == "open"
+            # formatting is forgiven: dash, spaces, lower case
+            got = await h.post("/api/pair", {"code": f" {code[:4].lower()}-{code[4:]} "}, token=False)
+            assert got["token"] == h.token
+            for _ in range(PAIR_ATTEMPTS):
+                err = await h.post("/api/pair", {"code": "WRONG123"}, token=False, expect=403)
+                assert h.token not in str(err)
+            assert (await h.get("/api/pair", token=False))["pairing"] == "locked"
+            err = await h.post("/api/pair", {"code": code}, token=False, expect=403)  # even the right one now
+            assert "Restart" in err["error"] and "token" not in err
     run(go())
+
+
+def test_pairing_is_refused_to_other_pages_and_to_the_cli_and_mcp():
+    async def go():
+        async with Harness() as h:
+            code = h.app[PAIR_KEY].code
+            for headers in ({"Origin": "http://evil.example"}, {"Origin": "null"}, {"X-DJR-Client": "mcp"},
+                            {"X-DJR-Client": "cli"}, {"Host": "evil.example"}):
+                resp = await h.client.post("/api/pair", json={"code": code}, headers=headers)
+                assert resp.status == 403, headers
+                assert h.token not in await resp.text()
+            resp = await h.client.post("/api/pair", data=f'{{"code":"{code}"}}', headers={"Content-Type": "text/plain"})
+            assert resp.status == 415  # no simple (CSRF) request
+            assert h.app[PAIR_KEY].wrong == 0  # refused before the code was even looked at
+    run(go())
+
+
+def test_the_window_bridge_hands_over_only_the_token():
+    from djr_a6_autotune.server.app import window_bridge
+
+    bridge = window_bridge("t0k")
+    assert bridge.session_token() == "t0k"
+    public = [n for n in dir(bridge) if not n.startswith("_")]
+    assert public == ["session_token"] and "t0k" not in repr(vars(bridge))
 
 
 def test_each_app_gets_its_own_token():

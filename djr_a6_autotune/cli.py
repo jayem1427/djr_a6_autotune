@@ -107,11 +107,11 @@ def _already_running(host: str, port: int) -> str:
         shown = f"[{shown}]"
     url = f"http://{shown}:{port}/"
     try:
-        with urllib.request.urlopen(url + "api/session", timeout=1.0) as r:  # noqa: S310 - local, fixed scheme
+        with urllib.request.urlopen(url + "api/pair", timeout=1.0) as r:  # noqa: S310 - local, fixed scheme
             data = json.loads(r.read().decode("utf-8", "replace"))
     except Exception:  # noqa: BLE001 - nothing there, or not this app
         return ""
-    return url if isinstance(data, dict) and "token" in data else ""
+    return url if isinstance(data, dict) and data.get("header") == "X-DJR-Token" else ""
 
 
 def _cmd_serve(args: argparse.Namespace) -> int:
@@ -132,7 +132,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     if running:
         # A second start (the desktop shortcut pressed again): show the app
         # that is already running instead of failing on the busy port.
-        print(f"DJR A6 Autotune is already running at {running}")
+        print(f"DJR A6 Autotune is already running at {running}  (its own window needs no code; a browser asks for the pairing code printed where it was started)")
         if not getattr(args, "no_window", False):
             import webbrowser  # noqa: PLC0415
 

@@ -54,9 +54,21 @@ run.
 Anyone who can reach the app can move the machine. The app listens on
 loopback (127.0.0.1) unless started with `--host`, refuses requests whose `Host` or `Origin` is not its
 own, and needs a session token on every request that moves an axis or writes
-to a drive or the bus. The token is new each time the app starts and is only
-handed to the app's own page. The page also refuses to be shown inside
-another page's frame.
+to a drive or the bus. The token is new each time the app starts and is never
+served over HTTP. The app's own window gets it from Python directly (the web
+view's bridge). A browser, on this PC or another, shows **Pair this browser**
+at its first write and needs the pairing code that the app printed in the
+terminal it was started from, for example:
+
+```
+Browser pairing code: K7QM-3XPD  (for a browser or another PC; the app's own window needs none)
+```
+
+Until paired a browser reads only. Five wrong codes switch pairing off until the
+app restarts (the window keeps working). Started from the desktop shortcut
+(no terminal), no code is printed: use the window, or start the app from a
+terminal to use a browser. The page also refuses to be shown inside another
+page's frame.
 
 Bound to one address (`--host 192.168.1.20`), the app answers that address
 and this PC's host names. Bound to every address (`--host 0.0.0.0`), it will
@@ -65,15 +77,20 @@ not start unless you name what the other PC will type, with
 `Host` header gets a 403. Tune, Compare and the test move also need the
 at-the-machine confirmation. Stop works without the token, always.
 
-The token guards against another web page open in the same browser and a
-script pointed at the wrong port. It does **not** stop any program on this PC
-that sets out to move the machine, including a misled assistant with a shell:
-`GET /` or `GET /api/session` hands the token to any local program, and
-`at_machine` is a field the caller sets itself. One `curl` is enough. Bound to
-another address with `--host`, the same is true of every PC that can reach it:
-`--allowed-host` stops DNS rebinding, it is not a login. The CLI and MCP
-server never read the token, but nothing stops another program from doing so.
-Keep the app on loopback and untrusted programs off the machine PC. Details: [ARCHITECTURE.md](../ARCHITECTURE.md#who-may-call-a-write-route).
+What this stops: another web page, a script, or an assistant with a shell on
+this PC trying the API (until 2027-01-01 the page and `GET /api/session` handed
+the token to anyone who asked: one `curl` moved the machine). What it does not
+stop, so keep untrusted programs off the machine PC:
+
+- A program that can read the terminal's output, or a file it was redirected
+  to (for example `serve > log.txt`), has the pairing code.
+- Started without capabilities (the simulator, or a source install without
+  `setcap`), the app can be debugged by another program of yours, which can
+  then read the token from its memory. From the .deb the kernel refuses that.
+- `at_machine` is still a field the page sends; it stops a slip, not a program
+  that has the token.
+- Over `--host` the pairing code and the token cross the network in plain
+  HTTP. Use it on a network you trust. Details: [ARCHITECTURE.md](../ARCHITECTURE.md#who-may-call-a-write-route).
 
 Everything below describes the source install, and what the pieces are.
 

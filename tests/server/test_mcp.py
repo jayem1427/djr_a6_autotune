@@ -51,7 +51,7 @@ def test_the_tool_list_is_closed_and_its_routes_match_the_app():
 def test_the_client_refuses_other_routes_and_odd_names():
     async def go():
         client = mcp_server.AppClient(1, client="mcp")
-        for method, route in (("POST", "/api/tune"), ("GET", "/api/session"), ("POST", "/api/proposals/{id}/accept")):
+        for method, route in (("POST", "/api/tune"), ("POST", "/api/pair"), ("POST", "/api/proposals/{id}/accept")):
             with pytest.raises(mcp_server.AppError, match="not available"):
                 await client.acall(method, route, id="x")
         with pytest.raises(mcp_server.AppError, match="bad name"):

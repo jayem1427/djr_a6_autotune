@@ -1,5 +1,7 @@
 import type { ReplayPlayer, ReplayRun, Backup, BusHandover, CompareResult, ContourPlan, DriveCycle, FastCaptureResult, FeedbackLimits, Mark, HeadToHeadResult, RigidityResult, IniCandidate, MachineSetup, Measurement, NetInterface, ParamSchema, Proposal, RunDetail, RunGains, RunSummary, Slave, StateEvent, SystemCheck, TuneRequest } from './types';
 
+import { forgetToken, sessionToken } from './pair.svelte';
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) { super(message); this.status = status; }
@@ -9,22 +11,18 @@ export class ApiError extends Error {
 // closes. (crypto.randomUUID needs https, and another PC reaches this over http.)
 export const windowId = Math.random().toString(36).slice(2) + Date.now().toString(36);
 
-// Session token: the server puts it in index.html; the dev server's page asks
-// /api/session. Every request that changes something carries it.
-let token: string | null = document.querySelector<HTMLMetaElement>('meta[name="djr-token"]')?.content ?? null;
-async function sessionToken(): Promise<string> {
-  if (token) return token;
-  const resp = await fetch('/api/session');
-  token = ((await resp.json()) as { token: string }).token;
-  return token;
-}
-
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, again = true): Promise<T> {
   let resp: Response;
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (method !== 'GET') {
+    try {
+      headers['X-DJR-Token'] = await sessionToken();
+    } catch (e) {
+      throw new ApiError((e as Error).message, 403);
+    }
+  }
   try {
-    const headers: Record<string, string> = {};
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (method !== 'GET') headers['X-DJR-Token'] = await sessionToken();
     resp = await fetch(path, {
       method,
       headers,
@@ -35,6 +33,10 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   }
   let data: any = null;
   try { data = await resp.json(); } catch { /* empty or not JSON */ }
+  if (resp.status === 403 && method !== 'GET' && again && String(data?.error ?? '').includes('X-DJR-Token')) {
+    forgetToken(); // a token from before a restart: pair again (the window asks Python again)
+    return call<T>(method, path, body, false);
+  }
   if (!resp.ok) throw new ApiError(data?.error ?? `${method} ${path} failed (${resp.status})`, resp.status);
   return data as T;
 }

@@ -388,9 +388,12 @@ pictures come from" says exactly what is real in each.
 - Because it can move a machine, the server refuses requests another web page
   could forge: writes and WebSockets with a foreign `Origin`, non-JSON bodies,
   and (when bound to loopback) a `Host` header that is not loopback. Writes
-  also need the session token, which the page reads from a `<meta>` tag
-  (`web/src/lib/api.ts` adds it); see ARCHITECTURE.md.
-- `index.html` is served `no-store` (it carries the token); hashed files under `assets/` are
+  also need the session token. The server never serves it: the app's window
+  asks Python through pywebview's bridge, a browser shows **Pair this
+  browser** at its first write and trades the code printed in the terminal
+  (`web/src/lib/pair.svelte.ts`; `api.ts` adds the header). Until paired a
+  browser reads only. See ARCHITECTURE.md.
+- `index.html` is served `no-store`; hashed files under `assets/` are
   immutable for a year.
 - Service errors map to HTTP: `ValueError` 400, `KeyError` 404, `RuntimeError`
   and `OSError` 409, anything else 500, always as `{"error": "..."}`.

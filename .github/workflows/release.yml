@@ -1,0 +1,57 @@
+# Release: push a tag and this builds the .deb, tests it, and publishes a
+# GitHub release with the .deb, SHA256SUMS and the notes in
+# packaging/release-notes/<tag>.md. A tag with a dash (v0.3.0-rc1) makes a
+# pre-release; a plain one (v0.3.0) a full release marked latest. The tag must
+# match __version__ (v0.3.0-rc1 <-> 0.3.0rc1). How to: docs/RELEASING.md.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tag matches the version, notes exist
+        id: meta
+        run: |
+          tag=${GITHUB_REF_NAME}
+          ver=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' djr_a6_autotune/__init__.py)
+          want=v$(printf '%s' "$ver" | sed -E 's/(a|b|rc)([0-9]+)$/-\1\2/')
+          [ "$tag" = "$want" ] || { echo "tag $tag does not match __version__ $ver (expected $want)"; exit 1; }
+          notes=packaging/release-notes/$tag.md
+          [ -s "$notes" ] || { echo "missing $notes"; exit 1; }
+          case "$tag" in *-*) echo "pre=--prerelease" >> "$GITHUB_OUTPUT" ;; *) echo "pre=--latest" >> "$GITHUB_OUTPUT" ;; esac
+          echo "notes=$notes" >> "$GITHUB_OUTPUT"
+      - name: Build the package
+        run: packaging/build-deb.sh dist
+      - name: Capability launcher keeps its capabilities to itself
+        run: sudo packaging/deb/test-launcher.sh
+      - name: Install with apt and run
+        working-directory: /tmp
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends "$GITHUB_WORKSPACE"/dist/djr-a6-autotune_*.deb
+          djr_a6_autotune --version
+          djr_a6_autotune tune --sim --dry-run --axis X
+      - name: Checksums
+        # GitHub turns "~" in an asset name into ".", which would break
+        # SHA256SUMS: 0.3.0~rc1 is uploaded as 0.3.0-rc1 (the name only; the
+        # package inside keeps dpkg's 0.3.0~rc1).
+        working-directory: dist
+        run: |
+          for f in djr-a6-autotune_*~*.deb; do if [ -e "$f" ]; then mv "$f" "${f//\~/-}"; fi; done
+          sha256sum djr-a6-autotune_*.deb > SHA256SUMS && cat SHA256SUMS
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/djr-a6-autotune_*.deb dist/SHA256SUMS \
+            --title "DJR A6 Autotune ${GITHUB_REF_NAME#v}" --notes-file "${{ steps.meta.outputs.notes }}" \
+            --verify-tag ${{ steps.meta.outputs.pre }}

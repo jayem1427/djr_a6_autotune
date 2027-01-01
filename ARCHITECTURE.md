@@ -150,22 +150,26 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | POST | /api/proposals/{id}/accept, /refuse | the person's answer. `accept` needs `at_machine: true` and starts the run or the restore from what the server holds, after checking it is not out of date |
 | POST | /api/test_move | `{axes}` -> measurement (as in tune.measurement) |
 | WS | /ws | server -> client events below; client -> server `{"type": "ping"}` |
-| GET | /api/session | `{token, header}`: the session token below. Refused (403) to a page from another origin |
+| GET | /api/pair | `{pairing: "open" or "locked", header}`. Never the code or the token |
+| POST | /api/pair | `{code}` -> `{token, header}`: the pairing code printed in the terminal for the session token. 5 wrong codes lock pairing until the app restarts |
 
 ### Who may call a write route
 
 The server makes a random session token when it starts (`secrets.token_urlsafe(32)`,
-new on every start). It writes it into the `index.html` it serves, as
-`<meta name="djr-token">`, and `GET /api/session` returns it to a request from the
-app's own origin. Every request under `/api/` that is not GET, HEAD or OPTIONS must
+new on every start). It never serves it over HTTP (since 2027-01-01; before, the
+page carried it in a meta tag and `GET /api/session` returned it, so any program
+on the PC could read it with one request). The app's own window gets it from
+Python through pywebview's bridge (`window_bridge()`, `js_api`). A browser gets it
+from `POST /api/pair` with the 8-character pairing code that `serve` prints to its
+terminal (never to the log or an event); five wrong codes switch pairing off until
+the app restarts. Every request under `/api/` that is not GET, HEAD or OPTIONS must
 carry it in the `X-DJR-Token` header. The server compares it in constant time
 (`hmac.compare_digest`) and answers a missing or wrong one with 403 and a plain
 message. Nothing moves and nothing is written.
 
-The token guards against a mistaken or misled program: another web page in the
-browser, a stale script, a tool pointed at the wrong port. It is not a defence
-against a hostile program running as the same user on the same PC, which can read
-the page like the browser does. See docs/PERMISSIONS.md.
+The token guards against another web page in the browser, a stale script, and a
+program or assistant on this PC that tries the API: it cannot read the token over
+HTTP. Limits: see docs/PERMISSIONS.md ("Who can move the machine").
 
 A short allow-list (`TOKEN_FREE` in `server/app.py`) needs no token, each for a stated
 reason. `tests/server/test_session_token.py` enumerates every non-GET route and fails

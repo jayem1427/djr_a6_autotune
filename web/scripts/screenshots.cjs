@@ -53,19 +53,35 @@ async function answerApply(page) {
 const FROM_REPLAY = new Set(['06-params', '08a-tune-arm', '08-tune-setup', '09-tune-confirm', '10-tune-running',
   '10b-tune-ladder-keyboard', '11-tune-finished', '12-runs']);
 
+// The server never serves its session token; a browser pairs with the code it
+// prints. Pair once per server and give every page that token for its tab.
+let pairedToken = null;
+async function pairedContext(browser, opts) {
+  const ctx = await browser.newContext(opts);
+  if (pairedToken) await ctx.addInitScript((t) => sessionStorage.setItem('djr-token', t), pairedToken);
+  return ctx;
+}
+
 async function withServer(port, fn, module = 'demo') {
   const argv = module === 'app' ? ['-m', 'djr_a6_autotune.cli', 'serve', '--sim', '--no-window', '--port', String(port)]
     : ['-m', `djr_a6_autotune.server.${module}`, '--no-window', '--port', String(port), '--step', '0.3'];
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'djr-shots-'));
   const py = spawn('python3', argv, { cwd: ROOT, stdio: 'pipe', env: { ...process.env, DJR_A6_AUTOTUNE_HOME: home } });
   let err = '';
+  let out = '';
   py.stderr.on('data', (d) => (err += d));
+  py.stdout.on('data', (d) => (out += d));
   try {
     for (let i = 0; i < 60; i++) {
-      try { if ((await fetch(`http://127.0.0.1:${port}/api/status`)).ok) break; } catch { /* not up yet */ }
+      try { if ((await fetch(`http://127.0.0.1:${port}/api/status`)).ok && /pairing code: (\S+)/.test(out)) break; } catch { /* not up yet */ }
       await sleep(250);
       if (i === 59) throw new Error('server did not start: ' + err);
     }
+    const code = out.match(/pairing code: (\S+)/)[1];
+    const paired = await fetch(`http://127.0.0.1:${port}/api/pair`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+    });
+    pairedToken = (await paired.json()).token;
     await fn(`http://127.0.0.1:${port}`);
   } finally { py.kill(); await sleep(300); fs.rmSync(home, { recursive: true, force: true }); }
 }
@@ -76,7 +92,7 @@ async function main() {
   let port = 8790;
   for (const vp of VIEWPORTS) {
     await withServer(port++, async (base) => {
-      const ctx = await browser.newContext({ viewport: { width: vp.w, height: vp.h }, deviceScaleFactor: 1 });
+      const ctx = await pairedContext(browser, { viewport: { width: vp.w, height: vp.h }, deviceScaleFactor: 1 });
       const page = await ctx.newPage();
       const problems = [];
       page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
@@ -277,7 +293,7 @@ async function main() {
 
 // The screens that recordings from a real mill can fill.
 async function replayPass(browser, base, vp) {
-  const ctx = await browser.newContext({ viewport: { width: vp.w, height: vp.h }, deviceScaleFactor: 1 });
+  const ctx = await pairedContext(browser, { viewport: { width: vp.w, height: vp.h }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
   const problems = [];
   page.on('console', (m) => { if (m.type() === 'error') problems.push(m.text()); });
@@ -373,7 +389,7 @@ async function replayPass(browser, base, vp) {
 
 // Fast capture needs the real service: the demo has no bus to reopen.
 async function appPass(browser, base, vp) {
-  const ctx = await browser.newContext({ viewport: { width: vp.w, height: vp.h }, deviceScaleFactor: 1 });
+  const ctx = await pairedContext(browser, { viewport: { width: vp.w, height: vp.h }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
   if (ONLY && !'17-fast-capture'.includes(ONLY)) return ctx.close();
   await page.goto(base + '/');

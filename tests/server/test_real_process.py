@@ -12,6 +12,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -39,12 +40,24 @@ def app(tmp_path):
     port = _free_port()
     env = {**os.environ, "DJR_A6_AUTOTUNE_HOME": str(tmp_path), "PYTHONPATH": str(ROOT)}
     proc = subprocess.Popen(_cmd("serve", "--sim", "--no-window", "--port", str(port)), cwd=str(ROOT), env=env,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     base = f"http://127.0.0.1:{port}"
+    # The token is never served over HTTP: pair as a browser would, with the
+    # code the app prints to its terminal (stdout here).
+    code = None
+    for line in proc.stdout:
+        if line.startswith("Browser pairing code:"):
+            code = line.split(":", 1)[1].split()[0]
+            break
+    if code is None:
+        pytest.fail(f"serve printed no pairing code: {proc.stderr.read()}")
+    threading.Thread(target=proc.stdout.read, daemon=True).start()  # keep the pipe drained
     token = None
     for _ in range(150):
         try:
-            with urllib.request.urlopen(base + "/api/session", timeout=1) as r:
+            req = urllib.request.Request(base + "/api/pair", data=json.dumps({"code": code}).encode(), method="POST",
+                                         headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=1) as r:
                 token = json.load(r)["token"]
                 break
         except OSError:
