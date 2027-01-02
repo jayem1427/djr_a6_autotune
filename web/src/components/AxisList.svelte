@@ -3,6 +3,7 @@
   // keys (or Arm while it is off) and position, so every axis can be walked
   // from one screen (issue #20). Clicking a line opens that axis in the
   // position panel below, where its zero and tuning window are set.
+  import { tick } from 'svelte';
   import { live } from '../lib/live.svelte';
   import { jog, JOG_STEPS } from '../lib/jog.svelte';
   import { num, posDigits, unitLabel } from '../lib/fmt';
@@ -24,12 +25,26 @@
   }
   function key(e: KeyboardEvent) {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-    if ((e.target as HTMLElement | null)?.closest('button')) return;
     const names = live.axes.map((a) => a.name);
     const i = names.indexOf(selected);
     const next = names[Math.max(0, Math.min(names.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
     if (next) { selected = next; e.preventDefault(); (document.getElementById(`axrow-${next}`) as HTMLElement | null)?.focus(); }
   }
+
+  // Arm and the jog keys come and go with the drive (Arm, STOP). When the one
+  // that has the keyboard goes, the keyboard stays on its line: on the page
+  // itself the next Up / Down would jog a vertical axis.
+  let at = ''; // the line that has the keyboard, '' = none
+  const onLine = (e: FocusEvent) => { at = (e.target as HTMLElement).closest('.row')?.id ?? ''; };
+  const offLine = (e: FocusEvent) => { const t = e.target as HTMLButtonElement; if (t.isConnected && !t.disabled) at = ''; };
+  $effect(() => {
+    for (const a of live.axes) { void a.armed; void jog.pending[a.name]; }
+    void blocked;
+    tick().then(() => {
+      const el = document.activeElement as HTMLButtonElement | null;
+      if (at && (!el || el === document.body || el.disabled)) document.getElementById(at)?.focus();
+    });
+  });
 
   const setupOf = (name: string) => live.setup?.axes.find((s) => s.name === name);
   const kindOf = (a: AxisState) => (live.unitOf(a.name) === 'deg' ? 'rotary' : setupOf(a.name)?.vertical ? 'vertical' : 'linear');
@@ -50,7 +65,7 @@
   });
 </script>
 
-<div class="al" role="listbox" aria-label="Axes" tabindex="-1" onkeydown={key}>
+<div class="al" role="listbox" aria-label="Axes" tabindex="-1" onkeydown={key} onfocusin={onLine} onfocusout={offLine}>
   {#each live.axes as a (a.name)}
     {@const [txt, cls] = stateOf(a)}
     {@const u = live.unitOf(a.name)}
@@ -100,7 +115,7 @@
     </span>
     <span class="small muted num">{speedText}</span>
     <span class="spacer"></span>
-    {#if ref}<span class="small muted kbd">{#if kindOf(ref) === 'vertical'}<kbd>↓</kbd><kbd>↑</kbd>{:else}<kbd>←</kbd><kbd>→</kbd>{/if} {ref.name}</span>{/if}
+    {#if ref}<span class="small muted kbd"><kbd>←</kbd><kbd>→</kbd> {ref.name}</span>{/if}
   </div>
 {/if}
 

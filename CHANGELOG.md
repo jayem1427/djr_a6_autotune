@@ -14,6 +14,9 @@ Safety fixes: ways an axis could keep moving. Simulator and a simulated page onl
   whatever axis is open, and when another axis is opened; also an arrow of the
   number block when Num Lock changes meanwhile. Jog keys also work
   again after a stop took the held one away (issue #35).
+- **Walking the axes list with Up / Down jogged a vertical axis** that was armed
+  (issue #36). From the list, Left / Right jog, and the keyboard stays in the
+  list after Arm.
 
 ## 0.3.0rc3 (2027-01-02, pre-release)
 

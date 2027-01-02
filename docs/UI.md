@@ -172,7 +172,9 @@ for a test move. So the page is laid out like a pendant next to a run sheet:
 
 - **Axes list**: one line per axis: the tick (in the run or not), its state
   (*off*, *zero not set*, *ready*, *outside window*, *fault*) and its position.
-  Clicking a line, or Up / Down, opens that axis in the panel.
+  Clicking a line, or Up / Down, opens that axis in the panel. A key press that
+  walks the list never also jogs, so on a vertical axis too it is Left / Right
+  that jog from there.
 - **Jog keys in every row** (issue #20): each axis has its own **−** / **+**
   (or **Arm** while it is off), so every axis can be walked without opening it.
   One Jog mode (Hold, 0.1, 1) and Speed (Slow, Fast) under the list applies to

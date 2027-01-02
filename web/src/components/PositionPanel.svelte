@@ -67,6 +67,9 @@
       : kind === 'vertical' && k === 'ArrowDown' ? -1 : kind === 'vertical' && k === 'ArrowUp' ? 1 : 0);
     const down = (e: KeyboardEvent) => {
       const dir = dirOf(e.key);
+      // Somebody else's key press (the axes list, the gain ladder walk with the
+      // same keys) never also moves an axis.
+      if (e.defaultPrevented) return;
       if (!dir || typing(e.target) || e.altKey || e.ctrlKey || e.metaKey) return;
       if (document.querySelector('dialog[open]')) return;
       e.preventDefault();
