@@ -378,6 +378,10 @@ struct rd_bus {
     int64_t wkc_errors, overruns;
     int stop_latched, stop_code, disable_after_stop;
     int pd_fresh; /* this cycle's frame came back with the expected working counter */
+    /* Drive power outputs forced off: the drives stayed lost with a stop
+     * latched (E-stop, pulled cable). Stays until the bus closes, so the
+     * contactor does not close again by itself when the E-stop is released. */
+    int power_cut;
     int has_io_brake; /* a drive has a brake on an I/O output: comms loss latches within 3 cycles */
     int64_t last_active_cycle; /* last cycle any drive was asked on, on, moving or a play ran; -1 = never */
     int disable_settle; /* cycles at rest since the stop ramp ended */

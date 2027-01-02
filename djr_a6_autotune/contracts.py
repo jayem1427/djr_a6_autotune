@@ -253,6 +253,20 @@ class Follower:
 
 
 @dataclass
+class BusDevice:
+    """One device on the bus as the last good connect found it (rc2 review of
+    issue #31). Axes are tied to bus positions: a terminal taken out of the
+    chain moves every drive behind it one position down, and the Z axis would
+    then drive another motor. Each connect compares the bus with this record."""
+
+    position: int
+    name: str
+    vendor_id: int = 0
+    product_code: int = 0
+    serial: int = 0  # 0 = the device reports none
+
+
+@dataclass
 class IoOutput:
     """One output bit of an I/O module on the bus (a Beckhoff EL2004 channel,
     issue #31). ``position`` is the module's bus position, ``bit`` the output
@@ -319,6 +333,9 @@ class MachineSetup:
     # issue #31). The core switches them on before it looks for drives and
     # off when the bus closes. Empty: the drives are powered on their own.
     power_outputs: List[IoOutput] = field(default_factory=list)
+    # The bus as the last good connect found it. Written by the service only:
+    # a client cannot set it (see Service.connect, accept_bus_layout).
+    bus_layout: List[BusDevice] = field(default_factory=list)
 
 
 @dataclass
@@ -343,7 +360,7 @@ class Service(Protocol):
     # bus
     def interfaces(self) -> List[Dict[str, Any]]: ...
     def scan(self, interface: str) -> List[Dict[str, Any]]: ...
-    def connect(self, setup: MachineSetup) -> None: ...
+    def connect(self, setup: MachineSetup, accept_bus_layout: bool = False) -> None: ...
     def disconnect(self) -> None: ...
     def status(self) -> Dict[str, Any]: ...  # same shape as the "state" event
 

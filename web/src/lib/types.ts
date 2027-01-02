@@ -55,7 +55,11 @@ export interface GangState {
 export interface MachineSetup {
   name: string; interface: string; cycle_us: number; axes: AxisSetup[]; source: string;
   power_outputs?: IoOutput[]; // I/O module outputs that switch on the drives' power (issue #31)
+  bus_layout?: BusDevice[]; // the bus at the last good connect; written by the server only
 }
+
+/** One device of the bus as the last good connect found it. */
+export interface BusDevice { position: number; name: string; vendor_id: number; product_code: number; serial: number }
 
 export interface AxisState {
   name: string; slave: number; armed: boolean; enabled: boolean; vertical?: boolean; fault: boolean;

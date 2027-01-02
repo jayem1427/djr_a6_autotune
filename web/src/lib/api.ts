@@ -4,7 +4,8 @@ import { forgetToken, sessionToken } from './pair.svelte';
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) { super(message); this.status = status; }
+  code: string; // set for refusals the page acts on, e.g. "bus_layout_changed"
+  constructor(message: string, status: number, code = '') { super(message); this.status = status; this.code = code; }
 }
 
 // Names this window to the server, which stops this window's jog if its socket
@@ -37,7 +38,7 @@ async function call<T>(method: string, path: string, body?: unknown, again = tru
     forgetToken(); // a token from before a restart: pair again (the window asks Python again)
     return call<T>(method, path, body, false);
   }
-  if (!resp.ok) throw new ApiError(data?.error ?? `${method} ${path} failed (${resp.status})`, resp.status);
+  if (!resp.ok) throw new ApiError(data?.error ?? `${method} ${path} failed (${resp.status})`, resp.status, typeof data?.code === 'string' ? data.code : '');
   return data as T;
 }
 

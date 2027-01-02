@@ -505,7 +505,7 @@ class DemoService:
             })
         return slaves
 
-    def connect(self, setup: MachineSetup) -> None:
+    def connect(self, setup: MachineSetup, accept_bus_layout: bool = False) -> None:
         with self._lock:
             if self._connected:
                 raise RuntimeError("Already connected. Disconnect first.")

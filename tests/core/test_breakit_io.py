@@ -702,3 +702,87 @@ def test_short_pd_loss_with_a_brake_latches_a_comms_stop(emu):
         assert "working counter" in bus.snapshot().stop_reason
     finally:
         bus.close()
+
+
+# ---- drive power after the drives are lost (rc2 review, 2027-01-02) ------------
+
+
+def test_power_output_off_after_the_drives_are_lost_and_stays_off(emu, opened):
+    """E-stop cuts the contactor: the drives vanish. The drive power output must
+    go off and stay off, so releasing the E-stop does not power the drives
+    again by itself. Only a new connect switches it on."""
+    gate(emu)
+    bus = opened(configs=[brake_cfg(4, release_ms=30)] + [a6_config(p) for p in DRIVES[1:]], power=[(EL2004, 0)])
+    bus.enable(4)
+    assert emu.stats().io_out[EL2004] & 0b01
+    emu.set("power_bit", 3)  # E-stop: the contactor coil is no longer fed by output 0
+    assert wait_until(lambda: bus.snapshot().stop_latched, bus=bus)
+    assert wait_until(lambda: not (emu.stats().io_out[EL2004] & 0b01), timeout=1.0, bus=bus), "power output still on"
+    assert not axis_of(bus, 4).enabled, "a lost drive reported as enabled"
+    emu.set("power_bit", 0)  # E-stop released: the coil is fed by output 0 again, which is off
+    sleep_hb(bus, 1.0)
+    assert not (emu.stats().io_out[EL2004] & 0b11), "power or brake output came back on"
+    with pytest.raises(rt.RtBusError, match="disconnect and connect again"):
+        bus.clear_stop()
+    with pytest.raises(rt.RtBusError):
+        bus.enable(4, timeout=0.3)
+    assert not (emu.stats().io_out[EL2004] & 0b11)
+
+
+def test_reconnect_after_a_power_cut_switches_the_drives_on_again(emu):
+    gate(emu)
+    bus = new_bus()
+    bus.open(EMU_IF, [a6_config(p) for p in DRIVES], power_outputs=[(EL2004, 0)])
+    try:
+        bus.enable(4)
+        emu.set("power_bit", 3)
+        assert wait_until(lambda: not (emu.stats().io_out[EL2004] & 0b01), timeout=2.0, bus=bus)
+        emu.set("power_bit", 0)
+    finally:
+        bus.close()
+    bus = new_bus()
+    bus.open(EMU_IF, [a6_config(p) for p in DRIVES], power_outputs=[(EL2004, 0)])
+    try:
+        assert emu.stats().io_out[EL2004] & 0b01
+        bus.enable(4)
+        assert axis_of(bus, 4).enabled
+    finally:
+        bus.close()
+
+
+def test_a_short_glitch_keeps_drive_power_on(emu, opened):
+    """A 30 ms frame glitch latches a stop but must not drop the drives' power:
+    they ramp down under control instead of losing power mid-move."""
+    gate(emu)
+    bus = opened(configs=[brake_cfg(4, release_ms=30)] + [a6_config(p) for p in DRIVES[1:]], power=[(EL2004, 0)])
+    bus.enable(4)
+    with BrakeWatch(emu, [(4, 1)], power_bit=0) as w:
+        emu.drop(DROP_PD, 60)
+        assert wait_until(lambda: bus.snapshot().stop_latched, bus=bus)
+        sleep_hb(bus, 0.5)
+    assert w.power_drops == 0
+    assert wait_until(lambda: not axis_of(bus, 4).busy, timeout=2.0, bus=bus)
+    bus.clear_stop()
+    bus.enable(4)
+    assert axis_of(bus, 4).enabled
+
+
+def test_a_lost_drive_is_not_reported_enabled_without_power_outputs(emu):
+    emu.layout("drive,drive,drive,drive")
+    bus = new_bus(wkc_error_limit=10)
+    bus.open(EMU_IF, [a6_config(p) for p in range(4)])
+    try:
+        bus.enable(0)
+        assert axis_of(bus, 0).enabled
+        emu.drop(DROP_PD, 400)
+        assert wait_until(lambda: bus.snapshot().stop_latched, bus=bus)
+        assert not axis_of(bus, 0).enabled
+        sleep_hb(bus, 0.5)
+        # No power outputs: nothing is cut and the old recovery path is unchanged.
+        assert wait_until(lambda: not axis_of(bus, 0).busy, timeout=2.0, bus=bus)
+        try:
+            bus.clear_stop()
+        except rt.RtBusError as exc:
+            assert "disconnect and connect again" not in str(exc)
+    finally:
+        bus.close()

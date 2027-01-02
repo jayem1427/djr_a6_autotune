@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
-  import { api, msg } from '../lib/api';
+  import { api, ApiError, msg } from '../lib/api';
   import { live } from '../lib/live.svelte';
   import { AXIS_NAMES, blankAxis, progress, scanCache } from '../lib/draft.svelte';
   import { hex, num, revision, trim } from '../lib/fmt';
@@ -15,6 +15,11 @@
   let scanError = $state('');
   let working = $state(false);
   let connectError = $state('');
+  // Bus laid out differently from the last good connect: axes follow bus
+  // positions, so connecting needs each axis checked first (rc2 review, #31).
+  let layoutChanged = $state('');
+  let layoutAtMachine = $state(false);
+  $effect(() => { if (live.connected) { layoutChanged = ''; layoutAtMachine = false; } });
 
   const slaves = $derived(scanCache.iface === selected ? scanCache.slaves : null);
   const drives = $derived((slaves ?? []).filter((s) => s.profile_id));
@@ -27,7 +32,7 @@
   // The tick is for this interface and this moment only.
   $effect(() => { if (live.stopLatched || live.connected) powerAtMachine = false; });
   let tickFor = '';
-  $effect(() => { if (selected !== tickFor) { tickFor = selected; powerAtMachine = false; } });
+  $effect(() => { if (selected !== tickFor) { tickFor = selected; powerAtMachine = false; layoutChanged = ''; layoutAtMachine = false; } });
   const isSimIface = $derived(!!interfaces.find((i) => i.name === selected)?.is_sim);
   const pickModule = $derived(outModules.find((m) => m.position === pick.position) ?? outModules[0]);
   $effect(() => { if (pickModule && pick.position !== pickModule.position) pick = { position: pickModule.position, bit: 0 }; });
@@ -193,12 +198,12 @@
     if (drives.length && !live.connected) await connect();
   }
 
-  function startOver() { scanCache.slaves = null; tried = []; scanError = ''; connectError = ''; power = []; }
+  function startOver() { scanCache.slaves = null; tried = []; scanError = ''; connectError = ''; power = []; layoutChanged = ''; layoutAtMachine = false; }
 
   const axisFor = (pos: number) =>
     (live.connected ? live.axes.find((a) => a.slave === pos)?.name : live.setup?.axes.find((a) => a.slave === pos)?.name) ?? '';
 
-  async function connect() {
+  async function connect(acceptLayout = false) {
     working = true; connectError = '';
     try {
       // The setup saved for this interface. The simulators keep their own, so
@@ -212,10 +217,16 @@
         if (!base.axes.length) base.axes = drives.map((d, i) => blankAxis(AXIS_NAMES[i] ?? `J${i}`, d.position));
       }
       // New drive power outputs on real hardware need the at-the-machine tick (server checks).
-      await api.connect({ ...base, at_machine: powerAtMachine } as MachineSetup);
+      const accept = acceptLayout && !!layoutChanged;
+      const atMachine = powerAtMachine || (accept && layoutAtMachine);
+      await api.connect({ ...base, at_machine: atMachine, ...(accept ? { accept_bus_layout: true } : {}) } as MachineSetup);
+      layoutChanged = ''; layoutAtMachine = false;
       await live.loadSetup();
       onward();
-    } catch (e) { connectError = msg(e); } finally { working = false; }
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'bus_layout_changed') { layoutChanged = msg(e); layoutAtMachine = false; }
+      else connectError = msg(e);
+    } finally { working = false; }
   }
 
   // Connected: go on to the next step without another click. Stay here only
@@ -380,12 +391,20 @@
           <button class="btn" onclick={giveBus} disabled={working || !!handing}>{handing === 'give' ? 'Handing back…' : 'Hand drives back to LinuxCNC'}</button>
         {/if}
         <button class="btn" onclick={startOver} disabled={working}>New scan</button>
-        <button class="btn primary big" onclick={connect} disabled={working || !selected || (slaves !== null && !drives.length)}>
+        <button class="btn primary big" onclick={() => connect()} disabled={working || !selected || (slaves !== null && !drives.length)}>
           {working ? 'Connecting…' : 'Connect'}
         </button>
       {/if}
     </div>
     {#if connectError}<p class="note error gap">{connectError}</p>{/if}
+    {#if layoutChanged && !live.connected}
+      <div class="power gap" role="group" aria-label="Bus layout changed">
+        <strong>Bus layout changed</strong>
+        <span class="small">{layoutChanged}</span>
+        {#if !isSimIface}<label class="check small"><input type="checkbox" bind:checked={layoutAtMachine} /> At the machine: each axis checked</label>{/if}
+        <button class="btn primary" onclick={() => connect(true)} disabled={working || (!isSimIface && !layoutAtMachine)}>Connect with this layout</button>
+      </div>
+    {/if}
     {#if handoverError}<p class="note error gap">{handoverError}</p>{/if}
     {#if !live.connected && outModules.length && (!drives.length || power.length)}
       <div class="power gap" role="group" aria-label="Drive power">

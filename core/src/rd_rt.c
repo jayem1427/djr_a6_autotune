@@ -18,6 +18,8 @@ enum { ST_NOT_READY, ST_SWITCH_ON_DISABLED, ST_READY, ST_SWITCHED_ON, ST_OP_ENAB
 
 /* Cycles without a right working counter after which an I/O brake closes. */
 #define BRAKE_PD_MISS 3
+/* Drives lost this long with a stop latched: drive power outputs off until the bus closes. */
+#define POWER_CUT_MS 100
 
 static int cia_state(uint16_t sw)
 {
@@ -616,6 +618,14 @@ uint32_t rd_io_read_bits(const rd_io *io)
     return v;
 }
 
+static int rt_has_power_outputs(const rd_bus *b)
+{
+    int k;
+    for (k = 0; k < b->n_io; k++)
+        if (b->io[k].power_mask) return 1;
+    return 0;
+}
+
 static void rt_io_outputs(rd_bus *b)
 {
     int k, i;
@@ -626,7 +636,8 @@ static void rt_io_outputs(rd_bus *b)
          * latched; rd_clear_stop clears them, so none comes back on by
          * itself (a spindle enable, a valve). */
         uint32_t user = b->stop_latched ? 0u : (uint32_t)rd_atomic_load(&io->user);
-        uint32_t v = (user & ~fixed) | io->power_mask;
+        uint32_t power = b->power_cut ? 0u : io->power_mask;
+        uint32_t v = (user & ~fixed) | power;
         for (i = 0; i < b->n_slaves; i++) {
             const rd_slave *s = &b->slaves[i];
             if (s->brake_io == k && s->brake_released) v |= 1u << s->brake_bit;
@@ -1358,6 +1369,8 @@ static void rt_handle_cmd(rd_bus *b, rd_cmd *c)
     case RD_CMD_CLEAR_STOP:
         if (any_busy(b)) {
             cmd_fail(c, RD_ERR_STATE, "still stopping", -1, NULL);
+        } else if (b->power_cut) {
+            cmd_fail(c, RD_ERR_STATE, "drive power is off after the drives were lost: disconnect and connect again", -1, NULL);
         } else if (rd_atomic_load(&b->in_op) && !b->wkc_ok) {
             cmd_fail(c, RD_ERR_IO, "bus is not operational", -1, NULL);
         } else {
@@ -1482,7 +1495,8 @@ static void rt_publish(rd_bus *b, int64_t now)
         const rd_slave *s = &b->slaves[i];
         rd_axis_snapshot *a = &o->axes[i];
         a->position = s->position;
-        a->enabled = rt_ready_to_move(s);
+        /* Not while the drives are lost: their last status word is stale. */
+        a->enabled = rt_ready_to_move(s) && b->wkc_ok && !b->power_cut;
         a->brake_released = s->brake_released;
         a->fault = s->fault;
         a->busy = s->mode != RD_MODE_HOLD;
@@ -1556,6 +1570,11 @@ static void rt_cycle(rd_bus *b, int64_t now)
                 rd_sb_str(&sb, ")");
                 rt_latch(b, RD_STOP_COMMS, msg, 0);
             }
+            /* Drives still gone POWER_CUT_MS after a stop latched: their
+             * power outputs go off for good (see power_cut). */
+            if (b->stop_latched && !b->power_cut && rt_has_power_outputs(b) &&
+                (int64_t)b->wkc_bad_run * b->cycle_ns >= (int64_t)POWER_CUT_MS * 1000000)
+                b->power_cut = 1;
         }
     } else {
         b->wkc_ok = frame ? 1 : 0;

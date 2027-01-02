@@ -19,7 +19,8 @@ export async function openSim(name: string): Promise<void> {
   const have = new Set(drives.map((d) => d.position));
   base.axes = base.axes.filter((a) => have.has(a.slave));
   if (!base.axes.length) base.axes = drives.map((d, i) => blankAxis(AXIS_NAMES[i] ?? `J${i}`, d.position));
-  await api.connect(base);
+  // A simulator's bus is whatever its name says: a new layout is expected.
+  await api.connect({ ...base, accept_bus_layout: true } as MachineSetup);
   await live.loadSetup();
 }
 

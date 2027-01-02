@@ -46,6 +46,7 @@ from .contracts import (
     BusSnapshot,
     Event,
     Follower,
+    BusDevice,
     IoOutput,
     LimitInput,
     MachineSetup,
@@ -250,6 +251,10 @@ def setup_from_dict(data: Dict[str, Any]) -> MachineSetup:
     top = _pick(MachineSetup, data)
     top["axes"] = axes
     top["power_outputs"] = [_io_output(o) for o in data.get("power_outputs") or []]
+    layout = data.get("bus_layout")
+    layout = [_bus_device(d) for d in layout] if isinstance(layout, list) else []
+    # A damaged record is no record: the next connect writes a new one.
+    top["bus_layout"] = layout if all(d is not None for d in layout) else []
     return MachineSetup(**top)
 
 
@@ -300,6 +305,79 @@ def _brake_sig(a: AxisSetup) -> Any:
 
 def power_pairs(setup: MachineSetup) -> List[Tuple[int, int]]:
     return [(int(o.position), int(o.bit)) for o in setup.power_outputs]
+
+
+class BusLayoutChanged(ServiceError):
+    """The bus is not laid out as at the last good connect (rc2 review of #31).
+    The HTTP layer answers 409 with code "bus_layout_changed"."""
+
+    code = "bus_layout_changed"
+
+
+def bus_layout_of(infos: Sequence[Any]) -> List[BusDevice]:
+    """The bus as a scan found it: [(SlaveInfo, profile)] or [SlaveInfo]."""
+    out = []
+    for item in infos:
+        info = item[0] if isinstance(item, tuple) else item
+        out.append(BusDevice(
+            position=int(info.position), name=str(info.name or ""),
+            vendor_id=int(getattr(info, "vendor_id", 0) or 0),
+            product_code=int(getattr(info, "product_code", 0) or 0),
+            serial=int(getattr(info, "serial", 0) or 0),
+        ))
+    return sorted(out, key=lambda d: d.position)
+
+
+def layout_span(setup: MachineSetup) -> int:
+    """The highest bus position the setup names (axes, second drives, outputs);
+    -1 for none. Devices after it cannot move what the setup points at."""
+    used = [a.slave for a in setup.axes]
+    used += [f.slave for a in setup.axes for f in a.followers]
+    used += [o.position for o in setup.power_outputs]
+    used += [a.brake_output.position for a in setup.axes if a.brake_output is not None]
+    return max((int(p) for p in used), default=-1)
+
+
+def _dev_label(d: BusDevice) -> str:
+    return d.name or f"vendor 0x{d.vendor_id:x} product 0x{d.product_code:x}"
+
+
+def bus_layout_changes(saved: Sequence[BusDevice], now: Sequence[BusDevice], span: int) -> List[str]:
+    """What differs between the recorded bus and this one, from position 0 up
+    to ``span``. A serial number is compared only when both devices report one."""
+    if not saved:
+        return []
+    old = {d.position: d for d in saved}
+    new = {d.position: d for d in now}
+    out = []
+    for pos in range(span + 1):
+        a, b = old.get(pos), new.get(pos)
+        if a is None and b is None:
+            continue
+        if a is None:
+            out.append(f"position {pos}: {_dev_label(b)}, not there before")
+        elif b is None:
+            out.append(f"position {pos}: {_dev_label(a)} missing")
+        elif (a.name, a.vendor_id, a.product_code) != (b.name, b.vendor_id, b.product_code):
+            out.append(f"position {pos}: {_dev_label(a)} before, {_dev_label(b)} now")
+        elif a.serial and b.serial and a.serial != b.serial:
+            out.append(f"position {pos}: {_dev_label(b)} serial {b.serial}, serial {a.serial} before")
+    return out
+
+
+def _bus_device(raw: Any) -> Optional[BusDevice]:
+    if isinstance(raw, BusDevice):
+        return raw
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return BusDevice(
+            position=int(raw["position"]), name=str(raw.get("name") or ""),
+            vendor_id=int(raw.get("vendor_id") or 0), product_code=int(raw.get("product_code") or 0),
+            serial=int(raw.get("serial") or 0),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def tune_request_from(req: Any) -> TuneRequest:
@@ -890,12 +968,19 @@ class AutotuneService:
         if conflicts:
             raise ServiceError(coexistence_error(conflicts))
 
-    def connect(self, setup: Optional[MachineSetup] = None) -> None:
+    def connect(self, setup: Optional[MachineSetup] = None, accept_bus_layout: bool = False) -> None:
         """Open the bus. ``setup`` is a whole machine setup, ``{"interface": name}``
-        alone (the saved setup on that port), or None (the saved setup)."""
+        alone (the saved setup on that port), or None (the saved setup).
+
+        Axes are tied to bus positions, so a bus laid out differently from the
+        last good connect is refused (BusLayoutChanged) unless
+        ``accept_bus_layout``: someone has checked each axis against the new
+        layout. The layout of this connect is then recorded."""
         self._no_fast_capture()
         if setup is not None and not isinstance(setup, MachineSetup):
             data = dict(setup)
+            if data.pop("accept_bus_layout", False) is True:
+                accept_bus_layout = True
             if set(data) == {"interface"}:
                 name = data["interface"]
                 if not isinstance(name, str) or not name:
@@ -952,6 +1037,19 @@ class AutotuneService:
                 )
             # Scanned with the power outputs on, so the drives behind them answer.
             infos = self._scan(interface, power)
+            # Axes follow bus positions: a terminal taken out moves every drive
+            # behind it down one, and Z would drive another motor and open
+            # its brake (rc2 review of issue #31). The record is the
+            # service's own, never what a client sent.
+            saved_layout = self.setup_for(interface).bus_layout
+            now_layout = bus_layout_of(infos)
+            changes = bus_layout_changes(saved_layout, now_layout, layout_span(setup))
+            if changes and not accept_bus_layout:
+                raise BusLayoutChanged(
+                    "bus layout changed since the last connect: " + "; ".join(changes)
+                    + ". Axes follow bus positions: check each axis against this layout, "
+                    "then connect with it. Nothing was switched on."
+                )
             drive_positions = {info.position for info, profile in infos if profile is not None}
             for pos, bit in power:
                 if pos in drive_positions:
@@ -1050,12 +1148,15 @@ class AutotuneService:
                 except Exception:  # noqa: BLE001
                     pass
                 raise ServiceError(f"could not tie the drives of a ganged axis together: {exc}") from exc
-            if new_setup is not None:
-                self._setup = new_setup
+            final = dataclasses.replace(new_setup or setup, bus_layout=now_layout)
+            if new_setup is not None or final.bus_layout != setup.bus_layout:
+                self._setup = final
                 try:
-                    _write_json(self._setup_file(new_setup.interface), setup_to_dict(new_setup))
+                    _write_json(self._setup_file(final.interface), setup_to_dict(final))
                 except Exception as exc:  # noqa: BLE001 - connected; the setup is in use either way
                     self._log("error", f"setup  NOT saved  {exc}")
+            if changes:
+                self._log("warn", line("bus", "layout accepted", *changes))
             self._ifname = interface
             self._rt = runtime
             self._bus_positions = sorted(scanned)
@@ -1693,6 +1794,8 @@ class AutotuneService:
                         "disconnect before changing the interface, cycle time, "
                         "drive assignment, limit inputs, drive power outputs or brake outputs"
                     )
+            # The bus record belongs to the service: kept, whatever was sent.
+            setup = dataclasses.replace(setup, bus_layout=list(self.setup_for(setup.interface).bus_layout))
             self._setup = setup
             _write_json(self._setup_file(setup.interface), setup_to_dict(setup))
         return warnings

@@ -587,6 +587,9 @@ async def _errors(request: web.Request, handler):
         return _error(str(exc) or exc.__class__.__name__, 409)
     except (RuntimeError, PermissionError) as exc:
         # The service refused: not connected, stop latched, busy, bus error.
+        code = getattr(exc, "code", None)
+        if isinstance(code, str):  # one the page acts on: "bus_layout_changed"
+            return _json({"error": str(exc), "code": code}, 409)
         return _error(str(exc) or exc.__class__.__name__, 409)
     except asyncio.CancelledError:
         raise
@@ -698,7 +701,13 @@ async def connect(request):
     else:
         setup = await _call(request, svc.get_setup)
     await _check_new_power_outputs(request, body, setup)
-    await _call(request, svc.connect, setup)
+    if isinstance(body, dict) and body.get("accept_bus_layout") is True:
+        # Connecting to a bus laid out differently: each axis was checked at the machine.
+        if not setup.interface.startswith("sim://"):
+            _require_at_machine(body)
+        await _call(request, svc.connect, setup, True)
+    else:
+        await _call(request, svc.connect, setup)
     return _json(await _call(request, svc.status))
 
 
