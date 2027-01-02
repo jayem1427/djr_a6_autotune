@@ -739,14 +739,26 @@ void rd_close(rd_bus *b)
             (void)simple_cmd(b, &c);
         }
         deadline = rd_now_ns() + 3000000000LL;
-        do {
-            busy = 0;
-            /* Drives lost (E-stop, cable): their status words are stale, no
-             * point waiting for them to change. */
-            if (snap && rd_snapshot(b, snap) == RD_OK && snap->wkc_ok)
-                for (i = 0; i < snap->n_axes; i++) busy |= (snap->axes[i].statusword & 0x6F) == 0x27;
-            if (busy) rd_sleep_us(2000);
-        } while (busy && rd_now_ns() < deadline);
+        {
+            int64_t lost_since = 0;
+            do {
+                busy = 0;
+                if (snap && rd_snapshot(b, snap) == RD_OK) {
+                    if (snap->wkc_ok) {
+                        lost_since = 0;
+                        for (i = 0; i < snap->n_axes; i++) busy |= (snap->axes[i].statusword & 0x6F) == 0x27;
+                    } else {
+                        /* Drives lost (E-stop, cable): their status words are
+                         * stale. A short glitch is waited out: a drive may
+                         * still be holding while its brake closes. */
+                        int64_t now = rd_now_ns();
+                        if (!lost_since) lost_since = now;
+                        busy = now - lost_since < 100000000LL;
+                    }
+                }
+                if (busy) rd_sleep_us(2000);
+            } while (busy && rd_now_ns() < deadline);
+        }
         /* 3. leave OP while frames still flow, then stop the thread */
         rd_atomic_store(&b->in_op, 0);
         b->tr->ops->leave_op(b->tr, b);

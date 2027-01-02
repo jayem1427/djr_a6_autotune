@@ -684,7 +684,7 @@ async def connect(request):
     if body is not None:
         if not isinstance(body, dict):
             raise BadRequest("connect: the body must be an object")
-        if set(body) == {"interface"}:
+        if set(body) - {"accept_bus_layout", "at_machine"} == {"interface"}:
             # Only the port: the saved setup is used on it.
             if not isinstance(body["interface"], str) or not body["interface"]:
                 raise BadRequest("interface must be the name of a network interface")

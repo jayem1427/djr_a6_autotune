@@ -60,6 +60,13 @@ def test_connect_layout_changed_over_http(tmp_path, monkeypatch):
             assert "at_machine" in (await call("POST", "/api/connect", real, 400))["error"]
             st = await call("POST", "/api/connect", {**_body(IF2), "accept_bus_layout": token})
             assert st["connected"]
+            await call("POST", "/api/disconnect")
+            # Only the port (with a token too): the saved setup, accepted layout recorded, no question now.
+            st = await call("POST", "/api/connect", {"interface": IF2})
+            assert st["connected"]
+            await call("POST", "/api/disconnect")
+            st = await call("POST", "/api/connect", {"interface": IF2, "accept_bus_layout": token})
+            assert st["connected"]
         finally:
             await client.close()
             svc.close()

@@ -796,4 +796,43 @@ def test_close_after_the_drives_are_lost_is_quick(emu):
     assert wait_until(lambda: not (emu.stats().io_out[EL2004] & 0b01), timeout=2.0, bus=bus)
     t0 = time.monotonic()
     bus.close()
-    assert time.monotonic() - t0 < 3.5
+    assert time.monotonic() - t0 < 2.5  # was 5 s: 3 s waiting on stale status words, then leaving OP
+
+
+def _watch_hold(emu, stop, out):
+    while not stop.is_set():
+        st = emu.stats()
+        now = time.monotonic()
+        on = st.io_out[EL2004] >> 1 & 1
+        if on and "seen_on" not in out:
+            out["seen_on"] = now
+        if "seen_on" in out and not on and "brake_off" not in out:
+            out["brake_off"] = now
+        if "brake_off" in out and st.cia_state[4] != 3 and "drive_off" not in out:
+            out["drive_off"] = now
+        time.sleep(0.0002)
+
+
+# Was FAILS in review round 2: a short glitch right before close ended the
+# close's wait at once, and the drive switched off 3 ms after its brake output
+# went off (engage 200 ms): Z could sag.
+@pytest.mark.parametrize("drops", [0, 8, 20])
+def test_close_right_after_a_glitch_keeps_the_brake_engage_hold(emu, drops):
+    gate(emu)
+    bus = new_bus()
+    bus.open(EMU_IF, [brake_cfg(4, release_ms=30, engage_ms=200)] + [a6_config(p) for p in DRIVES[1:]],
+             power_outputs=[(EL2004, 0)])
+    bus.enable(4)
+    assert wait_until(lambda: emu.stats().io_out[EL2004] & 0b10, bus=bus)
+    out, stop = {}, threading.Event()
+    th = threading.Thread(target=_watch_hold, args=(emu, stop, out))
+    th.start()
+    time.sleep(0.02)
+    if drops:
+        emu.drop(DROP_PD, drops)
+    bus.close()
+    time.sleep(0.3)
+    stop.set()
+    th.join()
+    assert "brake_off" in out and "drive_off" in out
+    assert (out["drive_off"] - out["brake_off"]) * 1000 >= 150, "drive off before its brake had engaged"
