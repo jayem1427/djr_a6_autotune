@@ -151,6 +151,7 @@ def run_compare(
     noise_ratio: float = 3.0,
     noise_floor_pct: float = 0.9,
     record: Callable[[str, str, int, Dict[str, Any]], None] = lambda cand_id, label, n, m: None,
+    still_wanted: Callable[[], None] = lambda: None,
 ) -> Dict[str, Any]:
     """``candidates`` is ``[{"id", "label"}]``; the id ``"current"`` means what is on the drive now.
 
@@ -159,7 +160,10 @@ def run_compare(
     the gains on the drive at the start are measured for it first
     (``REFERENCE_MOVES`` moves, not scored). ``record(candidate id, label,
     move number, measurement)`` is called for every scored move, so the
-    caller can keep the captures."""
+    caller can keep the captures. ``still_wanted()`` is called before every
+    change of gains and after every move, and raises once the operator has
+    stopped the compare; the original gains go back either way. A compare that
+    ended early names no winner."""
     if not 1 <= repeats <= 10:
         raise ValueError("repeats must be between 1 and 10")
     if not 2 <= len(candidates) <= MAX_CANDIDATES:
@@ -188,9 +192,11 @@ def run_compare(
                 step += 1
                 progress(f"Original gains, noise reference, move {i + 1} of {REFERENCE_MOVES}", step, total)
                 m = measure()
+                still_wanted()  # a move that STOP cut short says nothing about the gains
                 start_moves.append(m)
                 record("start", "Original gains", len(start_moves), m)
         for cand in order:
+            still_wanted()
             restore(real[cand["id"]])
             step += 1
             progress(f"{cand['label']}, warm-up", step, total)
@@ -199,6 +205,7 @@ def run_compare(
                 step += 1
                 progress(f"{cand['label']}, move {i + 1} of {repeats}", step, total)
                 m = measure()
+                still_wanted()
                 moves[cand["id"]].append(m)
                 last[cand["id"]] = m
                 record(cand["id"], cand["label"], len(moves[cand["id"]]), m)
@@ -235,6 +242,8 @@ def run_compare(
     verdict = decide(measured, ref_noise, noise_ratio, noise_floor_pct) if len(measured) == len(rows) else {
         "winner": None, "clear": False, "reason": "Not every gain set was measured.",
         "noise_limit_pct": noise_limit(ref_noise, noise_ratio, noise_floor_pct), "reference_noise_pct": ref_noise}
+    if error:
+        verdict.update(winner=None, clear=False, reason=f"Ended early: {error}")
     verdict["start_noise_pct"] = (_mean([m.get("metrics", {}).get("rest_noise_pct") for m in start_moves])
                                   if reference is None else
                                   next(r["metrics"].get("rest_noise_pct") for r in rows if r["id"] == reference))

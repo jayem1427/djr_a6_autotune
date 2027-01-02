@@ -57,7 +57,7 @@ from .contracts import (
 from .drives import DriveProfile, match_slave
 from .drives.base import AXIS_UNIT
 from .engine.config import OptionError, config_for_axis, estimate_campaign_seconds, settings_for
-from .engine.io import ReenableError, StandaloneTuneIO, wait_play
+from .engine.io import MotionStopped, ReenableError, StandaloneTuneIO, wait_play
 from . import fastcapture, feedback
 from .alarms import DriveAlarms, fault_words, stop_slave
 from .gang_detect import GangDetector
@@ -744,6 +744,99 @@ class _LockedBus:
         return getattr(self._bus, name)
 
 
+class _JobStopped(ServiceError, MotionStopped):
+    """STOP or Clear stop was pressed since the job began."""
+
+
+class _JobMove:
+    """The handle of one move of a job: see _MoveGate."""
+
+    def __init__(self, handle: Any, name_ends: Callable[[str], str]) -> None:
+        self._handle, self._name_ends = handle, name_ends
+
+    def wait(self, timeout: Optional[float] = None) -> Any:
+        capture = self._handle.wait(timeout)
+        capture.abort_reason = self._name_ends(capture.abort_reason)
+        return capture
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._handle, name)
+
+
+class _MoveGate:
+    """The bus for one job (a tune, a compare, a test move): it starts no more
+    motion, and clears no stop, once STOP or Clear stop was pressed since the
+    job began. Without this a STOP that fell between two moves, cleared before
+    the next one, left the job running on an axis that STOP keeps powered (a
+    vertical one), and a job that clears its own following-error trip could
+    clear the operator's STOP with it.
+
+    ``cancel`` is set when something is refused, so the job ends as cancelled.
+    Stop reasons come back with the axis and end they mean (_name_ends)."""
+
+    def __init__(self, service: "AutotuneService", since: int,
+                 cancel: Optional[threading.Event] = None) -> None:
+        self._service, self._since, self._cancel = service, since, cancel
+        self._pressed = service._stop_presses
+
+    @property
+    def stopped(self) -> bool:
+        return self._service._stops != self._since
+
+    @property
+    def stop_pressed(self) -> bool:
+        """The operator pressed STOP (not: a limit or a drive fault stopped the bus)."""
+        return self._service._stop_presses != self._pressed
+
+    def check(self) -> None:
+        if self.stopped:
+            if self._cancel is not None:
+                self._cancel.set()
+            raise _JobStopped("stopped.")
+
+    def play(self, *args: Any, **kwargs: Any) -> Any:
+        # The gate closes the gap between the check and the start: a move is
+        # either refused here or already under way when STOP reaches the core.
+        with self._service._stop_gate:
+            self.check()
+            try:
+                return _JobMove(self._service._bus.play(*args, **kwargs), self._service._name_ends)
+            except Exception as exc:  # noqa: BLE001 - refused: the same error, naming the end of the axis
+                if exc.args:
+                    exc.args = (self._service._name_ends(str(exc.args[0])), *exc.args[1:])
+                raise
+
+    def enable(self, slave: int) -> None:
+        """A parameter write switches its drive off and on again. STOP switched
+        every drive off but a vertical one without a brake, which it keeps
+        holding: only that one may come back on after it."""
+        def stays_off() -> bool:
+            axis = next((a for a in self._service._setup.axes if a.slave == slave), None)
+            return self.stop_pressed and axis is not None and not (axis.vertical and not has_brake(axis))
+
+        if stays_off():
+            self.check()
+        self._service._bus.enable(slave)
+        if stays_off():  # pressed while it came on, when STOP still saw it off
+            self._service._bus.disable(slave)
+            self.check()
+
+    def snapshot(self) -> BusSnapshot:
+        snap = self._service._bus.snapshot()
+        if snap.stop_latched:
+            snap = dataclasses.replace(snap, stop_reason=self._service._name_ends(snap.stop_reason))
+        return snap
+
+    def clear_stop(self) -> None:
+        # Same lock: a STOP is either seen here or latches after this clear.
+        with self._service._stop_gate:
+            self.check()
+            self._service._bus.clear_stop()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._service._bus, name)
+
+
 def default_bus_factory() -> MotionBus:
     """The real-time core. Raises when the C library is not built."""
     from .bus.rt import RtBus  # noqa: PLC0415 - optional at import time
@@ -787,6 +880,7 @@ class _TuneState:
     phase: str = ""
     axis: str = ""
     cancel: threading.Event = field(default_factory=threading.Event)
+    bus: Any = None  # _MoveGate: what the run moves the axes with
     thread: Optional[threading.Thread] = None
     events: List[Dict[str, Any]] = field(default_factory=list)  # tune.* events of this run
     engines: Dict[str, OneClickTuner] = field(default_factory=dict)  # by axis, for marks during the run
@@ -833,6 +927,12 @@ class AutotuneService:
         self._arming = ""  # axis being armed (its noise check is listening)
         self._h2h_owner = 0  # thread id running an engine head to head, 0 when none
         self._h2h_cancel = threading.Event()
+        # Counts every STOP and every Clear stop. A job that took its number at
+        # the start and finds another one now was stopped, even if the latch is
+        # long gone again. Changed and compared under _stop_gate (_MoveGate).
+        self._stops = 0
+        self._stop_presses = 0  # STOP alone
+        self._stop_gate = threading.Lock()
         self._fast = _FastCapture()
         self._cycle_override: Optional[int] = None  # bus cycle of a fast capture; never saved
         self._bus_positions: List[int] = []  # every drive found at connect (not I/O modules)
@@ -2026,7 +2126,7 @@ class AutotuneService:
                 return snap, a
         raise ServiceError(f"slave {slave} is not on the bus")
 
-    def _io(self, axis: AxisSetup, rt: _AxisRuntime, cfg: Any = None) -> StandaloneTuneIO:
+    def _io(self, axis: AxisSetup, rt: _AxisRuntime, cfg: Any = None, bus: Any = None) -> StandaloneTuneIO:
         kind: Any = StandaloneTuneIO
         extra: Dict[str, Any] = {}
         if axis.followers:
@@ -2034,7 +2134,7 @@ class AutotuneService:
 
             kind, extra = GangTuneIO, {"follower": axis.followers[0]}
         return kind(
-            self._bus,
+            bus if bus is not None else _MoveGate(self, self._stops),
             axis,
             rt.profile,
             rt.origin_counts if rt.armed else None,
@@ -2649,6 +2749,9 @@ class AutotuneService:
         """
         fast = self._fast
         who = stop_source(source)
+        with self._stop_gate:
+            self._stops += 1  # first of all: no job starts another move from here on
+            self._stop_presses += 1
         if fast.owner:
             fast.stop_reason = "user stop"  # first: the reopened bus latches it again
         if self._connected and self._bus is not None:
@@ -2725,6 +2828,8 @@ class AutotuneService:
         """Clear the stop latch only (no SDO, no waiting)."""
         if not self._connected or self._bus is None:
             raise ServiceError("not connected")
+        with self._stop_gate:
+            self._stops += 1  # a limit, a drive fault or an E-stop ends a job for good as well
         self._bus.clear_stop()
         self._fast.stop_reason = ""
         self._last_stop = False
@@ -3193,16 +3298,18 @@ class AutotuneService:
         return out
 
     def compare(self, axis: str, candidates: List[str], repeats: int = 3,
-                reference: Optional[str] = None) -> Dict[str, Any]:
+                reference: Optional[str] = None, _since: Optional[int] = None) -> Dict[str, Any]:
         """Play the same test move on each saved gain set and score them. See compare.py.
 
         ``reference`` is the candidate whose noise at standstill the others
         are held against (default: what is on the drive at the start). Every
         scored move and the result are saved under ``compare/`` in the data
-        folder; the result names the folder in ``files``.
+        folder; the result names the folder in ``files``. STOP ends it, also
+        when the stop is cleared before the next move.
         """
         from .compare import run_compare  # noqa: PLC0415
 
+        gate = _MoveGate(self, self._stops if _since is None else _since)
         self._no_gang(axis, "Compare")
         with self._lock:
             self._no_tune()
@@ -3216,8 +3323,11 @@ class AutotuneService:
             cands.append({"id": cid, "label": "On the drive" if cid == "current" else labels[cid]})
 
         def measure() -> Dict[str, Any]:
-            out = self.test_move([axis])
+            out = self.test_move([axis], _since=gate._since)
             return out["measurements"][0]
+
+        def restore(bid: str) -> None:
+            self.restore_backup(axis, bid, _backup=False)
 
         def progress(label: str, step: int, of: int) -> None:
             self._emit({"type": "compare.progress", "axis": axis, "message": label, "step": step, "of": of, "t": self._now()})
@@ -3245,7 +3355,7 @@ class AutotuneService:
             result = run_compare(
                 axis, cands, int(repeats),
                 snapshot=lambda label: self._save_backup(axis, label, "before a compare"),
-                restore=lambda bid: self.restore_backup(axis, bid, _backup=False),
+                restore=restore, still_wanted=gate.check,
                 measure=measure, progress=progress, reference=reference,
                 noise_ratio=quiet["rest_noise_max_ratio"], noise_floor_pct=quiet["rest_noise_floor_pct"],
                 record=record,
@@ -3270,7 +3380,8 @@ class AutotuneService:
         return jsonable(result)
 
     def head_to_head(self, axis: str, contenders: Any, repeats: int = 3) -> Dict[str, Any]:
-        """Tune with each engine from the same start, then Compare. See headtohead.py."""
+        """Tune with each engine from the same start, then Compare. See headtohead.py.
+        STOP ends it, also when the stop is cleared at once."""
         from .engine.algorithms import available  # noqa: PLC0415
         from .headtohead import check_contenders, run_head_to_head  # noqa: PLC0415
 
@@ -3289,10 +3400,12 @@ class AutotuneService:
                                                 options={**c["options"], "algorithm": c["algorithm"]}))
             self._h2h_owner = threading.get_ident()
             self._h2h_cancel.clear()
+            gate = _MoveGate(self, self._stops)
 
         def tune(c: Dict[str, Any]) -> Dict[str, Any]:
+            gate.check()
             run_id = self.start_tune(TuneRequest(axes=[axis],
-                                                 options={**c["options"], "algorithm": c["algorithm"]}))
+                                                 options={**c["options"], "algorithm": c["algorithm"]}), _since=gate._since)
             while not self.wait_tune(1.0):
                 pass
             run = self.get_run(run_id)
@@ -3310,7 +3423,7 @@ class AutotuneService:
                 snapshot=lambda label: self._save_backup(axis, label, "engine compare"),
                 restore=lambda bid: self.restore_backup(axis, bid, _backup=False),
                 tune=tune,
-                judge=lambda ids, n: self.compare(axis, ids, n, reference=ids[0]),  # ids[0] is the start
+                judge=lambda ids, n: self.compare(axis, ids, n, reference=ids[0], _since=gate._since),  # ids[0] is the start
                 cancelled=self._h2h_cancel.is_set,
                 progress=progress,
             )
@@ -3805,7 +3918,7 @@ class AutotuneService:
         with self._motion:
             try:
                 runner = InterpolationRun(
-                    self._bus, self._pair(req.axes), self._setup.cycle_us, req.options,
+                    state.bus, self._pair(req.axes), self._setup.cycle_us, req.options,
                     cancel=state.cancel, run_dir=run_dir, progress=progress, on_move=on_move,
                     feed_cap=self._lag_feed_cap(req.axes, req.options),
                     gains=self._match_gains(req.axes, state, pair_name, backups) if matching else None,
@@ -3853,7 +3966,8 @@ class AutotuneService:
                 except Exception as exc:  # noqa: BLE001
                     self._log("error", f"run  files NOT written  {exc}")
 
-    def start_tune(self, req: TuneRequest) -> str:
+    def start_tune(self, req: TuneRequest, _since: Optional[int] = None) -> str:
+        since = self._stops if _since is None else _since
         req = tune_request_from(req)
         if req.mode == "interpolation":
             # Measure only, unless the request asks to match the two lags.
@@ -3885,6 +3999,7 @@ class AutotuneService:
                 n += 1
                 run_id = f"{base}_{n}"
             state = _TuneState(run_id=run_id, running=True, phase="starting")
+            state.bus = _MoveGate(self, since, state.cancel)
             state.thread = threading.Thread(
                 target=self._tune_worker, args=(state, req), name="a6tune-tune", daemon=True
             )
@@ -4055,7 +4170,7 @@ class AutotuneService:
         cfg, ignored = self._engine_config(axis, req)
         if ignored:
             self._log("warn", f"{name}  unknown tuning options ignored  {', '.join(sorted(ignored))}")
-        io = self._io(axis, rt, cfg)
+        io = self._io(axis, rt, cfg, state.bus)
 
         def progress(phase: str, message: str, step: Optional[int], of: Optional[int]) -> None:
             state.phase, state.axis = phase, name
@@ -4163,14 +4278,14 @@ class AutotuneService:
                         self._log_run(state, "warn", event["message"])
 
                     coordinator = SimultaneousCoordinator(
-                        self._bus, members, cancel=state.cancel,
+                        state.bus, members, cancel=state.cancel,
                         on_coupling=on_coupling, on_round=on_round,
                     )
                     results = coordinator.run()
                     coupling = coordinator.coupling
                 else:
                     for name in req.axes:
-                        if state.cancel.is_set():
+                        if state.cancel.is_set() or state.bus.stopped:
                             results[name] = OneClickResult(
                                 name, "cancelled", "cancelled before this axis started", None
                             )
@@ -4900,8 +5015,11 @@ class AutotuneService:
                 )
         return out
 
-    def test_move(self, axes: List[str]) -> Dict[str, Any]:
-        """One stimulus on the given axes (together), scored, nothing written."""
+    def test_move(self, axes: List[str], _since: Optional[int] = None) -> Dict[str, Any]:
+        """One stimulus on the given axes (together), scored, nothing written.
+        A STOP while it gets ready ends it, cleared or not."""
+        bus = _MoveGate(self, self._stops if _since is None else _since)
+        bus.check()
         req = TuneRequest(axes=list(axes), dry_run=True)
         with self._lock:
             self._no_tune()
@@ -4914,7 +5032,7 @@ class AutotuneService:
             for name in axes:
                 axis, rt, _ = self._require(name)
                 cfg, _ = self._engine_config(axis, req)
-                io = self._io(axis, rt, cfg)
+                io = self._io(axis, rt, cfg, bus)
                 engine = OneClickTuner(
                     cfg,
                     io,
@@ -4929,7 +5047,7 @@ class AutotuneService:
                 except Exception as exc:  # noqa: BLE001
                     raise ServiceError(f"axis {name}: {exc}") from exc
                 members.append(Member(engine, io))
-            coordinator = SimultaneousCoordinator(self._bus, members, final_check=False)
+            coordinator = SimultaneousCoordinator(bus, members, final_check=False)
             tracks = list(coordinator.tracks.values())
             try:
                 played = coordinator._play_together(tracks)
@@ -4944,6 +5062,8 @@ class AutotuneService:
                     capture, engine.abort_ferr, played["windows"][track.member.axis]
                 )
                 io.recover(meta)
+                if meta.get("abort_reason") == "cancelled":
+                    raise ServiceError("stopped.")
                 io.end_session()
                 engine.score_external("test_move", samples, meta)
             ordered = [payloads[n] for n in axes if n in payloads]
@@ -5007,6 +5127,7 @@ class AutotuneService:
                 fast.cancel.clear()
                 fast.idle.clear()
                 fast.owner = threading.get_ident()
+                since = self._stops
             finally:
                 self._motion.release()
 
@@ -5017,7 +5138,7 @@ class AutotuneService:
                         "step": step, "of": steps if step else 0, "t": self._now()})
 
         def check() -> None:
-            if fast.cancel.is_set() or fast.stop_reason:
+            if fast.cancel.is_set() or fast.stop_reason or self._stops != since:
                 raise ServiceError("fast capture stopped")
 
         try:
@@ -5042,7 +5163,7 @@ class AutotuneService:
                 self._reopen(cycle_us, kept)
                 time.sleep(FAULT_RECHECK_S)  # a sync alarm of the start shows by now, and arm resets it
                 check()
-                result = self._fast_capture_move(axis, setup, progress, check)
+                result = self._fast_capture_move(axis, setup, progress, check, since)
             except Exception as exc:  # noqa: BLE001 - reported once the bus is back
                 failure = exc
                 if fast.cancel.is_set() or fast.stop_reason:
@@ -5072,10 +5193,10 @@ class AutotuneService:
         return jsonable(result)
 
     def _fast_capture_move(self, axis: str, setup: AxisSetup, progress: Callable[[int, str], None],
-                           check: Callable[[], None]) -> Dict[str, Any]:
+                           check: Callable[[], None], since: int) -> Dict[str, Any]:
         """The part of a fast capture that moves: arm, travel check, test
         move, standstill. The caller reopens the bus afterwards."""
-        fast, bus = self._fast, self._bus
+        fast, bus = self._fast, _MoveGate(self, since, self._fast.cancel)
         normal_nyquist = 5e5 / self._setup.cycle_us
         progress(3, "arm, travel check")
         warning = self.arm(axis).get("warning")
@@ -5087,7 +5208,7 @@ class AutotuneService:
             check()
             rt = self._rt[axis]
             cfg, _ = self._engine_config(setup, TuneRequest(axes=[axis], dry_run=True))
-            io = self._io(setup, rt, cfg)
+            io = self._io(setup, rt, cfg, bus)
             engine = OneClickTuner(cfg, io, journal_dir=None, cancel=fast.cancel)
             engine.prepare_dry_move()
             check()

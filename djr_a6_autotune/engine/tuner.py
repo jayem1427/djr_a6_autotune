@@ -69,7 +69,7 @@ from .config import (
     sweep_feed_for,
 )
 from .frf import SensitivityReport, sensitivity
-from .io import ReenableError
+from .io import MotionStopped, ReenableError
 from .journal import EventHook, TuneJournal
 from .tracking import TrackingMetrics, rest_torque_noise, second_cycle_start, tracking_metrics
 from .resonance import ResonanceReport, analyze_ferr_resonance, suggest_manual_notch
@@ -430,6 +430,9 @@ class OneClickTuner:
             while True:
                 try:
                     answer = self._serve(request)
+                except MotionStopped:
+                    request = gen.throw(OneClickCancelled())
+                    continue
                 except BaseException as exc:  # noqa: BLE001 - engine decides
                     request = gen.throw(exc)
                     continue
@@ -649,6 +652,15 @@ class OneClickTuner:
                 raise
             return result
         except Exception as exc:  # noqa: BLE001 - report, revert, never re-raise
+            if getattr(getattr(self.io, "bus", None), "stop_pressed", False):
+                # STOP, seen first as a move cut short or a drive that is off.
+                self.journal.event("cancel", "cancelled", f"STOP pressed, restoring original gains ({exc})")
+                self._revert_to_baseline("cancel")
+                result.status = "cancelled"
+                result.reason = "cancelled, original gains restored"
+                result.final_values = dict(result.baseline_values)
+                self._finalize(result)
+                return result
             self.journal.exception("error", exc)
             self._revert_to_baseline("error")
             result.status = "failed"

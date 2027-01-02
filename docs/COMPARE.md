@@ -15,8 +15,9 @@ tuned: your current tune is candidate A, and anything else has to beat it.
    you asked, scoring each exactly the way a tune run does.
 3. Does the whole thing again in the opposite order (A B, then B A), so a
    machine that is warming up does not favour whichever went first.
-4. Puts the starting gains back. This happens at the end, on Stop, and on an
-   error. **Comparing never changes the tuning.**
+4. Puts the starting gains back. This happens at the end, on Stop (which ends the
+   Compare for good, without a winner, also when the stop is cleared right
+   away), and on an error. **Comparing never changes the tuning.**
 5. Shows the candidates side by side.
 
 ![Choosing what to compare](screenshots/13-compare-setup-1366.png)

@@ -108,6 +108,7 @@ def run_head_to_head(
             progress("test moves of every result", of, of)
             restore(start_id)
             judged = judge(ids, repeats)
+            error = judged.get("error") or ""
     except Exception as exc:  # noqa: BLE001 - report it, after the drive is put back
         error = str(exc) or type(exc).__name__
     finally:

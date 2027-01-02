@@ -385,6 +385,18 @@ def test_what_the_caller_passed_in_is_not_changed(service):
     assert mine.axes[0].limit_inputs[0].side == "neg"
 
 
+def test_a_run_names_the_end_of_the_axis(service):
+    svc = service()
+    svc.connect(machine(X(-1, "pos", travel_neg=20, travel_pos=20)))
+    svc.arm("X")
+    switch(svc, 0, 0, -1, 2, 1)
+    svc.start_tune(TuneRequest(axes=["X"]))
+    assert svc.wait_tune(60)
+    run = json.dumps(svc.get_run(svc._tune.run_id)) + json.dumps([e for e in svc.events if str(e.get("type")).startswith("tune.")], default=str)
+    assert "X positive end" in run
+    assert not re.findall(r".{80}slave 0 neg.{40}", run)
+
+
 def test_an_imported_reversed_axis_keeps_its_end_and_loses_it_when_turned_round(tmp_path):
     """The HAL pins name ends of the axis, and the importer knows which way the axis runs."""
     src = os.path.join(os.path.dirname(__file__), "..", "fixtures", "gantry")

@@ -26,7 +26,7 @@ import numpy as np
 
 from ..contracts import AxisSetup, MotionBus, is_obstruction
 from . import contour
-from .io import wait_play
+from .io import MotionStopped, wait_play
 
 PRE_S = 0.1
 POST_S = 0.2
@@ -341,10 +341,13 @@ class InterpolationRun:
             self.pair[0].setup.slave: self.pair[0].to_counts(move.x),
             self.pair[1].setup.slave: self.pair[1].to_counts(move.y),
         }
-        handle = self.bus.play(
-            trajs, pre_s=PRE_S, post_s=POST_S,
-            capture_slaves=[p.setup.slave for p in self.pair],
-        )
+        try:
+            handle = self.bus.play(
+                trajs, pre_s=PRE_S, post_s=POST_S,
+                capture_slaves=[p.setup.slave for p in self.pair],
+            )
+        except MotionStopped:
+            raise _Stopped("cancelled", "cancelled") from None
         capture = wait_play(handle, self.cancel, move.x.size * self.dt)
         self._save_csv(i, meta, capture)
         if capture.aborted:
@@ -352,7 +355,7 @@ class InterpolationRun:
             snap = self.bus.snapshot()
             if is_obstruction(snap.stop_reason):
                 reason = snap.stop_reason
-            if self.cancel.is_set() or reason == "cancelled":
+            if self.cancel.is_set() or reason == "cancelled" or getattr(self.bus, "stop_pressed", False):
                 raise _Stopped("cancelled", "cancelled")
             raise _Stopped("failed", f"{what}: {reason}. Remaining moves not run.")
         result = self._measure(meta, capture)
@@ -473,8 +476,8 @@ class InterpolationRun:
         except InterpolationError as exc:
             status, error = "failed", str(exc)
         except Exception as exc:  # noqa: BLE001 - a run never dies without a record
-            status = "failed"
-            error = str(exc) if isinstance(exc, RuntimeError) else f"{type(exc).__name__}: {exc}"
+            status = "cancelled" if getattr(self.bus, "stop_pressed", False) else "failed"
+            error = "cancelled" if status == "cancelled" else str(exc) if isinstance(exc, RuntimeError) else f"{type(exc).__name__}: {exc}"
         restored = None
         if status in ("failed", "cancelled") and matcher is not None and any(matcher.touched):
             restored = self._restore(matcher)

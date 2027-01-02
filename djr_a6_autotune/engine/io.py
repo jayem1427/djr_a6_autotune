@@ -58,6 +58,11 @@ class TuneIOError(RuntimeError):
     """The IO could not do what the engine asked."""
 
 
+class MotionStopped(TuneIOError):
+    """STOP was pressed since the job began: its bus starts nothing more, also
+    when the stop has been cleared since. The engines end as cancelled."""
+
+
 class ReenableError(TuneIOError):
     """The parameters were written, but the drive did not come back on cleanly
     (a stop was latched while it was off, it did not settle, or it moved).
@@ -566,7 +571,12 @@ class StandaloneTuneIO:
             return  # the operator stopped it: leave any stop latched
         bus_snap, snap = axis_snapshot(self.bus, self.slave)
         if bus_snap.stop_latched:
-            self.bus.clear_stop()
+            try:
+                self.bus.clear_stop()
+            except MotionStopped:  # not this trip's latch any more: somebody pressed STOP
+                self._no_motion = True
+                meta["abort_reason"] = "cancelled"
+                return
         if self._home_counts is not None:
             meta["position_drift"] = float(
                 self.counts_to_units(snap.cmd_counts - self._home_counts)

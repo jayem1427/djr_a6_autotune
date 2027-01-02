@@ -37,6 +37,12 @@ Safety fixes: ways an axis could keep moving. Simulator and a simulated page onl
   changed after the end was set. The direction of a second drive can only be
   changed with the bus disconnected, and joining two drives keeps the second
   one's switches that are wired to another drive.
+- **STOP did not end a Compare on a vertical axis** if Clear stop was pressed
+  before its next move. The same held for a tune and an engine compare, which
+  could still drive back to their start point. And a STOP pressed just after a
+  tune's own following error trip was cleared by the tune, which went on. A job
+  that STOP ended now says so and names no winner, and a gain write under way
+  cannot switch a drive back on (issue #40).
 
 ## 0.3.0rc3 (2027-01-02, pre-release)
 

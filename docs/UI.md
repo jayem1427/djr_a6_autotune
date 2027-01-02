@@ -307,7 +307,10 @@ pictures come from" says exactly what is real in each.
   held vertical axis off onto its brake. Gains written back with
   a stop latched (Discard, Apply changes?, a restore) reach the drive and leave
   it off: that counts as done, not as a failed re-enable. After a
-  stop: clear it, then arm the axes again. Escape only
+  stop: clear it, then arm the axes again. A tune, Compare, engine compare or test
+  move that was under way ends for good: it does not go on after Clear stop, and
+  it never clears a STOP itself (a tune does clear the stop of its own following
+  error trip). Escape only
   does this while a drive is armed or a run is going; with nothing enabled it
   keeps its normal job of closing a dialog. If the server does not confirm the
   stop, a red band says so and tells the user to use the machine's E-stop.

@@ -42,8 +42,9 @@ import numpy as np
 
 from ..contracts import MotionBus
 from ..runlog import item_of, small
-from .io import POST_S, PRE_S, StandaloneTuneIO, StartPointAbort, wait_play
+from .io import POST_S, PRE_S, MotionStopped, StandaloneTuneIO, StartPointAbort, wait_play
 from .tuner import (
+    OneClickCancelled,
     MoveRequest,
     OneClickResult,
     OneClickTuner,
@@ -166,6 +167,8 @@ class SimultaneousCoordinator:
             if first:
                 track.pending = next(track.gen)
             elif exc is not None:
+                if isinstance(exc, MotionStopped):
+                    exc = OneClickCancelled()
                 track.pending = track.gen.throw(exc)
             else:
                 track.pending = track.gen.send(answer)
@@ -457,6 +460,7 @@ class SimultaneousCoordinator:
                 track.member.engine.journal.event(
                     "verify", "warning", f"final all-axes check not run: {exc}"
                 )
+                track.result.notes.append("Final all-axes check not run: these gains were tested one axis at a time only.")
             return
         capture = played["capture"]
         self.round_log.append(
@@ -475,7 +479,8 @@ class SimultaneousCoordinator:
                 capture, engine.abort_ferr, played["windows"][axis], self.cancel.is_set()
             )
             io.recover(meta)
-            if self.cancel.is_set():
+            if self.cancel.is_set() or getattr(self.bus, "stop_pressed", False):
+                track.result.notes.append("Stopped during the final all-axes check: these gains were tested one axis at a time only.")
                 continue
             m = engine.score_external("final_check", samples, meta)
             if m.unstable:
