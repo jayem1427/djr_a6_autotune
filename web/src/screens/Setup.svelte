@@ -160,6 +160,7 @@
 
   // What the server will not change on a connected bus: these are fixed when
   // the bus is opened, so saving them means disconnecting and connecting again.
+  const endKey = (l: LimitInput) => (l.side === 'both' ? 'both' : `${l.side} ${l.side_dir ?? 1}`);
   const structural = $derived.by((): string[] => {
     if (!draft || !sd.saved) return [];
     const old: MachineSetup = JSON.parse(sd.saved);
@@ -168,9 +169,9 @@
     if (old.cycle_us !== draft.cycle_us) out.push(`bus cycle ${old.cycle_us} → ${draft.cycle_us} µs`);
     const sig = (a: AxisSetup) => `${a.name}\u0000${a.slave}`;
     if (old.axes.map(sig).join('|') !== draft.axes.map(sig).join('|')) out.push('drive assignment');
-    const gang = (s: MachineSetup) => JSON.stringify(s.axes.map((a) => [(a.followers ?? []).map((f) => [f.slave, f.direction, f.limit_inputs.length]), a.followers?.length ? a.racking_limit : null]));
+    const gang = (s: MachineSetup) => JSON.stringify(s.axes.map((a) => [(a.followers ?? []).map((f) => [f.slave, f.direction, f.limit_inputs.map(endKey)]), a.followers?.length ? a.racking_limit : null]));
     if (gang(old) !== gang(draft)) out.push('second drive');
-    const lim = (s: MachineSetup) => JSON.stringify(s.axes.map((a) => a.limit_inputs.map((l) => [l.bit, l.active_high, l.side, l.label, l.source_slave ?? a.slave])));
+    const lim = (s: MachineSetup) => JSON.stringify(s.axes.map((a) => a.limit_inputs.map((l) => [l.bit, l.active_high, endKey(l), l.label, l.source_slave ?? a.slave])));
     if (lim(old) !== lim(draft)) out.push('limit inputs');
     const pw = (s: MachineSetup) => JSON.stringify((s.power_outputs ?? []).map((o) => [o.position, o.bit]));
     if (pw(old) !== pw(draft)) out.push('drive power outputs');
@@ -301,7 +302,7 @@
     if (!axis) return;
     const used = new Set(axis.limit_inputs.map((l) => l.bit));
     const bit = [0, 1, 2, 3, 4].find((b) => !used.has(b)) ?? 0;
-    axis.limit_inputs.push({ bit, active_high: true, side: 'both', label: '', source_slave: null } as LimitInput);
+    axis.limit_inputs.push({ bit, active_high: true, side: 'both', label: '', source_slave: null, side_dir: axis.direction } as LimitInput);
   }
   const diCount = $derived(Math.max(5, liveAxis?.di.length ?? 0));
   const mapped = (bit: number) => axis?.limit_inputs.find((l) => l.bit === bit);
@@ -354,6 +355,17 @@
     join.lead === join.second ? 'Two different drives.'
     : !(join.racking > 0) ? 'Racking limit above 0.'
     : '');
+  // START limit switch ends. dir: 1, or -1 when the drive runs reversed along its axis.
+  type End = LimitInput['side'];
+  const otherEnd = (s: End): End => (s === 'neg' ? 'pos' : s === 'pos' ? 'neg' : 'both');
+  // An end set for the other direction is not certain any more: the server makes such a switch stop both ways.
+  const endOf = (l: LimitInput, dir: number): End => ((l.side_dir ?? 1) === dir ? l.side : 'both'); // 0: the server was not certain either
+  const unsure = (l: LimitInput, dir: number) => l.side_dir === 0 || (l.side !== 'both' && endOf(l, dir) === 'both');
+  function setEnd(l: LimitInput, side: string, dir: number) { if (side !== 'unsure') { l.side = side as End; l.side_dir = dir; } }
+  /** The same switch on the same drive, now part of an axis along which that drive runs ``to``. */
+  const carryEnd = (l: LimitInput, from: number, to: number): LimitInput =>
+    ({ ...l, side: from === to ? endOf(l, from) : otherEnd(endOf(l, from)), side_dir: l.side !== 'both' && (l.side_dir ?? 1) !== from ? 0 : l.side_dir === 0 ? 0 : to });
+  // END limit switch ends
   function joinGang() {
     if (!draft || joinProblem) return;
     const { lead, second, direction, racking } = join;
@@ -364,9 +376,12 @@
       i = draft.axes.length - 1;
     }
     const j = draft.axes.findIndex((a) => a.slave === second);
-    // The second drive's own limit switches stay with it, in its own count direction.
-    const own = j >= 0 ? draft.axes[j].limit_inputs.filter((l) => l.source_slave == null || l.source_slave === second).map((l) => ({ ...l, source_slave: null })) : [];
     const ax = draft.axes[i];
+    // The second drive's own limit switches stay with it. They were at the ends
+    // of its old axis: turned round if the joined axis counts the other way there.
+    const was = j >= 0 ? draft.axes[j].direction : 1;
+    const own = j >= 0 ? draft.axes[j].limit_inputs
+      .map((l) => ({ ...carryEnd(l, was, ax.direction * direction), source_slave: l.source_slave === second ? null : l.source_slave })) : [];
     ax.followers = [{ slave: second, direction, limit_inputs: own }];
     ax.racking_limit = racking;
     if (j >= 0) draft.axes.splice(j, 1);
@@ -382,7 +397,8 @@
     const used = new Set(draft.axes.map((a) => a.name));
     const nb: AxisSetup = blankAxis(AXIS_NAMES.find((n) => !used.has(n)) ?? `J${draft.axes.length}`, f.slave);
     nb.unit = ax.unit; nb.counts_per_unit = ax.counts_per_unit; nb.vertical = ax.vertical; nb.brake = ax.brake;
-    nb.limit_inputs = f.limit_inputs.map((l) => ({ ...l }));
+    // Its switches, as ends of an axis of its own (blankAxis: not reversed).
+    nb.limit_inputs = f.limit_inputs.map((l) => carryEnd(l, ax.direction * f.direction, nb.direction));
     ax.followers = [];
     draft.axes.splice(i + 1, 0, nb);
     sd.selected = i;
@@ -601,7 +617,7 @@
                   <div class="dibit" class:mapped={!!m}>
                     <span class="lamp" class:on={liveAxis?.di[bit]} class:red={!!m}></span>
                     <span class="num">{diLabel(diNames, bit)}</span>
-                    <span class="use">{m ? (m.side === 'both' ? 'both ends' : m.side === 'neg' ? 'negative' : 'positive') : ''}</span>
+                    <span class="use">{m ? { both: 'both ends', neg: 'negative', pos: 'positive' }[endOf(m, axis.direction)] : ''}</span>
                   </div>
                 {/each}
               </div>
@@ -617,7 +633,8 @@
                     </select>
                   </label>
                   <label class="field"><span>Stops</span>
-                    <select class="input" bind:value={li.side}>
+                    <select class="input" value={unsure(li, axis.direction) ? 'unsure' : li.side} onchange={(e) => setEnd(li, (e.currentTarget as HTMLSelectElement).value, axis.direction)}>
+                      {#if unsure(li, axis.direction)}<option value="unsure">Both ways, end not certain</option>{/if}
                       <option value="neg">Negative end</option><option value="pos">Positive end</option><option value="both">Both ends</option>
                     </select>
                   </label>
@@ -673,7 +690,7 @@
                   <button aria-pressed={axis.direction === 1} onclick={() => (axis.direction = 1)}>Normal</button>
                   <button aria-pressed={axis.direction === -1} onclick={() => (axis.direction = -1)}>Reversed</button>
                 </div>
-                <p class="small muted">Reversed: positive jog turns the motor the other way.</p>
+                <p class="small muted">Reversed: positive jog turns the motor the other way.{#if [...axis.limit_inputs, ...(follower?.limit_inputs ?? [])].some((l) => l.side !== 'both')} A limit switch at one end then stops both ways until its end is set again.{/if}</p>
               </details>
               <details class="set" open={!!axis.brake_output}>
                 <summary><span>Brake output</span><span class="val">{axis.brake_output ? `module ${axis.brake_output.position}, output ${axis.brake_output.bit}` : 'none'}</span></summary>
@@ -717,7 +734,16 @@
                     <div class="with-unit" style="max-width: 190px"><input class="input num" type="number" step="any" min="0" bind:value={axis.racking_limit} /><span class="unit">{u}</span></div>
                   </label>
                   {#if follower.limit_inputs.length}
-                    <p class="small muted">{follower.limit_inputs.length} limit switch{follower.limit_inputs.length > 1 ? 'es' : ''} on drive {follower.slave}, imported. Each stops the whole axis.</p>
+                    <p class="small muted">Limit switch{follower.limit_inputs.length > 1 ? 'es' : ''} on drive {follower.slave}. Each stops the whole axis.</p>
+                    {#each follower.limit_inputs as li}
+                      <label class="field"><span>{li.label || `Input ${li.bit + 1}`}</span>
+                        <select class="input" style="width: 190px" value={unsure(li, axis.direction * follower.direction) ? 'unsure' : li.side}
+                          onchange={(e) => setEnd(li, (e.currentTarget as HTMLSelectElement).value, axis.direction * follower.direction)}>
+                          {#if unsure(li, axis.direction * follower.direction)}<option value="unsure">Both ways, end not certain</option>{/if}
+                          <option value="neg">Negative end</option><option value="pos">Positive end</option><option value="both">Both ends</option>
+                        </select>
+                      </label>
+                    {/each}
                   {/if}
                   <p class="small muted">Both drives are armed, jogged, tuned and stopped together, with the same gains. Squaring is done by LinuxCNC's homing.</p>
                   <div><button class="btn sm quiet" onclick={() => splitGang(sd.selected)}>Split into two axes</button></div>

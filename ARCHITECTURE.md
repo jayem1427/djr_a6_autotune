@@ -75,7 +75,10 @@ These come from real incidents on the Lemontart mill (see ../CLAUDE.md).
    drive is enabled, the core stops and disables.
 4. Comms loss: the drives' own watchdog handles it; the core marks the bus not
    OK and latches a stop.
-5. Limit inputs: a limit input on side `neg` blocks motion toward negative
+5. Limit inputs: in a setup and on the pages `neg` and `pos` are the ends of the
+   axis. The core takes them as its drive's counts, so the service turns them
+   round on a drive that runs reversed (`drive_limit_inputs`) and turns the
+   core's answer back (`axis_ends`). A limit input on side `neg` blocks motion toward negative
    while active, `pos` likewise, `both` blocks all motion except a move that
    leaves the switch at creep speed via explicit `jog`.
 6. Gains are never written as startup SDOs. Every write is preceded by a backup
@@ -120,7 +123,7 @@ JSON everywhere. Errors: HTTP 4xx/5xx with `{"error": "message"}`.
 | GET | /api/status | state event payload |
 | GET | /api/bus | who holds the EtherCAT port on a PC that also runs LinuxCNC: `{supported, relevant, installed, holder: linuxcnc/master/free/app, setup_hint}` |
 | POST | /api/bus/take, /api/bus/give | stop / start LinuxCNC's EtherCAT master through the handover helper (docs/PERMISSIONS.md). `take` is refused while LinuxCNC runs |
-| GET/PUT | /api/setup | `MachineSetup` (GET takes `?interface=`, the setup saved for it; PUT returns `{setup, warnings}`) |
+| GET/PUT | /api/setup | `MachineSetup` (GET takes `?interface=`, the setup saved for it; PUT returns `{setup, warnings}`). A limit input's `side` is an end of the axis and `side_dir` the way its drive ran along the axis (1, or -1 when reversed) when that was set: the axis' `direction`, times the second drive's for its switches. When the two do not match, the switch stops both ways, comes back as `"side": "both", "side_dir": 0`, and every PUT and connect warns until its end is set. Left out, `side_dir` is taken from the saved setup for a switch that is repeated unchanged; otherwise it counts as 1, unless the saved one is not certain or its drive ran reversed |
 | POST | /api/import/linuxcnc | `{ini_path}` -> `MachineSetup` |
 | POST | /api/axes/{axis}/rigidity | Step the drive's rigidity level with the drive disabled, read back what it sets, restore. See docs/RIGIDITY.md |
 | GET | /api/drive_cycles | minimum cycle and sync types of every slave (0x1C32 / 0x1C33): `[{slave, label, min_cycle_us, output_min_us, input_min_us, sync_types, input_sync_types}]`. Reads only |
@@ -294,7 +297,7 @@ Setup fields on `AxisSetup`:
 * `followers`: at most one `Follower(slave, direction, limit_inputs)`. The
   second drive, `direction` +1 when it turns the same way as the axis' own
   drive and -1 when it is mounted the other way round, and its own limit
-  inputs (sides in that drive's own count direction).
+  inputs (sides are ends of the axis, as on the axis' own drive).
 * `racking_limit`: how far apart the two sides may get, in axis units
   (default 0.2 mm). Must be above 0 and at most a quarter of the travel window.
 

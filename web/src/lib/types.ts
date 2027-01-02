@@ -26,7 +26,9 @@ export interface IoModule {
   inputs: { bit: number; on: boolean }[];
 }
 
-export interface LimitInput { bit: number; active_high: boolean; side: Side; label: string; source_slave?: number | null }
+/** side: the end of the axis this switch is at. side_dir: the way the drive ran along the axis (1 or -1) when that
+ * was set; 0, or the other way round now: the end is not certain and the switch stops both ways (see endOf in Setup.svelte). */
+export interface LimitInput { bit: number; active_high: boolean; side: Side; label: string; source_slave?: number | null; side_dir?: number }
 export interface IniCandidate { path: string; name: string; machine: string }
 
 export interface AxisSetup {

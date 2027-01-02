@@ -93,12 +93,22 @@ class LimitInput:
 
     bit: int  # bit number inside the digital_inputs PDO word
     active_high: bool = True
+    # The end this switch is at. In a setup: an end of the AXIS, as the pages
+    # show it ("neg" = where a negative jog goes), also for the second drive of
+    # a ganged axis. On a MotionBus: the direction of that drive's own COUNTS,
+    # which is the other way round when the drive runs reversed.
+    # service.drive_limit_inputs() converts.
     side: Literal["neg", "pos", "both"] = "both"
     label: str = ""
     # Bus position of the drive whose digital inputs carry this switch.
     # None = the axis' own drive. Machines often wire a limit switch to
     # whichever drive has a free input.
     source_slave: Optional[int] = None
+    # Setup only: the way the drive's counts ran along the axis (1, or -1 on a
+    # reversed drive) when ``side`` was set. None: not said (a file, page or
+    # script of 0.3.0rc3 or older). 0: the end is not certain, and the switch
+    # stops both ways until it is set. See service.settle_sides().
+    side_dir: Optional[int] = None
 
 
 @dataclass
@@ -145,7 +155,7 @@ class AxisSnapshot:
     torque_raw: int  # 0x6077, 0.1 % rated
     ferr_counts: int
     di_word: int
-    limit_active: Dict[str, bool]  # {"neg": bool, "pos": bool}
+    limit_active: Dict[str, bool]  # {"neg": bool, "pos": bool}, in this drive's counts
     busy: bool  # trajectory playing / stopping
     last_error: str = ""
 

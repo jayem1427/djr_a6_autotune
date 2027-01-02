@@ -569,7 +569,8 @@ def import_ini(ini_path: str) -> ImportResult:
                     f"to its own drive {slave}"
                 )
             limit_inputs.append(
-                LimitInput(bit=di_num - 1, active_high=not inverted, side=side, label=label, source_slave=source)  # type: ignore[arg-type]
+                LimitInput(bit=di_num - 1, active_high=not inverted, side=side, label=label, source_slave=source,
+                           side_dir=direction)  # type: ignore[arg-type]
             )
         homes = [
             {"slave": s, "di": d, "active_high": not inv}

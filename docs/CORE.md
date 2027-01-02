@@ -303,6 +303,8 @@ Limit inputs are bits of the TxPDO entry whose role is `digital_inputs`
 side per input:
 
 - `neg` / `pos` block motion toward that side only, so you can drive off a switch.
+  The side is in this drive's counts. A setup names the end of the axis; the
+  service converts (ARCHITECTURE.md, safety model 5).
 - `both` (one switch for both ends, like the mill's X) blocks all motion. To
   get off it, set a creep allowance with `rd_set_limit_creep(step, distance)`:
   a play that **starts** on the switch may run if no step exceeds `step` counts

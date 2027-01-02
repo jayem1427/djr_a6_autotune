@@ -307,6 +307,13 @@ def _brake_sig(a: AxisSetup) -> Any:
     return (a.name, (b.position, b.bit) if b else None, int(a.brake_release_ms or 0), int(a.brake_engage_ms or 0))
 
 
+def _switch_sig(a: AxisSetup) -> Any:
+    def switches(inputs: Sequence[LimitInput]) -> Any:
+        return [(li.bit, li.active_high, li.side, li.label, li.source_slave,
+                 None if li.side == "both" else 1 if li.side_dir is None else li.side_dir) for li in inputs]
+    return (a.name, a.slave, switches(a.limit_inputs), [(f.slave, f.direction, switches(f.limit_inputs)) for f in a.followers])
+
+
 def power_pairs(setup: MachineSetup) -> List[Tuple[int, int]]:
     return [(int(o.position), int(o.bit)) for o in setup.power_outputs]
 
@@ -435,6 +442,106 @@ def foreign_slave(inp: LimitInput) -> Optional[int]:
         return int(inp.source_slave)
     found = re.search(r"@slave\s*(\d+)", inp.label or "")
     return int(found.group(1)) if found else None
+
+
+# START limit switch ends (reversed drives)
+OTHER_END = {"neg": "pos", "pos": "neg", "both": "both"}
+
+
+def drive_signs(axis: AxisSetup) -> List[Tuple[int, int, List[LimitInput]]]:
+    """(slave, sign, limit inputs) of an axis' drives. sign is -1 when the
+    drive's counts fall while the axis moves toward its positive end."""
+    def way(direction: Any) -> int:  # a damaged file may hold anything: validate_setup refuses it
+        return -1 if isinstance(direction, (int, float)) and direction < 0 else 1
+
+    own = way(axis.direction)
+    return [(axis.slave, own, axis.limit_inputs)] + [
+        (f.slave, own * way(f.direction), f.limit_inputs) for f in axis.followers
+    ]
+
+
+def core_side(li: LimitInput, sign: int) -> str:
+    """The side of a switch in its drive's counts. "both" when its end was set
+    for a drive that ran the other way: see settle_sides()."""
+    if li.side not in OTHER_END or (1 if li.side_dir is None else li.side_dir) != sign:
+        return "both"
+    return li.side if sign > 0 else OTHER_END[li.side]
+
+
+def drive_limit_inputs(axis: AxisSetup, core_reads_other_drives: bool) -> Dict[int, List[LimitInput]]:
+    """Limit inputs to hand to the bus, per drive of the axis. The setup says
+    which end of the axis a switch is at; the bus only knows each drive's
+    counts, so the side is turned round on a drive that runs reversed."""
+    return {
+        slave: core_limit_inputs(
+            slave,
+            [dataclasses.replace(li, side=core_side(li, sign)) for li in inputs],
+            core_reads_other_drives,
+        )
+        for slave, sign, inputs in drive_signs(axis)
+    }
+
+
+def axis_ends(active: Dict[str, bool], sign: int) -> Dict[str, bool]:
+    """A drive's active limit sides (counts) as ends of its axis."""
+    neg, pos = bool(active.get("neg")), bool(active.get("pos"))
+    return {"neg": neg, "pos": pos} if sign > 0 else {"neg": pos, "pos": neg}
+
+
+def settle_sides(setup: MachineSetup, saved: Optional[MachineSetup] = None) -> List[str]:
+    """Decide for every switch whether its end is certain. One that is not stops
+    both ways, and can be left at creep speed only, until its end is set again.
+    Returns one note per such switch.
+
+    An end is set for the way the axis runs at that moment (``side_dir``). When
+    the direction changes, "negative" moves to the other end while the switch
+    stays bolted where it is. And a file of 0.3.0rc3 or older may name, on a
+    reversed drive, the end of the axis (picked on the page, or imported) or
+    the opposite one (turned round by someone who saw that only that worked).
+    Taking it either way lets the axis run through the switch in the other case.
+
+    A client that does not say ``side_dir`` is held against ``saved``, the setup
+    it replaces: what it repeats unchanged keeps its meaning."""
+    def key(slave: int, li: LimitInput) -> Tuple[int, int, int]:
+        other = foreign_slave(li)
+        return slave, li.bit, slave if other is None else other
+
+    signs: Dict[int, int] = {}
+    was: Dict[Tuple[int, int, int], LimitInput] = {}
+    for axis in saved.axes if saved is not None else []:
+        for slave, sign, inputs in drive_signs(axis):
+            signs[slave] = sign
+            was.update({key(slave, li): li for li in inputs})
+
+    def certain(slave: int, sign: int, li: LimitInput) -> bool:
+        if li.side_dir is not None:
+            return li.side_dir == sign if li.side != "both" else li.side_dir != 0
+        before = was.get(key(slave, li))
+        if before is not None and before.side_dir == 0:
+            return False
+        if li.side == "both":
+            return True
+        if before is not None and before.side == li.side and (1 if before.side_dir is None else before.side_dir) == sign:
+            return True
+        return sign > 0 and signs.get(slave, 1) > 0
+
+    notes: List[str] = []
+    for axis in setup.axes:
+        for slave, sign, inputs in drive_signs(axis):
+            for li in inputs:
+                if certain(slave, sign, li):
+                    if sign < 0 or li.side_dir is not None:  # not said = 1: most setups look as they always did
+                        li.side_dir = sign
+                    continue
+                li.side, li.side_dir = "both", 0
+                where = f"drive {slave}" + (
+                    f" (read on drive {li.source_slave})" if foreign_slave(li) not in (None, slave) else "")
+                notes.append(
+                    f"axis {axis.name}: the limit switch on input {li.bit + 1} of {where} stops both ways. Which end it "
+                    "is at is not certain: the direction was changed, or the setup is from an older version. "
+                    "Set its end on the Machine page")
+    return notes
+# END limit switch ends
 
 
 def core_limit_inputs(axis_slave: int, inputs: Sequence[LimitInput], core_reads_other_drives: bool) -> List[LimitInput]:
@@ -780,11 +887,12 @@ class AutotuneService:
         self._emit(event)
 
     def _log(self, level: str, message: str) -> None:
-        self._emit({"type": "log", "level": level, "message": message, "t": self._now()})
+        self._emit({"type": "log", "level": level, "message": self._name_ends(message), "t": self._now()})
 
     def _log_run(self, state: "_TuneState", level: str, message: str) -> None:
         """A log line kept with the run, so a reloaded page shows it again."""
-        self._emit_run(state, {"type": "log", "run_id": state.run_id, "level": level, "message": message})
+        self._emit_run(state, {"type": "log", "run_id": state.run_id, "level": level,
+                               "message": self._name_ends(message)})
 
     # ------------------------------------------------------------------- bus
 
@@ -1038,6 +1146,10 @@ class AutotuneService:
                         'or only {"interface": "<name>"} to use the saved setup. Nothing was saved.'
                     )
                 validate_setup(setup)
+                saved = self.setup_for(setup.interface)
+                if setup is not saved:
+                    setup = copy.deepcopy(setup)  # the caller's own object stays as it was
+                settle_sides(setup, saved)
                 # Saved only once the bus is open: a connect that fails leaves
                 # the saved setup as it was.
                 new_setup = setup
@@ -1129,7 +1241,7 @@ class AutotuneService:
                         f"({len(scanned)} found). Scan again and fix the setup."
                     )
                 profile = scanned[axis.slave]
-                own = core_limit_inputs(axis.slave, axis.limit_inputs, self._core_reads_other_drives())
+                switches = drive_limit_inputs(axis, self._core_reads_other_drives())
                 configs.append(
                     SlaveConfig(
                         position=axis.slave,
@@ -1137,7 +1249,7 @@ class AutotuneService:
                         tx_pdos=list(profile.tx_pdos),
                         startup_sdos=list(profile.startup_sdos),
                         dc_sync0_shift_ns=sync0_ns,
-                        limit_inputs=own,
+                        limit_inputs=switches[axis.slave],
                         max_step_counts=axis.max_vel * axis.counts_per_unit * dt * 1.25 + 2.0,
                         ferr_trip_counts=axis.ferr_trip * axis.counts_per_unit,
                         brake_output=(
@@ -1173,7 +1285,7 @@ class AutotuneService:
                             tx_pdos=list(profile.tx_pdos),
                             startup_sdos=list(profile.startup_sdos),
                             dc_sync0_shift_ns=sync0_ns,
-                            limit_inputs=core_limit_inputs(f.slave, f.limit_inputs, self._core_reads_other_drives()),
+                            limit_inputs=switches[f.slave],
                             max_step_counts=axis.max_vel * axis.counts_per_unit * dt * 1.25 + 2.0,
                             ferr_trip_counts=axis.ferr_trip * axis.counts_per_unit,
                         )
@@ -1223,6 +1335,8 @@ class AutotuneService:
             line("bus", "connected", interface, f"{setup.cycle_us:g} µs",
                  *(f"{a.name} = drive {a.slave} {runtime[a.name].profile.name}" for a in setup.axes)),
         )
+        for note in settle_sides(copy.deepcopy(setup)):
+            self._log("warn", note)  # at every connect, until its end is set
         if self.fallback_reason:
             self._log("warn", self.fallback_reason)
 
@@ -1462,7 +1576,7 @@ class AutotuneService:
 
     def _gang_info(self, axis: AxisSetup, by_slave: Dict[int, AxisSnapshot]) -> Optional[Dict[str, Any]]:
         """The second drive of a ganged axis as the status shows it: enabled,
-        fault, its limit inputs (in the axis' own drive's sides) and racking
+        fault, its limit inputs (as ends of the axis) and racking
         now and at its peak, in axis units. None for a normal axis."""
         if not axis.followers:
             return None
@@ -1474,10 +1588,8 @@ class AutotuneService:
             "limits": {"neg": False, "pos": False},
         }
         if fa is not None:
-            own = {"neg": bool(fa.limit_active.get("neg")), "pos": bool(fa.limit_active.get("pos"))}
-            if f.direction < 0:  # mirrored: its negative is the axis' positive
-                own = {"neg": own["pos"], "pos": own["neg"]}
-            out.update(enabled=fa.enabled, fault=fa.fault, error=fa.last_error, limits=own)
+            out.update(enabled=fa.enabled, fault=fa.fault, error=self._name_ends(fa.last_error),
+                       limits=axis_ends(fa.limit_active, drive_signs(axis)[1][1]))
         fn = getattr(self._bus, "gang_status", None)
         if callable(fn):
             try:
@@ -1507,10 +1619,13 @@ class AutotuneService:
     def _limit_state(
         self, axis: AxisSetup, own: AxisSnapshot, by_slave: Dict[int, AxisSnapshot]
     ) -> Dict[str, bool]:
-        limits = {
-            "neg": bool(own.limit_active.get("neg")),
-            "pos": bool(own.limit_active.get("pos")),
-        }
+        """Which ends of the axis have an active limit input, on any drive."""
+        limits = {"neg": False, "pos": False}
+        for slave, sign, _ in drive_signs(axis):
+            drive = own if slave == axis.slave else by_slave.get(slave)
+            if drive is not None:
+                ends = axis_ends(drive.limit_active, sign)
+                limits = {side: limits[side] or ends[side] for side in limits}
         for inp, other in self._foreign_inputs(axis):
             src = by_slave.get(other)
             if src is None:
@@ -1520,18 +1635,22 @@ class AutotuneService:
                     limits["neg"] = True
                 if inp.side in ("pos", "both"):
                     limits["pos"] = True
-        for f in axis.followers:
-            # The second drive's inputs block the axis too, in its own
-            # drive's sides: mirrored when it runs the other way.
-            fa = by_slave.get(f.slave)
-            if fa is None:
-                continue
-            neg, pos = bool(fa.limit_active.get("neg")), bool(fa.limit_active.get("pos"))
-            if f.direction < 0:
-                neg, pos = pos, neg
-            limits["neg"] = limits["neg"] or neg
-            limits["pos"] = limits["pos"] or pos
         return limits
+
+    def _name_ends(self, text: str) -> str:
+        """The core names a limit stop by the drive's counts ("limit slave 0
+        neg"). People read it as an end of the axis, so say which axis and end."""
+        def name(m: "re.Match[str]") -> str:
+            for axis in self._setup.axes:
+                for slave, sign, _ in drive_signs(axis):
+                    if slave == int(m.group(2)):
+                        if m.group(3) == "both":
+                            return f"{m.group(1)}{slave}, {axis.name}"
+                        side = m.group(3) if sign > 0 else OTHER_END[m.group(3)]
+                        return f"{m.group(1)}{slave}, {axis.name} {'negative' if side == 'neg' else 'positive'} end"
+            return m.group(0)
+
+        return re.sub(r"(limit (?:input )?slave )(\d+) (neg|pos|both)\b", name, str(text or ""))
 
     def _watch_foreign_limits(
         self, snap: BusSnapshot, by_slave: Dict[int, AxisSnapshot]
@@ -1618,7 +1737,7 @@ class AutotuneService:
             "jitter_us_max": snap.jitter_us_max,
             "jitter_us_rms": snap.jitter_us_rms,
             "stop_latched": snap.stop_latched,
-            "stop_reason": snap.stop_reason,
+            "stop_reason": self._name_ends(snap.stop_reason),
             "stop_slave": stop_slave(snap),  # the drive whose fault latched it, else None
         }
         brake_state: Dict[int, bool] = {}
@@ -1698,12 +1817,12 @@ class AutotuneService:
                     "travel": [-axis.travel_neg, axis.travel_pos],
                     "jog_range": list(self._jog_range(axis)),
                     "busy": a.busy,
-                    "error": rt.error or a.last_error,
+                    "error": self._name_ends(rt.error or a.last_error),
                     "gang": None if gang is None else {k: v for k, v in gang.items() if k != "limits"},
                 }
             )
         if snap.stop_latched and not self._last_stop:
-            self._emit({"type": "stop", "reason": snap.stop_reason, "t": event["t"]})
+            self._emit({"type": "stop", "reason": self._name_ends(snap.stop_reason), "t": event["t"]})
         self._last_stop = snap.stop_latched
         self._alarms.update(self._bus, snap, self._alarm_slaves())
         event["alarms"] = self._alarms.items()
@@ -1802,8 +1921,11 @@ class AutotuneService:
 
     def _load_setup(self, path: Optional[str] = None) -> MachineSetup:
         try:
-            with open(path or self.paths.setup_file, "r", encoding="utf-8") as fh:
-                return setup_from_dict(json.load(fh))
+            file = path or self.paths.setup_file
+            with open(file, "r", encoding="utf-8") as fh:
+                setup = setup_from_dict(json.load(fh))
+            settle_sides(setup)  # connect says what is not certain
+            return setup
         except FileNotFoundError:
             return MachineSetup()
         except Exception:  # noqa: BLE001 - a damaged file must not stop the app
@@ -1820,15 +1942,22 @@ class AutotuneService:
             self._no_fast_capture()
             if self._tune.running:
                 raise ServiceError("a tuning run is in progress")
+            saved = self.setup_for(setup.interface or self._setup.interface)
+            sent, setup = setup, copy.deepcopy(setup)
+            notes = settle_sides(setup, saved)
             if self._connected:
                 if any(rt.armed for rt in self._rt.values()):
                     raise ServiceError("disarm every axis before changing the setup")
                 old = self._setup
+                wired = [_switch_sig(a) for a in old.axes]
                 structural = (
                     old.interface != setup.interface
                     or old.cycle_us != setup.cycle_us
-                    or [(a.name, a.slave, a.limit_inputs) for a in old.axes]
-                    != [(a.name, a.slave, a.limit_inputs) for a in setup.axes]
+                    # the second drive of a gantry axis included, and the way it
+                    # runs: the core ties the two together at open
+                    # (as sent, or as settled: an end that is not certain any
+                    # more only makes a switch stop both ways)
+                    or all([_switch_sig(a) for a in s.axes] != wired for s in (sent, setup))
                     # Fixed at open in the core (issue #31 review): the core
                     # would keep the old outputs while STOP reads the new.
                     or power_pairs(old) != power_pairs(setup)
@@ -1840,11 +1969,21 @@ class AutotuneService:
                         "drive assignment, limit inputs, drive power outputs or brake outputs"
                     )
             # The bus record belongs to the service: kept, whatever was sent.
-            setup = dataclasses.replace(
-                setup, bus_layout=list(self.setup_for(setup.interface or self._setup.interface).bus_layout))
+            setup = dataclasses.replace(setup, bus_layout=list(saved.bus_layout))
+            turned = self._connected and (
+                [drive_signs(a) for a in self._setup.axes] != [drive_signs(a) for a in setup.axes])
             self._setup = setup
             _write_json(self._setup_file(setup.interface), setup_to_dict(setup))
-        return warnings
+            if turned:
+                # Every drive is off. The core learns the new sides now and not
+                # at the next arm, so the pages name the right end meanwhile.
+                for a in setup.axes:
+                    for slave, inputs in drive_limit_inputs(a, self._core_reads_other_drives()).items():
+                        try:
+                            self._bus.set_limit_inputs(slave, inputs)
+                        except Exception as exc:  # noqa: BLE001 - arm sets them again, and refuses if it cannot
+                            self._log("warn", line(a.name, "limit inputs not set yet", str(exc)))
+        return warnings + notes
 
     def linuxcnc_configs(self) -> List[Dict[str, str]]:
         from .linuxcnc_import import find_configs  # noqa: PLC0415
@@ -2112,7 +2251,7 @@ class AutotuneService:
     ) -> Dict[str, Any]:
         snap, a = self._snap(setup.slave)
         if snap.stop_latched:
-            raise ServiceError(f"stop is latched ({snap.stop_reason}): clear it first")
+            raise ServiceError(f"stop is latched ({self._name_ends(snap.stop_reason)}): clear it first")
         moving = [x.position for x in snap.axes if x.busy]
         jobs = [n for n, r in self._rt.items() if r.job is not None]
         if moving or jobs:
@@ -2174,10 +2313,8 @@ class AutotuneService:
             )
         )
         bus.set_soft_limits(setup.slave, ends[0], ends[1])
-        bus.set_limit_inputs(
-            setup.slave,
-            core_limit_inputs(setup.slave, setup.limit_inputs, self._core_reads_other_drives()),
-        )
+        switches = drive_limit_inputs(setup, self._core_reads_other_drives())
+        bus.set_limit_inputs(setup.slave, switches[setup.slave])
         bus.set_ferr_trip(setup.slave, setup.ferr_trip * setup.counts_per_unit)
         # Optional refinements of the real-time core (not part of MotionBus).
         dt = (self._cycle_override or self._setup.cycle_us) * 1e-6
@@ -2200,9 +2337,7 @@ class AutotuneService:
             f_origin = float(fa.cmd_counts)
             f_ends = sorted(f_origin + f.direction * (e - origin) for e in ends)
             bus.set_soft_limits(f.slave, f_ends[0], f_ends[1])
-            bus.set_limit_inputs(
-                f.slave, core_limit_inputs(f.slave, f.limit_inputs, self._core_reads_other_drives())
-            )
+            bus.set_limit_inputs(f.slave, switches[f.slave])
             bus.set_ferr_trip(f.slave, setup.ferr_trip * setup.counts_per_unit)
             if hasattr(bus, "set_stop_decel"):
                 bus.set_stop_decel(f.slave, setup.max_accel * setup.counts_per_unit)
@@ -2272,7 +2407,7 @@ class AutotuneService:
             raise BadRequest("jog distance must be a non-zero number")
         snap, a = self._snap(setup.slave)
         if snap.stop_latched:
-            raise ServiceError(f"stop is latched ({snap.stop_reason}): clear it first")
+            raise ServiceError(f"stop is latched ({self._name_ends(snap.stop_reason)}): clear it first")
         if a.busy:
             raise ServiceError(f"axis {axis} is already moving")
         sign = 1.0 if setup.direction >= 0 else -1.0
@@ -2447,7 +2582,7 @@ class AutotuneService:
             raise ServiceError(f"axis {axis} is not armed")
         snap, a = self._snap(setup.slave)
         if snap.stop_latched:
-            raise ServiceError(f"stop is latched ({snap.stop_reason}): clear it first")
+            raise ServiceError(f"stop is latched ({self._name_ends(snap.stop_reason)}): clear it first")
         if a.busy or (rt.job is not None and not rt.job.done()):
             raise ServiceError(f"axis {axis} is moving")
         self._arm_setup_limits(setup, rt, bus)
@@ -3475,7 +3610,7 @@ class AutotuneService:
             raise BadRequest(str(exc)) from None
         snap = self._bus.snapshot()
         if snap.stop_latched:
-            raise ServiceError(f"stop is latched ({snap.stop_reason}): clear it first")
+            raise ServiceError(f"stop is latched ({self._name_ends(snap.stop_reason)}): clear it first")
         for name in req.axes:
             axis, rt, _ = self._require(name)
             if not rt.armed:
@@ -3508,7 +3643,7 @@ class AutotuneService:
             raise BadRequest(str(exc)) from None
         snap = self._bus.snapshot()
         if snap.stop_latched:
-            raise ServiceError(f"stop is latched ({snap.stop_reason}): clear it first")
+            raise ServiceError(f"stop is latched ({self._name_ends(snap.stop_reason)}): clear it first")
         for name in req.axes:
             _, rt, _ = self._require(name)
             if not rt.armed or rt.origin_counts is None:
@@ -4865,7 +5000,7 @@ class AutotuneService:
             try:
                 snap = bus.snapshot()
                 if snap.stop_latched:
-                    raise ServiceError(f"stop is latched ({snap.stop_reason}): clear it first")
+                    raise ServiceError(f"stop is latched ({self._name_ends(snap.stop_reason)}): clear it first")
                 if any(a.enabled or a.busy for a in snap.axes) or any(r.armed for r in self._rt.values()):
                     raise ServiceError("disarm every axis first: the bus is reopened, which switches the drives off")
                 fast.axis, fast.cycle_us, fast.stop_reason = axis, int(cycle_us), ""

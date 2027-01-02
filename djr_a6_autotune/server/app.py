@@ -233,6 +233,8 @@ def setup_from_dict(data: Any) -> MachineSetup:
                 raise BadRequest(f"{label}: limit input side must be neg, pos or both")
             li.active_high = bool(li.active_high)
             li.label = str(li.label or "")
+            if li.side_dir is not None:
+                li.side_dir = _num(li.side_dir, f"{label}: limit input side_dir", integer=True)
             if li.source_slave is not None:
                 li.source_slave = _num(li.source_slave, f"{label}: limit input drive", integer=True)
                 if li.source_slave < 0:
@@ -258,6 +260,8 @@ def setup_from_dict(data: Any) -> MachineSetup:
                     raise BadRequest(f"{label}: limit input side must be neg, pos or both")
                 li.active_high = bool(li.active_high)
                 li.label = str(li.label or "")
+                if li.side_dir is not None:
+                    li.side_dir = _num(li.side_dir, f"{label}: limit input side_dir", integer=True)
                 if li.source_slave is not None:
                     li.source_slave = _num(li.source_slave, f"{label}: limit input drive", integer=True)
                     if li.source_slave == f.slave:

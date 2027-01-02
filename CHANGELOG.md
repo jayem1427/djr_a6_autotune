@@ -27,6 +27,16 @@ Safety fixes: ways an axis could keep moving. Simulator and a simulated page onl
   open). The machine is now stopped first, every time, no page can start it again
   meanwhile, and a second Ctrl+C no longer kills the app before a cut-off tune has
   its old gains back (issue #38).
+- **A limit switch at one end of a reversed axis** did not stop it, and the axis
+  could not be jogged off the switch. Also on the second drive of a gantry that
+  is mounted the other way round (issue #39).
+  **Check after updating:** on a reversed axis, a switch set to one end in an
+  older version now stops both ways until you set its end again on Machine; a
+  warning says so at every save and connect. Axes that are not reversed, and
+  switches for both ends, are unchanged. The same happens when a direction is
+  changed after the end was set. The direction of a second drive can only be
+  changed with the bus disconnected, and joining two drives keeps the second
+  one's switches that are wired to another drive.
 
 ## 0.3.0rc3 (2027-01-02, pre-release)
 

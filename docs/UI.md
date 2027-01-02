@@ -186,6 +186,16 @@ for a test move. So the page is laid out like a pendant next to a run sheet:
   may go up to 500 mm (720 °) from the zero (`JOG_RANGE`), slow, held. What
   stops it at an end is the limit input, the stall detector, letting go, STOP
   or Esc; the panel says the app does not know where the end stops are.
+- **Limit switches** (Machine, *More*): *Negative end* and *Positive end* are
+  the ends of the axis: where a negative and a positive jog go. An end counts
+  for the direction it was set for. Change the direction afterwards and a
+  one-sided switch shows *Both ways, end not certain*, because the switch stays
+  where it is while the ends swap. Turning the direction back before saving
+  brings the end back. The same goes for a reversed axis in a setup saved by
+  0.3.0rc3 or older, whose file does not tell which end was meant. Such a switch
+  stops both ways, and every save and connect warns, until its end is set. Try
+  the switch first. Switches of a gantry's second drive are set under *Second
+  drive*.
 - **Tuning window**: the room a run may use each way from the zero. Before
   **Set zero here** it is drawn dashed and rides on the pointer, showing where
   it lands if the zero is set now. After, it stays put and the pointer moves;
