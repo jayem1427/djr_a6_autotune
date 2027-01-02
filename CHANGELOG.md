@@ -17,6 +17,11 @@ Safety fixes: ways an axis could keep moving. Simulator and a simulated page onl
 - **Walking the axes list with Up / Down jogged a vertical axis** that was armed
   (issue #36). From the list, Left / Right jog, and the keyboard stays in the
   list after Arm.
+- **STOP and Cancel run from a browser that is not paired** asked for the pairing
+  code and sent nothing. They now go out at once. STOP is also sent while the
+  page shows no connection. The other way round, a jog, Arm, Clear stop or
+  anything else that reaches a drive, pressed before pairing, is not sent late,
+  when the code is typed: press again (issue #37).
 
 ## 0.3.0rc3 (2027-01-02, pre-release)
 

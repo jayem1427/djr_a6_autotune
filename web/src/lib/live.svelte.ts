@@ -112,7 +112,6 @@ class Live {
 
   /** Stop everything. Always allowed, even when the socket is down. */
   async stop(source: 'button' | 'esc' = 'button') {
-    if (!this.connected && !this.capturing && this.wsUp) return;
     this.stopping = true;
     try {
       await api.stop(source);

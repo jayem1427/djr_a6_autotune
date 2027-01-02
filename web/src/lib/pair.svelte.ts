@@ -31,6 +31,10 @@ async function askWindow(): Promise<string | null> {
 const fromWindow = askWindow();
 
 let token: string | null = (() => { try { return sessionStorage.getItem(KEY); } catch { return null; } })();
+fromWindow.then((w) => { token ??= w; });
+
+/** The token if this page has one already. Never waits and never asks. */
+export const tokenNow = (): string | null => token;
 
 class Pairing {
   private open = $state(false);

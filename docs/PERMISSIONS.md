@@ -75,7 +75,11 @@ and this PC's host names. Bound to every address (`--host 0.0.0.0`), it will
 not start unless you name what the other PC will type, with
 `--allowed-host mill-pc --allowed-host 192.168.1.20` (repeatable). Any other
 `Host` header gets a 403. Tune, Compare and the test move also need the
-at-the-machine confirmation. Stop works without the token, always.
+at-the-machine confirmation. Stop and Cancel run work without the token, always:
+a page that is not paired sends them at once and asks for no code. Anything else
+pressed on an unpaired page asks for the code and is not sent, also after the
+code is typed: press again. Only what files something away (a mark, a backup, an
+import) goes out by itself then.
 
 What this stops: another web page, a script, or an assistant with a shell on
 this PC trying the API (until 2027-01-01 the page and `GET /api/session` handed
