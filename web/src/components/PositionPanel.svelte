@@ -3,6 +3,7 @@
   // arrow keys) to walk it anywhere in the jog range, then Set zero here to
   // drop the tuning window where it stands. Jogging is not boxed into the
   // window (issue #13): the window is only where the run moves.
+  import { untrack } from 'svelte';
   import { api } from '../lib/api';
   import { live } from '../lib/live.svelte';
   import { jog, JOG_STEPS } from '../lib/jog.svelte';
@@ -53,7 +54,11 @@
   }
   const enter = (e: KeyboardEvent) => { if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur(); };
 
-  // Arrow keys: hold to move (Hold mode), or one step per press.
+  // The panel is reused when another axis is opened: a jog of the last one ends there.
+  $effect(() => { const name = a.name; untrack(() => jog.holdEndUnless(name)); });
+
+  // Arrow keys: hold to move (Hold mode), or one step per press. Letting go is
+  // handled in lib/jog, for whatever axis moves by then.
   $effect(() => {
     if (!keys) return;
     const typing = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest('input, select, textarea, [contenteditable]');
@@ -69,10 +74,8 @@
       if (jog.stepOf(a.name) === 0) jog.holdStart(a.name, dir, maxVel);
       else jog.step(a.name, dir, maxVel);
     };
-    const up = (e: KeyboardEvent) => { if (dirOf(e.key) && jog.holding?.axis === a.name) jog.holdEnd(); };
     window.addEventListener('keydown', down);
-    window.addEventListener('keyup', up);
-    return () => { window.removeEventListener('keydown', down); window.removeEventListener('keyup', up); jog.holdEnd(); };
+    return () => { window.removeEventListener('keydown', down); jog.holdEnd(); };
   });
 </script>
 

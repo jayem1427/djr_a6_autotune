@@ -37,6 +37,17 @@ The built files are committed, so someone who installs the Python package does
 not need Node. Rebuild and commit `djr_a6_autotune/server/static/` whenever `src/`
 changes.
 
+## Tests of the page
+
+`tests/ui` runs the built bundle in node with jsdom, a simulated browser page,
+against a scripted server. jsdom is not one of this project's packages; without
+it the tests are skipped.
+
+```bash
+npm run build && npm install --no-save jsdom
+cd .. && python3 -m pytest tests/ui
+```
+
 ## Screenshots
 
 ```bash
