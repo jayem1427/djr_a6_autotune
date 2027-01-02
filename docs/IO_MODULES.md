@@ -44,9 +44,50 @@ The setting is saved per network card (`power_outputs` in the setup, at most
 not yet saved for that card needs the at-the-machine tick: the output could
 be anything on the machine.
 
+**Drives lost while connected** (E-stop opens the contactor, a cable is
+pulled): a stop latches at once. Once the drives have been gone for 100 ms
+the drive power outputs go **off and stay off** until disconnect, so
+releasing the E-stop does not power the drives again by itself. **Clear
+stop** then answers "drive power is off after the drives were lost:
+disconnect and connect again". A frame glitch shorter than 100 ms keeps the
+power on, so the drives ramp down under control. The core only sees lost
+drives, not the E-stop itself: an E-stop released so fast that the drives
+never left the bus (still running on their DC link) leaves the power on.
+
 Not supported (refused with a message): some drives powered by the output and
 others always on; new slaves that come up **ahead** of running modules in bus
 order (a junction such as an EK1122 with the drives on a branch).
+
+## Bus layout check
+
+Axes are tied to bus positions. Take a terminal out of the chain (or add one
+ahead of the drives) and every drive behind it moves: the Z axis would then
+switch on another drive and open the Z brake while the real Z motor is off.
+So each good connect records the bus (name, vendor, product code and serial
+of each device), and the next connect compares it, from position 0 up to the
+highest position the setup uses (axes, second drives, power and brake
+outputs). Devices added after that position do not count.
+
+On a difference connect is refused and the Machine screen shows **Bus layout
+changed** with each changed position. Check each axis against the new
+layout (reassign the drives if they moved), tick **At the machine** (real
+hardware), and press **Connect with this layout**: the new layout is then
+recorded. With drive power outputs, the modules up to the power and brake
+outputs are compared first with nothing switched on, so a power output never
+comes on at a position that now holds another module; the drives are
+compared after that, in a second step.
+
+The record is written by the app only (`bus_layout` in the setup file; a
+PUT or connect body cannot set it). The API answers 409 with
+`"code": "bus_layout_changed"`, `changes` and `layout_token`; connect again
+with `"accept_bus_layout": "<layout_token>"` (and `"at_machine": true` on
+real hardware). The token covers the layout that was shown: a bus changed
+again in between is refused again.
+
+Limits: a setup saved by an earlier version has no record, so its first
+connect records without comparing: connect once with the bus wired as set
+up. Two drives of the same model swapped in the cabling are only seen when
+the drives report a serial number (to be checked on a real A6-EC).
 
 ## Brake output
 

@@ -589,7 +589,8 @@ async def _errors(request: web.Request, handler):
         # The service refused: not connected, stop latched, busy, bus error.
         code = getattr(exc, "code", None)
         if isinstance(code, str):  # one the page acts on: "bus_layout_changed"
-            return _json({"error": str(exc), "code": code}, 409)
+            extra = getattr(exc, "extra", None)
+            return _json({**(extra if isinstance(extra, dict) else {}), "error": str(exc), "code": code}, 409)
         return _error(str(exc) or exc.__class__.__name__, 409)
     except asyncio.CancelledError:
         raise
@@ -701,11 +702,16 @@ async def connect(request):
     else:
         setup = await _call(request, svc.get_setup)
     await _check_new_power_outputs(request, body, setup)
-    if isinstance(body, dict) and body.get("accept_bus_layout") is True:
-        # Connecting to a bus laid out differently: each axis was checked at the machine.
+    if isinstance(body, dict) and "accept_bus_layout" in body:
+        # Connecting to a bus laid out differently: each axis was checked at
+        # the machine. Only the layout_token of the refusal is accepted, so a
+        # bus changed again since is refused again.
+        token = body["accept_bus_layout"]
+        if not isinstance(token, str) or not token:
+            raise BadRequest("accept_bus_layout must be the layout_token of the bus_layout_changed answer")
         if not setup.interface.startswith("sim://"):
             _require_at_machine(body)
-        await _call(request, svc.connect, setup, True)
+        await _call(request, svc.connect, setup, token)
     else:
         await _call(request, svc.connect, setup)
     return _json(await _call(request, svc.status))

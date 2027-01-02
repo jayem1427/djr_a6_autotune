@@ -741,7 +741,9 @@ void rd_close(rd_bus *b)
         deadline = rd_now_ns() + 3000000000LL;
         do {
             busy = 0;
-            if (snap && rd_snapshot(b, snap) == RD_OK)
+            /* Drives lost (E-stop, cable): their status words are stale, no
+             * point waiting for them to change. */
+            if (snap && rd_snapshot(b, snap) == RD_OK && snap->wkc_ok)
                 for (i = 0; i < snap->n_axes; i++) busy |= (snap->axes[i].statusword & 0x6F) == 0x27;
             if (busy) rd_sleep_us(2000);
         } while (busy && rd_now_ns() < deadline);

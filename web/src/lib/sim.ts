@@ -1,6 +1,6 @@
 // Opening a simulator from anywhere: scan its fake bus and connect with the
 // setup saved for that simulator (never the real machine's, issue #22).
-import { api } from './api';
+import { api, ApiError } from './api';
 import { live } from './live.svelte';
 import { AXIS_NAMES, blankAxis, scanCache } from './draft.svelte';
 import type { MachineSetup } from './types';
@@ -19,8 +19,18 @@ export async function openSim(name: string): Promise<void> {
   const have = new Set(drives.map((d) => d.position));
   base.axes = base.axes.filter((a) => have.has(a.slave));
   if (!base.axes.length) base.axes = drives.map((d, i) => blankAxis(AXIS_NAMES[i] ?? `J${i}`, d.position));
-  // A simulator's bus is whatever its name says: a new layout is expected.
-  await api.connect({ ...base, accept_bus_layout: true } as MachineSetup);
+  // A simulator's bus is whatever its name says: a new layout is expected,
+  // so the one shown is accepted at once.
+  let token = '';
+  for (let i = 0; ; i++) {
+    try {
+      await api.connect((token ? { ...base, accept_bus_layout: token } : base) as MachineSetup);
+      break;
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.code !== 'bus_layout_changed' || i >= 2) throw e;
+      token = e.data?.layout_token ?? '';
+    }
+  }
   await live.loadSetup();
 }
 

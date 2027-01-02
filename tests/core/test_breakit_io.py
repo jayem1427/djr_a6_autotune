@@ -718,7 +718,6 @@ def test_power_output_off_after_the_drives_are_lost_and_stays_off(emu, opened):
     emu.set("power_bit", 3)  # E-stop: the contactor coil is no longer fed by output 0
     assert wait_until(lambda: bus.snapshot().stop_latched, bus=bus)
     assert wait_until(lambda: not (emu.stats().io_out[EL2004] & 0b01), timeout=1.0, bus=bus), "power output still on"
-    assert not axis_of(bus, 4).enabled, "a lost drive reported as enabled"
     emu.set("power_bit", 0)  # E-stop released: the coil is fed by output 0 again, which is off
     sleep_hb(bus, 1.0)
     assert not (emu.stats().io_out[EL2004] & 0b11), "power or brake output came back on"
@@ -767,7 +766,7 @@ def test_a_short_glitch_keeps_drive_power_on(emu, opened):
     assert axis_of(bus, 4).enabled
 
 
-def test_a_lost_drive_is_not_reported_enabled_without_power_outputs(emu):
+def test_long_loss_without_power_outputs_keeps_the_old_recovery(emu):
     emu.layout("drive,drive,drive,drive")
     bus = new_bus(wkc_error_limit=10)
     bus.open(EMU_IF, [a6_config(p) for p in range(4)])
@@ -776,7 +775,6 @@ def test_a_lost_drive_is_not_reported_enabled_without_power_outputs(emu):
         assert axis_of(bus, 0).enabled
         emu.drop(DROP_PD, 400)
         assert wait_until(lambda: bus.snapshot().stop_latched, bus=bus)
-        assert not axis_of(bus, 0).enabled
         sleep_hb(bus, 0.5)
         # No power outputs: nothing is cut and the old recovery path is unchanged.
         assert wait_until(lambda: not axis_of(bus, 0).busy, timeout=2.0, bus=bus)
@@ -786,3 +784,16 @@ def test_a_lost_drive_is_not_reported_enabled_without_power_outputs(emu):
             assert "disconnect and connect again" not in str(exc)
     finally:
         bus.close()
+
+
+def test_close_after_the_drives_are_lost_is_quick(emu):
+    """Stale status words after a contactor drop: close must not wait 3 s for them."""
+    gate(emu)
+    bus = new_bus()
+    bus.open(EMU_IF, [a6_config(p) for p in DRIVES], power_outputs=[(EL2004, 0)])
+    bus.enable(4)
+    emu.set("power_bit", 3)
+    assert wait_until(lambda: not (emu.stats().io_out[EL2004] & 0b01), timeout=2.0, bus=bus)
+    t0 = time.monotonic()
+    bus.close()
+    assert time.monotonic() - t0 < 3.5

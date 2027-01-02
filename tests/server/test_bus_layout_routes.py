@@ -46,14 +46,19 @@ def test_connect_layout_changed_over_http(tmp_path, monkeypatch):
             await call("POST", "/api/disconnect")
             err = await call("POST", "/api/connect", _body(IF2), 409)
             assert err["code"] == "bus_layout_changed" and "position 2" in err["error"]
+            assert any(c.startswith("position 2") for c in err["changes"])
+            token = err["layout_token"]
+            # Only the token of the layout shown: not true, not another token.
+            assert "layout_token" in (await call("POST", "/api/connect", {**_body(IF2), "accept_bus_layout": True}, 400))["error"]
+            await call("POST", "/api/connect", {**_body(IF2), "accept_bus_layout": "0.0"}, 409)
             # Other refusals carry no code.
             assert "code" not in await call("POST", "/api/axes/Z/arm", {"at_machine": True}, 409)
             # The record cannot be forged from the body.
             await call("POST", "/api/connect", {**_body(IF2), "bus_layout": []}, 409)
             # A real interface: accepting needs the tick, checked before the bus.
-            real = {**_body("eth9"), "power_outputs": [], "accept_bus_layout": True}
+            real = {**_body("eth9"), "power_outputs": [], "accept_bus_layout": token}
             assert "at_machine" in (await call("POST", "/api/connect", real, 400))["error"]
-            st = await call("POST", "/api/connect", {**_body(IF2), "accept_bus_layout": True})
+            st = await call("POST", "/api/connect", {**_body(IF2), "accept_bus_layout": token})
             assert st["connected"]
         finally:
             await client.close()

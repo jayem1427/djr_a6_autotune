@@ -251,10 +251,14 @@ def setup_from_dict(data: Dict[str, Any]) -> MachineSetup:
     top = _pick(MachineSetup, data)
     top["axes"] = axes
     top["power_outputs"] = [_io_output(o) for o in data.get("power_outputs") or []]
-    layout = data.get("bus_layout")
-    layout = [_bus_device(d) for d in layout] if isinstance(layout, list) else []
-    # A damaged record is no record: the next connect writes a new one.
-    top["bus_layout"] = layout if all(d is not None for d in layout) else []
+    raw_layout = data.get("bus_layout")
+    layout = [d for d in (_bus_device(x) for x in raw_layout)] if isinstance(raw_layout, list) else []
+    good = [d for d in layout if d is not None]
+    if raw_layout and not good:
+        # Damaged beyond reading: a record that matches no bus, so the next
+        # connect has to be accepted rather than pass unchecked.
+        good = [BusDevice(-1, "unreadable record")]
+    top["bus_layout"] = good
     return MachineSetup(**top)
 
 
@@ -309,9 +313,41 @@ def power_pairs(setup: MachineSetup) -> List[Tuple[int, int]]:
 
 class BusLayoutChanged(ServiceError):
     """The bus is not laid out as at the last good connect (rc2 review of #31).
-    The HTTP layer answers 409 with code "bus_layout_changed"."""
+    The HTTP layer answers 409 with code "bus_layout_changed", the changes and
+    a token: accepting sends the token back, so only the layout that was shown
+    is accepted (a bus changed again in between is refused again)."""
 
     code = "bus_layout_changed"
+
+    def __init__(self, changes: Sequence[str], token: str, before_power: bool = False) -> None:
+        self.changes = list(changes)
+        self.token = token
+        head = ("bus layout changed since the last connect, drive power outputs not switched on: "
+                if before_power else "bus layout changed since the last connect: ")
+        super().__init__(head + "; ".join(self.changes)
+                         + ". Axes follow bus positions: check each axis against this layout, then connect with it.")
+
+    @property
+    def extra(self) -> Dict[str, Any]:
+        return {"changes": self.changes, "layout_token": self.token}
+
+
+def _layout_hash(devices: Sequence[BusDevice]) -> str:
+    import hashlib  # noqa: PLC0415
+
+    raw = json.dumps([asdict(d) for d in devices], sort_keys=True)
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
+
+
+def _accepts(accept: Any, part: int, devices: Sequence[BusDevice]) -> bool:
+    """``accept`` is True (a direct caller that checked) or a token
+    "<modules hash>.<bus hash>"; ``part`` 0 checks the first, 1 the second."""
+    if accept is True:
+        return True
+    if not isinstance(accept, str):
+        return False
+    parts = accept.split(".")
+    return len(parts) == 2 and parts[part] != "" and parts[part] == _layout_hash(devices)
 
 
 def bus_layout_of(infos: Sequence[Any]) -> List[BusDevice]:
@@ -361,7 +397,7 @@ def bus_layout_changes(saved: Sequence[BusDevice], now: Sequence[BusDevice], spa
         elif (a.name, a.vendor_id, a.product_code) != (b.name, b.vendor_id, b.product_code):
             out.append(f"position {pos}: {_dev_label(a)} before, {_dev_label(b)} now")
         elif a.serial and b.serial and a.serial != b.serial:
-            out.append(f"position {pos}: {_dev_label(b)} serial {b.serial}, serial {a.serial} before")
+            out.append(f"position {pos}: {_dev_label(b)}, serial {b.serial} now, {a.serial} before")
     return out
 
 
@@ -968,7 +1004,7 @@ class AutotuneService:
         if conflicts:
             raise ServiceError(coexistence_error(conflicts))
 
-    def connect(self, setup: Optional[MachineSetup] = None, accept_bus_layout: bool = False) -> None:
+    def connect(self, setup: Optional[MachineSetup] = None, accept_bus_layout: Any = False) -> None:
         """Open the bus. ``setup`` is a whole machine setup, ``{"interface": name}``
         alone (the saved setup on that port), or None (the saved setup).
 
@@ -979,8 +1015,8 @@ class AutotuneService:
         self._no_fast_capture()
         if setup is not None and not isinstance(setup, MachineSetup):
             data = dict(setup)
-            if data.pop("accept_bus_layout", False) is True:
-                accept_bus_layout = True
+            if "accept_bus_layout" in data:
+                accept_bus_layout = data.pop("accept_bus_layout")
             if set(data) == {"interface"}:
                 name = data["interface"]
                 if not isinstance(name, str) or not name:
@@ -1035,21 +1071,30 @@ class AutotuneService:
                 raise ServiceError(
                     f"axis {brake_axes[0].name}: a brake output needs the real-time core (core/build.sh)"
                 )
-            # Scanned with the power outputs on, so the drives behind them answer.
-            infos = self._scan(interface, power)
             # Axes follow bus positions: a terminal taken out moves every drive
             # behind it down one, and Z would drive another motor and open
             # its brake (rc2 review of issue #31). The record is the
             # service's own, never what a client sent.
             saved_layout = self.setup_for(interface).bus_layout
+            out_span = max([p for p, _ in power] + [a.brake_output.position for a in brake_axes], default=-1)
+            pre_hash = ""
+            if power and saved_layout:
+                # The modules first, with nothing switched on: a drive power
+                # output at a position that now holds another module (a
+                # spindle, a valve) must not come on for the scan.
+                pre = [d for d in bus_layout_of(self._scan(interface)) if d.position <= out_span]
+                pre_hash = _layout_hash(pre)
+                pre_changes = bus_layout_changes(saved_layout, pre, out_span)
+                if pre_changes and not _accepts(accept_bus_layout, 0, pre):
+                    raise BusLayoutChanged(pre_changes, pre_hash + ".", before_power=True)
+            # Scanned with the power outputs on, so the drives behind them answer.
+            infos = self._scan(interface, power)
             now_layout = bus_layout_of(infos)
+            if not pre_hash:
+                pre_hash = _layout_hash([d for d in now_layout if d.position <= out_span])
             changes = bus_layout_changes(saved_layout, now_layout, layout_span(setup))
-            if changes and not accept_bus_layout:
-                raise BusLayoutChanged(
-                    "bus layout changed since the last connect: " + "; ".join(changes)
-                    + ". Axes follow bus positions: check each axis against this layout, "
-                    "then connect with it. Nothing was switched on."
-                )
+            if changes and not _accepts(accept_bus_layout, 1, now_layout):
+                raise BusLayoutChanged(changes, pre_hash + "." + _layout_hash(now_layout))
             drive_positions = {info.position for info, profile in infos if profile is not None}
             for pos, bit in power:
                 if pos in drive_positions:
@@ -1795,7 +1840,8 @@ class AutotuneService:
                         "drive assignment, limit inputs, drive power outputs or brake outputs"
                     )
             # The bus record belongs to the service: kept, whatever was sent.
-            setup = dataclasses.replace(setup, bus_layout=list(self.setup_for(setup.interface).bus_layout))
+            setup = dataclasses.replace(
+                setup, bus_layout=list(self.setup_for(setup.interface or self._setup.interface).bus_layout))
             self._setup = setup
             _write_json(self._setup_file(setup.interface), setup_to_dict(setup))
         return warnings

@@ -69,7 +69,7 @@ def test_a_terminal_taken_out_refuses_connect_and_nothing_switches_on(make_svc):
     svc.disconnect()
     with pytest.raises(BusLayoutChanged, match="position 2: EL1088 \\(simulated\\) before") as exc:
         svc.connect(setup_on(IF2))
-    assert "Nothing was switched on" in str(exc.value)
+    assert "position 2" in str(exc.value)
     assert not svc.status()["connected"]
     # The record is unchanged: refusing again, also with the saved setup.
     with pytest.raises(BusLayoutChanged):
@@ -157,11 +157,89 @@ def test_an_old_setup_file_without_a_record_connects_and_gets_one(make_svc, tmp_
         assert len(json.load(fh)["bus_layout"]) == 7
 
 
-def test_a_damaged_record_is_no_record():
-    s = setup_from_dict({"axes": [], "bus_layout": [{"position": "x"}, 3]})
-    assert s.bus_layout == []
-    s = setup_from_dict({"axes": [], "bus_layout": "nonsense"})
-    assert s.bus_layout == []
+def test_a_damaged_record_never_passes_unchecked():
+    good = {"position": 0, "name": "EK1100"}
+    s = setup_from_dict({"axes": [], "bus_layout": [good, {"position": "x"}, 3]})
+    assert [d.name for d in s.bus_layout] == ["EK1100"]  # bad entries dropped: their positions read as changed
+    s = setup_from_dict({"axes": [], "bus_layout": [{"position": "x"}]})
+    assert bus_layout_changes(s.bus_layout, [BusDevice(0, "EK1100")], 0)  # matches no bus
+    assert setup_from_dict({"axes": [], "bus_layout": "nonsense"}).bus_layout[0].position == -1
+    assert setup_from_dict({"axes": []}).bus_layout == []
+
+
+def test_damaged_entry_in_the_file_means_a_changed_bus(make_svc):
+    svc = make_svc("dmg")
+    svc.connect(setup_on())
+    svc.disconnect()
+    path = svc._setup_file(IF3)
+    with open(path, encoding="utf-8") as fh:
+        data = json.load(fh)
+    data["bus_layout"][5].pop("position")
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh)
+    svc.close()
+    svc = make_svc("dmg")
+    with pytest.raises(BusLayoutChanged, match="position 5"):
+        svc.connect(setup_on())
+
+
+def test_the_modules_are_checked_before_any_power_output_comes_on(make_svc):
+    svc = make_svc()
+    svc.connect(setup_on())
+    svc.disconnect()
+    bus = svc._get_bus()
+    seen = []
+    real = bus.scan
+
+    def spy(iface, **kw):
+        seen.append(kw.get("power_outputs"))
+        return real(iface, **kw)
+
+    bus.scan = spy
+    # As if position 1 had held another module when recorded: the power
+    # output 1.0 is now on a module it was not set up for.
+    s = svc.get_setup()
+    rec = list(s.bus_layout)
+    rec[1] = dataclasses.replace(rec[1], name="EL2008 (spindle, valves)", product_code=0x07D83052)
+    svc._setup = dataclasses.replace(s, bus_layout=rec)
+    with pytest.raises(BusLayoutChanged, match="not switched on") as exc:
+        svc.connect(setup_on())
+    assert seen == [None], "a scan with power outputs ran before the modules were checked"
+    # Accepting the modules powers the scan; the drives then match, so it connects.
+    # Accepting the modules powers the scan, which shows the whole bus to accept.
+    with pytest.raises(BusLayoutChanged, match="position 1") as exc2:
+        svc.connect(setup_on(), accept_bus_layout=exc.value.token)
+    assert "not switched on" not in str(exc2.value) and seen[-1] == [(1, 0)]
+    svc.connect(setup_on(), accept_bus_layout=exc2.value.token)
+    assert svc.status()["connected"]
+
+
+def test_an_accept_is_for_the_layout_shown(make_svc):
+    svc = make_svc()
+    svc.connect(setup_on())
+    svc.disconnect()
+    with pytest.raises(BusLayoutChanged) as first:
+        svc.connect(setup_on(IF2))
+    token = first.value.token
+    assert token.count(".") == 1
+    # The bus changed again (a drive less): the token of the bus shown does not fit.
+    rec = svc.get_setup().bus_layout
+    with pytest.raises(BusLayoutChanged):
+        svc.connect(setup_on("sim://a6x3?io=2&power=1"), accept_bus_layout=token)
+    assert svc.get_setup().bus_layout == rec
+    with pytest.raises(BusLayoutChanged):
+        svc.connect(setup_on(IF2), accept_bus_layout="nonsense")
+    svc.connect(setup_on(IF2), accept_bus_layout=token)
+    assert svc.status()["connected"]
+
+
+def test_a_blank_interface_put_keeps_the_record(make_svc):
+    svc = make_svc()
+    svc.connect(setup_on())
+    svc.disconnect()
+    svc.put_setup(dataclasses.replace(svc.get_setup(), interface=""))
+    with pytest.raises(BusLayoutChanged):
+        svc.connect(setup_on(IF2))
 
 
 # ---- the comparison itself ----------------------------------------------------

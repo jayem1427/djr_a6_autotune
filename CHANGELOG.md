@@ -3,6 +3,26 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 version is set in `djr_a6_autotune/__init__.py`.
 
+## Unreleased
+
+From a review of 0.3.0rc2 on an emulated copy of the issue #31 chain.
+Simulator and emulator only.
+
+### Fixed
+
+- **Bus layout check at connect** ([docs/IO_MODULES.md](docs/IO_MODULES.md#bus-layout-check)).
+  A terminal taken out of the chain moved every drive down one position, and
+  connect went ahead: Z then switched on another drive and opened the Z brake.
+  Each good connect now records the bus; a different bus is refused until
+  accepted on the Machine screen (**Connect with this layout**). With drive
+  power outputs, the modules are compared before any output comes on.
+- **Drive power after lost drives**: the drive power outputs stayed on after
+  an E-stop or a pulled cable, so releasing the E-stop powered the drives
+  again. They now go off once the drives have been gone 100 ms, and stay off
+  until disconnect.
+- Disconnect after the drives were lost took about 5 s (waiting on stale
+  status words); now it does not wait for them.
+
 ## 0.3.0rc2 (2027-01-01, pre-release)
 
 Tested on the simulator and on an EtherCAT slave emulator only. No real

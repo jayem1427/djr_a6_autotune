@@ -1495,8 +1495,10 @@ static void rt_publish(rd_bus *b, int64_t now)
         const rd_slave *s = &b->slaves[i];
         rd_axis_snapshot *a = &o->axes[i];
         a->position = s->position;
-        /* Not while the drives are lost: their last status word is stale. */
-        a->enabled = rt_ready_to_move(s) && b->wkc_ok && !b->power_cut;
+        /* The drive's last known state, also while frames are lost: the
+         * service must not take a drive that may still be on for an off one
+         * (a short glitch, STOP during the outage). */
+        a->enabled = rt_ready_to_move(s);
         a->brake_released = s->brake_released;
         a->fault = s->fault;
         a->busy = s->mode != RD_MODE_HOLD;
