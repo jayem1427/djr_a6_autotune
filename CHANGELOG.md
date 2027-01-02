@@ -3,7 +3,7 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The
 version is set in `djr_a6_autotune/__init__.py`.
 
-## Unreleased
+## 0.3.0rc3 (2027-01-02, pre-release)
 
 From a review of 0.3.0rc2 on an emulated copy of the issue #31 chain.
 Simulator and emulator only.
