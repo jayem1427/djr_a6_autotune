@@ -20,11 +20,14 @@ import logging
 import hmac
 import inspect
 import math
+import os
 import secrets
 import signal
 import socket
 import sys
 import threading
+import time
+import weakref
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -50,6 +53,12 @@ _SERVICE = web.AppKey("service", object)
 _HUB = web.AppKey("hub", object)
 _POOL = web.AppKey("pool", ThreadPoolExecutor)
 _URGENT = web.AppKey("urgent", ThreadPoolExecutor)
+_SOCKETS = web.AppKey("sockets", weakref.WeakSet)
+# Ending the app: how long an open request may still take once the machine is
+# stopped. aiohttp's own default is 60 s, and the drives stay powered for it.
+SHUTDOWN_WAIT_S = 3.0
+# Told to end and still not gone after this long: the next signal kills it.
+END_LIMIT_S = 30.0
 _DESK = web.AppKey("proposals", ProposalDesk)
 # How this process ends itself after Quit: set by run(), absent under tests.
 QUIT_HOOK = web.AppKey("quit_hook", object)
@@ -360,13 +369,14 @@ class EventHub:
         self.jogs: Dict[str, Optional[str]] = {}  # axis -> window of its last jog
         self._unsubscribe: Optional[Callable[[], None]] = None
         self._closed = False
+        self.closing = False  # the app was told to end: only a STOP is taken any more
 
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
         self._loop = loop
         self._unsubscribe = self._service.subscribe(self._on_event)
 
     def stop(self) -> None:
-        self._closed = True
+        self._closed = self.closing = True
         if self._unsubscribe is not None:
             try:
                 self._unsubscribe()
@@ -604,9 +614,17 @@ async def _errors(request: web.Request, handler):
 # ---------------------------------------------------------------------------
 
 
-async def _call(request: web.Request, fn: Callable, *args, urgent: bool = False):
-    pool = request.app[_URGENT if urgent else _POOL]
-    return await asyncio.get_running_loop().run_in_executor(pool, lambda: fn(*args))
+async def _call(request: web.Request, fn: Callable, *args, urgent: bool = False, closing_too: bool = False):
+    hub = request.app[_HUB]
+
+    def go() -> Any:
+        # Looked at when its turn comes, not when it arrived. The machine is
+        # being stopped for good: a Clear stop or a jog that was still on its
+        # way in must not undo that.
+        if hub.closing and not closing_too:
+            raise RuntimeError("the app is closing")
+        return fn(*args)
+    return await asyncio.get_running_loop().run_in_executor(request.app[_URGENT if urgent else _POOL], go)
 
 
 async def _body(request: web.Request, required: bool = True) -> Any:
@@ -759,6 +777,7 @@ async def quit_app(request):
         result = await _call(request, fn, release)
     hook = request.app.get(QUIT_HOOK)
     if callable(hook):
+        request.app[_HUB].closing = True
         # After the answer is on its way: the page shows "the app has quit".
         asyncio.get_running_loop().call_later(0.4, hook)
     return _json({"ok": True, "exiting": callable(hook), **result})
@@ -1013,7 +1032,7 @@ async def stop(request):
     # Also to stderr (the terminal or the journal): the page's event log is
     # gone once the page reloads, and a new page does not get old lines.
     log.warning("stop requested: %s", stop_source(source))
-    await _call(request, _stop_with(svc, source), urgent=True)
+    await _call(request, _stop_with(svc, source), urgent=True, closing_too=True)
     return _json({"ok": True})
 
 
@@ -1419,11 +1438,19 @@ def _window_gone(request: web.Request, hub: EventHub, window: str) -> None:
         submit(note)
 
 
+async def _close_socket(ws: web.WebSocketResponse) -> None:
+    try:
+        await asyncio.wait_for(ws.close(code=1001, message=b"the app is closing"), 1.0)
+    except asyncio.TimeoutError:
+        pass  # a page that does not answer; the request is cancelled after SHUTDOWN_WAIT_S
+
+
 async def websocket(request: web.Request) -> web.WebSocketResponse:
     # The ping also finds a window whose network went away without closing.
     ws = web.WebSocketResponse(heartbeat=5.0, compress=False, max_msg_size=64 * 1024)
     await ws.prepare(request)
     hub: EventHub = request.app[_HUB]
+    request.app[_SOCKETS].add(ws)
     watcher = bool(_client(request))
     client = hub.add(request.query.get("window", ""), watcher=watcher)
 
@@ -1528,6 +1555,7 @@ def create_app(
     app[_HUB] = hub
     app[_POOL] = ThreadPoolExecutor(max_workers=8, thread_name_prefix="a6tune-svc")
     app[_URGENT] = ThreadPoolExecutor(max_workers=2, thread_name_prefix="a6tune-stop")
+    app[_SOCKETS] = weakref.WeakSet()
     app[_DESK] = ProposalDesk(service, hub.emit, check_retune_tightens)
     app[TOKEN_KEY] = secrets.token_urlsafe(32)
     app[PAIR_KEY] = Pairing()
@@ -1536,8 +1564,19 @@ def create_app(
         hub.start(asyncio.get_running_loop())
 
     async def on_shutdown(app: web.Application) -> None:
-        app[_DESK].close()
+        # Ctrl+C, kill, the terminal or the app's window closed. The port is
+        # already shut, so no STOP can come in any more: stop the machine
+        # first, before waiting for anything.
         hub.stop()
+        log.warning("closing: stopping every axis and switching the drives off")
+        try:
+            await asyncio.wait_for(
+                asyncio.get_running_loop().run_in_executor(None, _stop_with(service, "shutdown")), SHUTDOWN_WAIT_S)
+        except Exception:  # noqa: BLE001 - the caller still closes the bus
+            log.exception("stop while closing")
+        app[_DESK].close()
+        # Open pages would hold the exit up, with a vertical axis still powered.
+        await asyncio.gather(*(_close_socket(ws) for ws in list(app[_SOCKETS])), return_exceptions=True)
 
     async def on_cleanup(app: web.Application) -> None:
         app[_POOL].shutdown(wait=False, cancel_futures=True)
@@ -1650,6 +1689,72 @@ def window_bridge(token: str) -> Any:
     return Bridge()
 
 
+class _Ending:
+    """What Ctrl+C, kill and a closed terminal do: the first one ends the app.
+    More of them are ignored while the machine is being stopped, the gains of a
+    cut-off tune are written back and the drives are switched off: dying half
+    way through is the one thing that must not happen. After END_LIMIT_S one
+    more signal kills the process, whatever it hangs in."""
+
+    def __init__(self, first: Callable[[], None]) -> None:
+        self._first, self._since = first, 0.0
+
+    def __call__(self, sig: int, _frame: Any = None) -> None:
+        if not self._since:
+            self._since = time.monotonic()
+            self._first()
+        elif time.monotonic() - self._since > END_LIMIT_S:
+            signal.signal(sig, signal.SIG_DFL)
+            signal.raise_signal(sig)
+
+
+def _end_signals() -> List[int]:
+    """The signals that end the app. A closed terminal that nohup told it to
+    ignore stays ignored. None outside the main thread, where they cannot be caught."""
+    if threading.current_thread() is not threading.main_thread():
+        return []
+    names = ("SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT", "SIGBREAK")  # the last one is Ctrl+Break on Windows
+    found = [getattr(signal, n) for n in names if hasattr(signal, n)]
+    return [s for s in found if s != getattr(signal, "SIGHUP", None) or signal.getsignal(s) != signal.SIG_IGN]
+
+
+def _watch_end_signals(act: Callable[[], None]) -> None:
+    """Run ``act`` once, in a thread of its own, when the app is told to end.
+    For the app's own window: its toolkit holds the main thread, where Python
+    runs a signal handler only when it gets a turn. So the wakeup descriptor,
+    which the signal itself writes to, is watched too. A toolkit may put its own
+    descriptor there (GTK does): then it wakes up and lets the handler run."""
+    watched = _end_signals()
+    if not watched:
+        return
+    told = threading.Event()
+    ending = _Ending(told.set)
+    for s in watched:
+        signal.signal(s, ending)
+
+    def first() -> None:
+        told.wait()
+        act()
+
+    threading.Thread(target=first, name="a6tune-ending", daemon=True).start()
+    if os.name != "posix":
+        return
+    reader, writer = socket.socketpair()
+    writer.setblocking(False)
+    signal.set_wakeup_fd(writer.fileno(), warn_on_full_buffer=False)
+
+    def wait() -> None:
+        with writer:  # kept open: the descriptor belongs to the signals now
+            while True:
+                got = reader.recv(1)
+                if not got or got[0] in watched:
+                    break
+            told.set()
+            threading.Event().wait()
+
+    threading.Thread(target=wait, name="a6tune-signals", daemon=True).start()
+
+
 def _open_ui(url: str) -> None:
     try:
         webbrowser.open(url)
@@ -1685,17 +1790,35 @@ def run(
             webview = None
 
     if webview is None:
-        # Quit button: the same clean shutdown as Ctrl+C (run_app handles SIGTERM).
-        app[QUIT_HOOK] = lambda: signal.raise_signal(signal.SIGTERM)
-
         async def announce(app: web.Application) -> None:
             print(f"DJR A6 Autotune is at {url}  (Quit in the app, or Ctrl+C here)", flush=True)
             tell_code(False)
             if open_window:
                 asyncio.get_running_loop().call_later(0.3, _open_ui, url)
 
+        running: List[asyncio.AbstractEventLoop] = []
+
+        def leave() -> None:
+            raise web.GracefulExit()
+
+        def end() -> None:
+            app[_HUB].closing = True  # from here on only a STOP is taken
+            if running:
+                running[0].call_soon_threadsafe(leave)
+            else:
+                leave()
+
+        async def started(app: web.Application) -> None:
+            running.append(asyncio.get_running_loop())
+
         app.on_startup.append(announce)
-        web.run_app(app, host=host, port=port, print=None, handle_signals=True)
+        app.on_startup.append(started)
+        ending = _Ending(end)
+        app[QUIT_HOOK] = lambda: ending(signal.SIGTERM)  # Quit button: the same clean way out as Ctrl+C
+        for s in _end_signals():
+            signal.signal(s, ending)
+        # The handlers stay after this: the caller still has to close the bus.
+        web.run_app(app, host=host, port=port, print=None, handle_signals=False, shutdown_timeout=SHUTDOWN_WAIT_S)
         return
 
     # pywebview owns the main thread, so the server runs on its own.
@@ -1706,7 +1829,7 @@ def run(
     def serve() -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        runner = web.AppRunner(app, handle_signals=False)
+        runner = web.AppRunner(app, handle_signals=False, shutdown_timeout=SHUTDOWN_WAIT_S)
         try:
             loop.run_until_complete(runner.setup())
             loop.run_until_complete(web.TCPSite(runner, host, port).start())
@@ -1734,14 +1857,44 @@ def run(
             except Exception:  # noqa: BLE001
                 pass
 
-    app[QUIT_HOOK] = close_windows  # Quit button: closing the window ends the app
+    def quit_window() -> None:  # Quit button: closing the window ends the app
+        app[_HUB].closing = True
+        close_windows()
+
+    app[QUIT_HOOK] = quit_window
     tell_code(True)
+    ended = threading.Event()
+
+    def on_signal() -> None:
+        """Ctrl+C, kill or the terminal closed: stop the machine at once, then
+        close the window, which ends the app like its close button does."""
+        app[_HUB].closing = True  # pages can still ask while the window closes
+        log.warning("closing: stopping every axis and switching the drives off")
+        try:
+            _stop_with(service, "shutdown")()
+        except Exception:  # noqa: BLE001
+            log.exception("stop while closing")
+        # In a thread of its own: a toolkit that hangs may never come back from it.
+        threading.Thread(target=close_windows, name="a6tune-window", daemon=True).start()
+        for _ in range(20):
+            if ended.wait(0.5):
+                return
+        # The window toolkit hangs. Drives off, then out.
+        try:
+            service.close()
+        finally:
+            os._exit(1)
+
+    _watch_end_signals(on_signal)
     try:
         webview.create_window("DJR A6 Autotune", url, width=1440, height=900, min_size=(1280, 720),
                               js_api=window_bridge(app[TOKEN_KEY]))
         webview.start()
     finally:
+        ended.set()
+        app[_HUB].closing = True
         loop = state.get("loop")
         if loop is not None:
             loop.call_soon_threadsafe(loop.stop)
-        thread.join(timeout=5.0)
+        # Stops the machine first (on_shutdown), then waits for open pages.
+        thread.join(timeout=3 * SHUTDOWN_WAIT_S)

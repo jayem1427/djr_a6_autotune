@@ -229,8 +229,9 @@ One axis at a time, A first.
 3. Press **Quit** in the app with an axis armed. **Pass:** the drive
    switches off, the page says the app has quit, and its process is gone.
    Then close the app the hard way during a slow move: `kill` its
-   process. **Pass:** the axis ramps down within about half a second and the
-   drive is disabled.
+   process, with the page open. **Pass:** the axis ramps down within about half
+   a second and the drive is disabled. Ctrl+C, closing the terminal the app was
+   started from (Linux, macOS) and closing the app's own window do the same.
 
    Closing the browser tab is **not** a stop: the server keeps running and
    keeps feeding the core's heartbeat, so a move or a tuning run carries on.

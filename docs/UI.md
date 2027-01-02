@@ -203,6 +203,14 @@ for a test move. So the page is laid out like a pendant next to a run sheet:
   the axis and what is missing. The server refuses a run from outside the
   window too. Start switches the same page to the live run.
 
+Ctrl+C, `kill`, closing the terminal and closing the app's own window stop the
+machine first too. The app then waits at most a few seconds for open pages, with
+the stop latched and every request but STOP refused. Another Ctrl+C does not cut
+that short: a tune that was cut off writes the old gains back first. After 30 s
+one more ends the app whatever it is doing. On Windows use Quit, Ctrl+C or the
+app's own window: closing the console window there ends the process without a
+ramp.
+
 **Quit** (next to STOP) stops everything, switches every drive off, closes
 the bus, can give the bus back to LinuxCNC, and ends the app. Compare, Scope,
 Drive parameters, Limits and History sit beside the path as tools.

@@ -22,6 +22,11 @@ Safety fixes: ways an axis could keep moving. Simulator and a simulated page onl
   page shows no connection. The other way round, a jog, Arm, Clear stop or
   anything else that reaches a drive, pressed before pairing, is not sent late,
   when the code is typed: press again (issue #37).
+- **Ending the app left an axis moving** while a page was open (Ctrl+C, `kill`),
+  or cut it off at speed (terminal closed; `kill` with the app's own window
+  open). The machine is now stopped first, every time, no page can start it again
+  meanwhile, and a second Ctrl+C no longer kills the app before a cut-off tune has
+  its old gains back (issue #38).
 
 ## 0.3.0rc3 (2027-01-02, pre-release)
 

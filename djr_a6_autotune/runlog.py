@@ -77,6 +77,7 @@ STOP_SOURCES = {
     "page": "page, no source",
     "unlabelled": "request, no client label",
     "disconnect": "disconnect",
+    "shutdown": "app closing",
 }
 
 
